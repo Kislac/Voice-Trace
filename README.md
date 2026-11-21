@@ -2,7 +2,7 @@
 
 Voice Archive is a planned cross-platform application for recording and archiving audio, transcribing speech, and managing transcript versions. The initial development focus is a desktop application for Windows and Linux, while preserving a path to Android, iOS, and macOS.
 
-The project is moving from requirements discovery into technical planning. The repository boundaries are documented, but no implementation stack or final runtime architecture has been selected.
+Flutter and Dart are selected for the cross-platform application shell and shared app logic. Windows is the first development target; the offline STT runtime, local persistence, and packaging details remain open.
 
 ## Documentation
 
@@ -10,6 +10,7 @@ The project is moving from requirements discovery into technical planning. The r
 - [Requirements baseline v0.7 (Hungarian)](requirements/requirements-v0.7.hu.md)
 - [Requirements discussion summary (Hungarian)](requirements/discussion-context.hu.md)
 - [Repository structure (Hungarian)](docs/architecture/repository-structure.hu.md)
+- [Flutter and Dart architecture decision (Hungarian)](docs/decisions/0001-flutter-dart-platform.hu.md)
 - [PC application design (Hungarian)](docs/architecture/pc-application-design.hu.md)
 - [Proposed development sequence (Hungarian)](docs/development/development-sequence.hu.md)
 - [Windows development environment setup (Hungarian)](docs/development/windows-setup.hu.md)

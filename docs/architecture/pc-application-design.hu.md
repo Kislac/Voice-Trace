@@ -2,7 +2,7 @@
 
 **Célplatformok:** Windows és Linux; a macOS későbbi portját az architektúra vegye figyelembe.  
 **Első használati cél:** meglévő hangfájlok importálása és átírása letölthető offline STT-modellekkel.  
-**Státusz:** viselkedési és felelősségi terv; a technológiai stack nincs kiválasztva.
+**Státusz:** Flutter/Dart desktop scaffold elkészült; az alábbiak a következő viselkedési és felelősségi célokat írják le.
 
 ## 1. Első PC-s munkafolyamat
 
@@ -49,7 +49,7 @@ A felvétel közbeni rögzítés, a felhőszinkronizáció, a generatív összef
 
 ```text
 apps/desktop/
-  PC-s ablak, nézetek, navigáció, desktop parancsok és csomagolási belépési pont
+  Flutter desktop app, nézetek, navigáció, desktop belépési pontok
 
 packages/domain/
   Recording, TranscriptVersion, TranscriptionJob, Engine és Model fogalmak
@@ -74,6 +74,8 @@ packages/ui/
 A `domain` és az `application` ne függjön Windows-, Linux- vagy későbbi macOS-API-tól. Az alkalmazásréteg képességleírást kérdezzen le az STT-adaptertől; ne feltételezze, hogy minden modell streaminget, diarizációt vagy mondatszintű időbélyeget ad.
 
 A platformkötött kód a capability-adapterek platformváltozataiba kerüljön. A mobilalkalmazás később ugyanazokat a domain- és alkalmazási szerződéseket használhatja, miközben saját mikrofon-, háttérfeladat-, fájl- és titoktárolási adaptereket ad hozzá.
+
+A jelenlegi importlista csak futás közbeni állapot: app újraindításakor kiürül, és még nincs STT-feldolgozás. Ez szándékos kezdő lépés, nem teljes archívumfunkció.
 
 ## 4. Eredeti hang és feldolgozott példányok
 
@@ -102,12 +104,13 @@ A platformkötött kód a capability-adapterek platformváltozataiba kerüljön.
 - Az átirat és a motor/modell metaadata külön verzióként mentődik; a korábbi eredmény visszanézhető.
 - A magyar tesztfájl átirata a hang idővonalán megnyitható és lejátszható.
 
-## 7. A megvalósítás előtt tisztázandó PC-s döntések
+## 7. A további megvalósítás előtt tisztázandó PC-s döntések
 
-- Desktop-keretrendszer, nyelv, csomagkezelő és Windows/Linux telepítőformátum.
+- Tartós metaadat-adatbázis, hangfájlok alkalmazásarchívumba másolása vagy külső útvonalra hivatkozása.
+- Windows/Linux csomagolás és frissítési mód.
+- Natív audio- és fájlhozzáférési adapterek, illetve a Windows/Linux/macOS pluginképességek megosztása.
 - Első offline modell és futtatókörnyezet; javasolt összehasonlító jelöltek a [modell-összefoglalóban](../research/free-stt-models.hu.md).
-- Importáláskori másolás vagy külső fájlra hivatkozás, valamint audiofájl-támogatási lista.
-- Helyi metaadat-adatbázis és az audiofájlok alkalmazásadat-könyvtára.
+- A támogatott importformátumok végleges listája és a dekódolási/normalizálási réteg.
 - Fizetős OpenAI STT későbbi bekapcsolásának költség- és adatküldési jóváhagyása.
 - PC-s mikrofonos felvétel az importközpontú első használható verzió része legyen-e, vagy külön vertikális lépés.
 

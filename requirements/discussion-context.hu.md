@@ -13,6 +13,7 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - A kezdeti PC-s alkalmazás telepíthető asztali alkalmazás legyen Windows és Linux alatt. A macOS-t már az architektúrában figyelembe kell venni.
 - Android és iOS teljes értékű célplatformok; a mobilos megvalósítás később következhet.
 - Az első fejlesztési cél a PC-s alkalmazás. Ez fejlesztési prioritás, nem a többi platform elhagyása.
+- A közös app/UI réteg Flutter/Dart alapú lesz; Windows az első futtatási cél, a desktop projekt Linux/macOS platformmappákat is tartalmaz.
 - Nem készül saját Voice Archive backend, központi fiók vagy saját fájltároló szolgáltatás.
 - A nyilvános GitHub-repository forráskódot és dokumentációt tartalmazhat, felhasználói hanganyagot, személyes adatot vagy titkot nem.
 - A kötelező havi előfizetés kerülendő. Ingyenes és nyílt forrású megoldások, illetve egyszeri díjak előnyösek; online STT használatalapú díja elfogadható lehet.
@@ -64,10 +65,10 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - Átiratverziók kapcsolata az élő, utólagos és kézzel javított szöveg között.
 - Exportformátumok, mappák, címkék, jegyzetek és további keresési szűrők.
 - Nyílt forráskódú licenc.
-- A programozási nyelv, UI-keretrendszer, desktop wrapper, mobiltechnológia, csomagkezelő és helyi adatbázis.
+- A tartós helyi adatbázis és archívumstruktúra, Windows/Linux csomagolás, natív audio/fájl adapterek és offline STT runtime.
 
 ## Nem tekintendő eldöntöttnek
 
-A beszélgetésben szereplő React, TypeScript, Capacitor, Tauri, PWA, SQLite, IndexedDB, Whisper/whisper.cpp, Qwen3-ASR, Parakeet, Vosk, sherpa-onnx, S3, Cloudflare Workers és konkrét API-árak javaslatok vagy korabeli állítások voltak. Ezek közül egyik sem végleges technológiai döntés pusztán attól, hogy a beszélgetésben szerepel.
+A beszélgetésben szereplő React, TypeScript, Capacitor, Tauri, PWA, SQLite, IndexedDB, Whisper/whisper.cpp, Qwen3-ASR, Parakeet, Vosk, sherpa-onnx, S3, Cloudflare Workers és konkrét API-árak javaslatok vagy korabeli állítások voltak. A későbbi közös munka során Flutter/Dart lett kiválasztva a cross-platform app/UI alapnak; az STT runtime, az adatbázis és a fájlarchiválás konkrét megoldása továbbra is nyitott.
 
 A beszélgetés korábbi részeiben szerepelt kötelező saját backend/proxy és PWA-központú elképzelés, valamint 100–200 MB-os modellkeret. Ezeket a későbbi felhasználói pontosítás felülírta: saját backend nem cél, a PC-alkalmazás telepíthető legyen, a modellméret pedig választható és korlátlan lehet.

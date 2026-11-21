@@ -4,35 +4,37 @@
 **Időbecslés:** nincs  
 **Első cél:** telepíthető PC-s alkalmazás Windowsra és Linuxra.
 
-A sorrend a függőségeket mutatja, nem naptári ütemterv. A felhőszinkronizáció, a pontos technológiai stack és a nyílt forráskódú licenc továbbra sincs eldöntve.
+A sorrend a függőségeket mutatja, nem naptári ütemterv. Flutter/Dart mellett döntöttünk a közös appréteghez; a felhőszinkronizáció és a nyílt forráskódú licenc továbbra sincs eldöntve.
 
-## 0. A PC-s technikai alap kiválasztása
+## 0. Windowsos Flutter alap
 
 - A PC-s célról és munkafolyamatról lásd a [PC-alkalmazás tervezési vázlatát](../architecture/pc-application-design.hu.md).
 - A jelenleg ellenőrzött Windows fejlesztői környezet felállításához lásd a [Windows setup útmutatót](windows-setup.hu.md).
-- Döntés a desktop-keretrendszerről, nyelvről, buildrendszerről, csomagolásról és tesztelési eszközökről.
-- Rövid technikai próbák a Windows/Linux mikrofonkezelésre, hosszú felvétel folyamatos mentésére, visszaállítására és az offline STT futtathatóságára.
-- A közös domain-, alkalmazás- és adapterhatárok jóváhagyása.
+- A Flutter/Dart platformdöntést a [0001-es ADR](../decisions/0001-flutter-dart-platform.hu.md) rögzíti.
+- A Windows SDK, Visual C++ build eszközök és VS Code setup a [Windows setup útmutatóban](windows-setup.hu.md) van leírva.
+- Következő technikai próbák: Windows/Linux fájlkezelés, hangdekódolás, hosszú rögzítés folyamatos mentése és offline STT-futtathatóság.
+- A platformfüggetlen domain-/alkalmazási réteg Dart package-ekben, OS-integrációk adapterekben maradjanak.
 
-**Kilépési feltétel:** a PC-s célplatformokon bizonyítottan megoldható az audio-bemenet és az adatbiztonság; a választott stack rögzítve ADR-ben.
+**Kilépési feltétel:** Windows Flutter app fut és buildel, a Linux/macOS desktop scaffold megmarad; a platformhatárok és első ADR dokumentáltak.
 
-## 1. Helyi hangarchívum és rögzítés
+## 1. Hangfájl-import és munkamenet-könyvtár
 
-- Új felvétel, leállítás, lejátszás, helyi lista és metaadatok.
-- Rendszeres, biztonságos írás rögzítés közben és helyreállítás alkalmazás- vagy folyamatleállás után.
-- Az eredeti felvétel elkülönítése a feldolgozott hanganyagtól és átiratoktól.
-- Helyi tesztadatok és tesztelési forgatókönyvek; személyes felvételek ne kerüljenek repositoryba.
+- Egy vagy több meglévő hangfájl kiválasztása Windows fájlválasztóval.
+- Fájlnév, formátum és méret megjelenítése; duplikált kiválasztás kihagyása.
+- A forrásfájlhoz csak olvasó hivatkozás; import és listából eltávolítás nem írhat vagy törölhet eredetit.
+- Első körben a lista csak futás közbeni állapot, amíg a tartós tárolási döntés nincs meghozva.
+- Hibás/olvashatatlan fájl izolálása; személyes felvételek ne kerüljenek repositoryba.
 
-**Kilépési feltétel:** hosszú felvétel megszakítás után visszaállítható, és az eredeti hang lejátszható marad.
+**Kilépési feltétel:** több fájl behozható, a források változatlanok, az alap-metaadatok látszanak, a tesztek és Windows build sikeresek.
 
-## 2. Import, lejátszás és alapvető PC-s könyvtár
+## 2. Helyi lejátszás és dekódolás
 
-- Támogatott hangfájlok megnyitása fájlválasztóval és többfájlos drag and drop-pal.
-- Importáláskor az eredeti fájl megőrzése.
-- Lista, részletek, lejátszás, állapotjelzések és hibák.
-- Egyelőre ne bővítsük mappákkal, címkékkel vagy más nyitott rendszerezési döntésekkel.
+- Hangfájl lejátszása és a lejátszó alapvezérlései.
+- STT runtime által igényelt dekódolás/normalizálás átmeneti példányba.
+- Az eredeti fájl hashének változatlanságát ellenőrző teszt.
+- Támogatott formátumlista rögzítése kipróbált dekódolási út alapján.
 
-**Kilépési feltétel:** saját felvétel és importált fájl ugyanabban a helyi archívumban biztonságosan kezelhető.
+**Kilépési feltétel:** kiválasztott fájl lejátszható, az eredeti bytesorozat változatlan marad.
 
 ## 3. STT-szerződés, modellkatalógus és offline átírás
 
@@ -80,7 +82,15 @@ A sorrend a függőségeket mutatja, nem naptári ütemterv. A felhőszinkroniz�
 
 **Kilépési feltétel:** tiszta telepítésből használható PC-s kiadás, amely az alapvető rögzítési, importálási, átírási és keresési folyamatokat teljesíti.
 
-## 8. Mobilplatformok
+## 8. Windowsos rögzítés és felvétel-visszaállítás
+
+- Mikrofonrögzítés, szünet/leállítás, lejátszás és helyi felvétellista.
+- Rendszeres, biztonságos írás és helyreállítás váratlan leállás után.
+- Az eredeti felvétel elkülönítése az átiratoktól és dekódolt feldolgozási példányoktól.
+
+**Kilépési feltétel:** megszakított vagy lezárt felvétel után az elmentett hang visszaállítható és lejátszható.
+
+## 9. Mobilplatformok
 
 - Android, majd iOS platformréteg kialakítása a közös domain- és alkalmazáslogika fölött.
 - Mikrofonengedélyek, háttérrögzítés, fájltárolás, kulcstár és offline modellfuttatás platformonkénti ellenőrzése.

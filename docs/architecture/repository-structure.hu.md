@@ -3,7 +3,7 @@
 **Állapot:** technológiától független szerkezeti döntésjavaslat  
 **Fejlesztési fókusz:** először a PC-s alkalmazás; a mobil és macOS célplatformok maradnak az architektúra részei.
 
-A könyvtárak a felelősségi határokat rögzítik, nem választanak programozási nyelvet vagy keretrendszert. A futtatható projektkonfigurációt és a konkrét platform-integrációkat csak a technológiai döntések után érdemes hozzáadni.
+A könyvtárak a felelősségi határokat rögzítik. A közös alkalmazási felület és logika Flutter/Dart alapú; ezt a [0001-es ADR](../decisions/0001-flutter-dart-platform.hu.md) rögzíti. A natív platformintegrációk, STT runtime-ok és tartós helyi adattárolás külön adapterként maradnak kezelve.
 
 ```text
 Voice-Archive/
@@ -56,4 +56,4 @@ Voice-Archive/
 
 ## Mi nincs még eldöntve?
 
-A React/TypeScript, Tauri, Capacitor, Rust, SQLite, konkrét STT-futtatókörnyezet vagy csomagkezelő választása külön technikai döntés. Ez a struktúra lehetővé teszi a PC-first fejlesztést anélkül, hogy ezeket előre lezárná.
+A konkrét STT-futtatókörnyezet és modell, helyi adatbázis, importált fájlok tartós kezelése, Windows/Linux csomagolás, valamint a natív audio- és fájlpluginek részletei további technikai döntések. A struktúra megőrzi a platformhatárokat anélkül, hogy ezeket előre lezárná.

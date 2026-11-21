@@ -16,6 +16,7 @@ Ez az útmutató az aktuálisan sikeresen ellenőrzött környezetet és egy új
 | Windows SDK | 10.0.19041.0 |
 | VS Code Flutter extension | `Dart-Code.flutter` 3.146.0 |
 | VS Code Dart extension | `Dart-Code.dart-code` 3.146.0 |
+| Windows Developer Mode | Bekapcsolva; Flutter plugin symlinkekhez szükséges |
 | Git for Windows | Már telepítve volt; ellenőrzés: `git --version` |
 
 Ezzel a környezettel a `flutter doctor -v` a Windows fejlesztési célt rendben találta, a Windows desktop eszköz felismerődött, és egy próbaalkalmazás release buildje sikeres lett. A Flutter telepítése felhasználói szintű volt; a Flutter bin könyvtára bekerült a felhasználói `PATH`-ba.
@@ -25,6 +26,7 @@ Ezzel a környezettel a `flutter doctor -v` a Windows fejlesztési célt rendben
 - Git for Windows.
 - Flutter stable SDK. A Dart SDK külön telepítése nem szükséges, mert a Flutter SDK tartalmazza.
 - Visual Studio vagy Visual Studio Build Tools `Desktop development with C++` workloaddal és Windows SDK-val.
+- Windows Developer Mode, mert a desktop Flutter plugin-ek symlinkeket használhatnak.
 - VS Code. A Flutter kiegészítő a Dart kiegészítőt is telepíti.
 
 A Visual Studio itt buildeszköz, nem a kötelező szerkesztő. A projekt fejlesztése VS Code-ban történik.
@@ -37,9 +39,19 @@ Telepítsd a [Git for Windows](https://git-scm.com/download/win) aktuális verzi
 
 Telepítsd a [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) aktuális verzióját, és jelöld be a `Desktop development with C++` workloadot. A Visual Studio Installerben ellenőrizd, hogy a Windows SDK és a C++ MSVC build tools összetevő is kiválasztott.
 
-Az ezen az útmutatón rögzített gépen a régebbi Visual Studio Build Tools 2019 (16.11.52) is megfelelt a Flutter 3.50.1 `flutter doctor` ellenőrzésén és a próbabuilden. Új gépre a Visual Studio által aktuálisan támogatott Build Tools kiadás ajánlott; a tényleges toolchain állapotát mindig a `flutter doctor -v` döntse el.
+Az ezen az útmutatón rögzített gépen a régebbi Visual Studio Build Tools 2019 (16.11.52) is megfelelt a Flutter 3.50.1 `flutter doctor` ellenőrzésén és a Voice Archive Windows buildjén. Új gépre a Visual Studio által aktuálisan támogatott Build Tools kiadás ajánlott; a tényleges toolchain állapotát mindig a `flutter doctor -v` döntse el.
 
-### 2. Flutter SDK telepítése felhasználói könyvtárba
+### 2. Windows Developer Mode
+
+A Flutter desktop plugin-ek Windows alatt symlinkeket készíthetnek. Ha a `flutter pub get` vagy build ezt írja: `Building with plugins requires symlink support`, kapcsold be a Developer Mode-ot:
+
+```powershell
+Start-Process 'ms-settings:developers'
+```
+
+A megnyíló Settings oldalon kapcsold be a `Developer Mode` beállítást, majd szükség esetén hagyd jóvá a Windows megerősítő kérését. Ezután zárd be és nyisd újra a terminált.
+
+### 3. Flutter SDK telepítése felhasználói könyvtárba
 
 Az alábbi PowerShell példa a Flutter 3.50.1 stable hivatalos archívumát tölti le, ellenőrzi a közzétett SHA-256 összeget, és a `%USERPROFILE%\develop\flutter` mappába bontja ki. A verzió és az ellenőrző összeg verzióváltáskor frissítendő.
 
@@ -76,7 +88,7 @@ if ($pathEntries -notcontains $flutterBin) {
 
 A `PATH` módosítása után zárd be és indítsd újra a VS Code-ot és a terminálokat.
 
-### 3. VS Code kiegészítők
+### 4. VS Code kiegészítők
 
 VS Code terminálból telepíthetők:
 
@@ -102,7 +114,7 @@ flutter doctor -v
 flutter devices
 ```
 
-A Windows buildhez a Flutter és a `Visual Studio - develop Windows apps` résznél ne legyen hiba. A Windows desktop eszköznek meg kell jelennie a `flutter devices` listájában. Az Android SDK-ra és Xcode-ra vonatkozó figyelmeztetések ezen a Windows-only setup lépésen kívül esnek.
+A Windows buildhez a Flutter és a `Visual Studio - develop Windows apps` résznél ne legyen hiba. A Windows desktop eszköznek meg kell jelennie a `flutter devices` listájában. Az app mappájában ellenőrizd a függőségek feloldását is `flutter pub get` paranccsal. Az Android SDK-ra és Xcode-ra vonatkozó figyelmeztetések ezen a Windows-only setup lépésen kívül esnek.
 
 ## Opcionális próbabuild
 
