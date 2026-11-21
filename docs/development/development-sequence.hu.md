@@ -8,6 +8,7 @@ A sorrend a függőségeket mutatja, nem naptári ütemterv. A felhőszinkroniz�
 
 ## 0. A PC-s technikai alap kiválasztása
 
+- A PC-s célról és munkafolyamatról lásd a [PC-alkalmazás tervezési vázlatát](../architecture/pc-application-design.hu.md).
 - Döntés a desktop-keretrendszerről, nyelvről, buildrendszerről, csomagolásról és tesztelési eszközökről.
 - Rövid technikai próbák a Windows/Linux mikrofonkezelésre, hosszú felvétel folyamatos mentésére, visszaállítására és az offline STT futtathatóságára.
 - A közös domain-, alkalmazás- és adapterhatárok jóváhagyása.
@@ -34,6 +35,7 @@ A sorrend a függőségeket mutatja, nem naptári ütemterv. A felhőszinkroniz�
 
 ## 3. STT-szerződés, modellkatalógus és offline átírás
 
+- A magyar offline modelljelölteket a [STT-modellkutatási jegyzet](../research/free-stt-models.hu.md) foglalja össze.
 - Közös STT-kérés/eredmény és capability leírás; a hiányzó képesség ne blokkolja az alapátírást.
 - Modellkatalógus-metaadatok, hivatalos forrás, licenc, integritás-ellenőrzés és letöltési állapot.
 - Egy kiválasztott offline motor referencia-integrációja. A konkrét modell és futtatókörnyezet még döntést igényel.

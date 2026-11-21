@@ -22,6 +22,7 @@ Voice-Archive/
 │   ├── architecture/            # Architektúra és repository-szerkezet
 │   ├── decisions/               # Jóváhagyott technikai döntések (ADR-ek)
 │   ├── development/             # Fejlesztési sorrend és munkafolyamatok
+│   ├── research/                # Technikai kutatások, modellek és jelöltek
 │   └── history/                 # Nyers forrásanyagok és történeti jegyzetek
 ├── .github/                     # GitHub Actions és repository-szintű beállítások
 ├── AGENTS.md                    # Copilot/agent projektutasítások
@@ -41,6 +42,7 @@ Voice-Archive/
 - **`packages/ui/`**: csak a ténylegesen több alkalmazásban megosztott megjelenítési elemek. Ne kényszerítsünk közös UI-keretrendszert, ha az rontja a platformélményt.
 - **`requirements/`**: jóváhagyott követelmények, nyitott kérdések és a követelményfeltárás rendezett összefoglalói.
 - **`docs/decisions/`**: egy-egy jelentős, jóváhagyott döntés rövid ADR-je indoklással és következményekkel.
+- **`docs/research/`**: összehasonlítások és kutatási eredmények; a jelöltek nem automatikusan elfogadott technológiák.
 - **`docs/history/`**: forrásként megőrzött, nem normatív anyagok. Az itt lévő chat-export nem írja felül a követelményeket.
 
 ## Függőségi szabályok
