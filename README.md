@@ -12,4 +12,5 @@ The project is moving from requirements discovery into technical planning. The r
 - [Repository structure (Hungarian)](docs/architecture/repository-structure.hu.md)
 - [PC application design (Hungarian)](docs/architecture/pc-application-design.hu.md)
 - [Proposed development sequence (Hungarian)](docs/development/development-sequence.hu.md)
+- [Windows development environment setup (Hungarian)](docs/development/windows-setup.hu.md)
 - [Free Hungarian-capable STT models (Hungarian)](docs/research/free-stt-models.hu.md)

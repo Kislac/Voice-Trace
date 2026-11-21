@@ -15,3 +15,10 @@
 - Keep speech-to-text integrations provider- and model-independent; declare engine capabilities rather than assuming every engine supports every feature.
 - Never commit recordings, personal data, API keys, or access tokens.
 - Do not create a development schedule unless explicitly requested.
+
+## Development Environment Documentation
+
+- Document the development environment needed to build, test, and run the project so another developer can reproduce it on a separate machine.
+- Record required tools, tested versions, platform-specific prerequisites, installation/configuration steps, and validation commands.
+- Clearly distinguish required tools from optional tools for other target platforms.
+- Update the relevant setup documentation whenever toolchain requirements or verified baseline versions change.

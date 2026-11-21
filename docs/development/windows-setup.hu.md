@@ -1,0 +1,124 @@
+# Windows fejlesztői környezet
+
+**Cél:** a Voice Archive Flutter-alapú Windows desktop változatának fejlesztése, futtatása és buildelése VS Code-ból.  
+**Utolsó ellenőrzés:** 2026-11-22.
+
+Ez az útmutató az aktuálisan sikeresen ellenőrzött környezetet és egy új Windows gépen reprodukálható beállításokat írja le. Nem telepíti az Android SDK-t vagy iOS/macOS eszközöket; azok külön platform setupot igényelnek.
+
+## Ellenőrzött környezet
+
+| Eszköz | Ellenőrzött változat / állapot |
+| --- | --- |
+| Windows | Windows 11 25H2, build 26200.9974 |
+| Flutter SDK | 3.50.1 stable, `C:\Users\kisla\develop\flutter` |
+| Dart SDK | 3.14.0, a Flutter SDK része |
+| Visual Studio Build Tools | 2019, 16.11.52, `Desktop development with C++` workload |
+| Windows SDK | 10.0.19041.0 |
+| VS Code Flutter extension | `Dart-Code.flutter` 3.146.0 |
+| VS Code Dart extension | `Dart-Code.dart-code` 3.146.0 |
+| Git for Windows | Már telepítve volt; ellenőrzés: `git --version` |
+
+Ezzel a környezettel a `flutter doctor -v` a Windows fejlesztési célt rendben találta, a Windows desktop eszköz felismerődött, és egy próbaalkalmazás release buildje sikeres lett. A Flutter telepítése felhasználói szintű volt; a Flutter bin könyvtára bekerült a felhasználói `PATH`-ba.
+
+## Szükséges eszközök
+
+- Git for Windows.
+- Flutter stable SDK. A Dart SDK külön telepítése nem szükséges, mert a Flutter SDK tartalmazza.
+- Visual Studio vagy Visual Studio Build Tools `Desktop development with C++` workloaddal és Windows SDK-val.
+- VS Code. A Flutter kiegészítő a Dart kiegészítőt is telepíti.
+
+A Visual Studio itt buildeszköz, nem a kötelező szerkesztő. A projekt fejlesztése VS Code-ban történik.
+
+## Telepítés új Windows gépen
+
+### 1. Git és Visual C++ buildeszközök
+
+Telepítsd a [Git for Windows](https://git-scm.com/download/win) aktuális verzióját.
+
+Telepítsd a [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) aktuális verzióját, és jelöld be a `Desktop development with C++` workloadot. A Visual Studio Installerben ellenőrizd, hogy a Windows SDK és a C++ MSVC build tools összetevő is kiválasztott.
+
+Az ezen az útmutatón rögzített gépen a régebbi Visual Studio Build Tools 2019 (16.11.52) is megfelelt a Flutter 3.50.1 `flutter doctor` ellenőrzésén és a próbabuilden. Új gépre a Visual Studio által aktuálisan támogatott Build Tools kiadás ajánlott; a tényleges toolchain állapotát mindig a `flutter doctor -v` döntse el.
+
+### 2. Flutter SDK telepítése felhasználói könyvtárba
+
+Az alábbi PowerShell példa a Flutter 3.50.1 stable hivatalos archívumát tölti le, ellenőrzi a közzétett SHA-256 összeget, és a `%USERPROFILE%\develop\flutter` mappába bontja ki. A verzió és az ellenőrző összeg verzióváltáskor frissítendő.
+
+```powershell
+$ErrorActionPreference = 'Stop'
+$installRoot = Join-Path $env:USERPROFILE 'develop'
+$archivePath = Join-Path $env:TEMP 'flutter_windows_3.50.1-stable.zip'
+$downloadUrl = 'https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.50.1-stable.zip'
+$expectedSha256 = '33c1e3d4dd08f1136ddb9c7976cfd2b0ab20296f1565b78ba176a4cbb4e140eb'
+$sdkPath = Join-Path $installRoot 'flutter'
+
+if (Test-Path $sdkPath) {
+    throw "Flutter SDK target already exists: $sdkPath"
+}
+
+New-Item -ItemType Directory -Path $installRoot -Force | Out-Null
+Invoke-WebRequest -Uri $downloadUrl -OutFile $archivePath
+$actualSha256 = (Get-FileHash -LiteralPath $archivePath -Algorithm SHA256).Hash.ToLowerInvariant()
+
+if ($actualSha256 -ne $expectedSha256) {
+    throw "Flutter SDK checksum mismatch. Expected $expectedSha256, got $actualSha256"
+}
+
+Expand-Archive -LiteralPath $archivePath -DestinationPath $installRoot
+$flutterBin = Join-Path $sdkPath 'bin'
+$userPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+$pathEntries = @($userPath -split ';' | Where-Object { $_ })
+
+if ($pathEntries -notcontains $flutterBin) {
+    $newUserPath = (@($pathEntries) + $flutterBin) -join ';'
+    [Environment]::SetEnvironmentVariable('Path', $newUserPath, 'User')
+}
+```
+
+A `PATH` módosítása után zárd be és indítsd újra a VS Code-ot és a terminálokat.
+
+### 3. VS Code kiegészítők
+
+VS Code terminálból telepíthetők:
+
+```powershell
+code --install-extension Dart-Code.flutter
+```
+
+A Flutter kiegészítő telepíti a Dart kiegészítőt is. Ellenőrzés:
+
+```powershell
+code --list-extensions --show-versions | Select-String 'Dart-Code\.(flutter|dart)'
+```
+
+## Telepítés ellenőrzése
+
+Nyiss új VS Code terminált, majd futtasd:
+
+```powershell
+git --version
+flutter --version
+dart --version
+flutter doctor -v
+flutter devices
+```
+
+A Windows buildhez a Flutter és a `Visual Studio - develop Windows apps` résznél ne legyen hiba. A Windows desktop eszköznek meg kell jelennie a `flutter devices` listájában. Az Android SDK-ra és Xcode-ra vonatkozó figyelmeztetések ezen a Windows-only setup lépésen kívül esnek.
+
+## Opcionális próbabuild
+
+A repositorytól külön, nem ideiglenes buildkönyvtárban ellenőrizheted a teljes fordítást:
+
+```powershell
+$smokePath = Join-Path $env:USERPROFILE 'develop\flutter-windows-smoke'
+flutter create --platforms=windows $smokePath
+Set-Location $smokePath
+flutter build windows
+```
+
+Siker esetén létrejön a `build\windows\x64\runner\Release\` alatti alkalmazás. A `%TEMP%` alól történő buildelés MSBuild figyelmeztetést adhat, ezért próbabuildhez a fenti, normál felhasználói könyvtárat használd.
+
+## Eszközök frissítése
+
+- A Flutter SDK-t és a VS Code kiegészítőket ne frissítsd automatikusan egy kiadás előtt; előbb ellenőrizd a frissítést egy külön ágon vagy próba-builddel.
+- Flutter-verzióváltáskor frissítsd az ellenőrzött verziót, archive URL-t és SHA-256 összeget ebben a dokumentumban.
+- Visual Studio vagy Windows SDK frissítés után futtasd újra a `flutter doctor -v` parancsot és a Windows próbabuildet.

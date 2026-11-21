@@ -9,6 +9,7 @@ A sorrend a függőségeket mutatja, nem naptári ütemterv. A felhőszinkroniz�
 ## 0. A PC-s technikai alap kiválasztása
 
 - A PC-s célról és munkafolyamatról lásd a [PC-alkalmazás tervezési vázlatát](../architecture/pc-application-design.hu.md).
+- A jelenleg ellenőrzött Windows fejlesztői környezet felállításához lásd a [Windows setup útmutatót](windows-setup.hu.md).
 - Döntés a desktop-keretrendszerről, nyelvről, buildrendszerről, csomagolásról és tesztelési eszközökről.
 - Rövid technikai próbák a Windows/Linux mikrofonkezelésre, hosszú felvétel folyamatos mentésére, visszaállítására és az offline STT futtathatóságára.
 - A közös domain-, alkalmazás- és adapterhatárok jóváhagyása.
