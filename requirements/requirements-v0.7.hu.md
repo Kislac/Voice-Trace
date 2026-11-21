@@ -1,0 +1,582 @@
+# Voice Archive -- Projektkövetelmények és technikai koncepció
+
+**Dokumentumverzió:** 0.7\
+**Állapot:** követelményfeltárás / technikai tervezés\
+**Dátum:** 2026-11-21\
+**Cél:** Kiinduló projektbrief a GitHub repositoryhoz és a GitHub
+Copilot munkájához.
+
+> Ez a dokumentum az eddigi egyeztetés összefoglalója. Nem végleges
+> architektúra és nem fejlesztési terv. Ahol egy döntés még nem
+> született meg, azt nyitott kérdésként jelöli. A Copilot ne tekintse a
+> javaslatokat automatikusan jóváhagyott követelménynek.
+
+------------------------------------------------------------------------
+
+## 1. A projekt célja
+
+A **Voice Archive** többplatformos hangrögzítő, hangarchiváló és
+beszédátíró alkalmazás.
+
+Fő céljai:
+
+-   Hangfelvételek készítése és az eredeti hangfájl megőrzése.
+-   Hanganyagok automatikus átírása offline és online STT-motorokkal.
+-   Magyar és angol nyelv támogatása kiemelt prioritással, de a rendszer
+    legyen többnyelvű.
+-   Átiratok javítása, verziózása, keresése és exportálása.
+-   Opcionális AI-alapú összefoglalók és további feldolgozások.
+-   A felhasználó saját tárhelyének használata; az első ütemben saját
+    Voice Archive szerver nélkül.
+
+## 2. Platformok
+
+### Eldöntött követelmények
+
+  -----------------------------------------------------------------------
+  Platform                            Elvárás
+  ----------------------------------- -----------------------------------
+  Android                             Teljes értékű mobilalkalmazás
+
+  iOS                                 Teljes értékű mobilalkalmazás
+
+  Windows                             Telepíthető asztali alkalmazás
+
+  Linux                               Telepíthető asztali alkalmazás
+
+  macOS                               Későbbi portolás, már az
+                                      architektúrában figyelembe kell
+                                      venni
+  -----------------------------------------------------------------------
+
+A rendelkezésre álló teszteszközök:
+
+-   Xiaomi Android telefon.
+-   iPhone SE 2022 (3. generáció).
+-   Windows PC.
+-   Linux PC.
+
+### Fejlesztési és terjesztési elvek
+
+-   A forráskód nyilvános GitHub repositoryba kerül.
+-   A projekt open-source licenc alatt készül. A pontos licenc még
+    kiválasztandó.
+-   Első körben Androidon közvetlenül telepíthető APK-k használata
+    megfelelő; a Play Store-os publikálás nem előfeltétel.
+-   Az iOS App Store-os publikálás későbbi lehetőség.
+-   A PC-s változat telepíthető alkalmazás legyen, ne kizárólag
+    böngészős PWA.
+-   A macOS build lehet későbbi, de a közös kód és platformrétegek ne
+    zárják ki.
+
+### Költségelv
+
+-   A kötelező havi előfizetés kerülendő; előnyben részesítendők az
+    ingyenes vagy nyílt forrású megoldások és az egyszeri díjas
+    szoftverek.
+-   Az online STT használatalapú díja elfogadható lehet; az alkalmazás
+    ne vállaljon át vagy rejtsen el ilyen költséget.
+-   A felhőszolgáltatók saját tárhely- vagy előfizetési díjai a
+    felhasználó szolgáltatói fiókjához tartoznak.
+
+## 3. Saját szerver nélküli működés
+
+### Eldöntött követelmények
+
+Az első ütemben mindent saját szerver nélkül kell megoldani.
+
+-   Nem készül saját Voice Archive backend vagy központi
+    alkalmazásszerver.
+-   Nem készül saját fájltároló szolgáltatás.
+-   A forráskód, dokumentáció és kiadások GitHubon lehetnek.
+-   A felhasználói hangfelvételek nem kerülnek a GitHubra.
+-   A hangfelvételek helyben, a felhasználó eszközén tárolódnak.
+-   A felhőszinkronizáció részletei egyelőre nyitott kérdések.
+
+### Felhőszolgáltatásokkal kapcsolatos eddigi elképzelés
+
+A felhasználó saját tárhelyszolgáltatásait szeretné használni. Felmerült
+a Google Drive, OneDrive, Dropbox, valamint általános szabványos
+protokollok, például WebDAV és S3-kompatibilis tárhely támogatása.
+
+**Fontos:** ez még nem végleges felhőszinkronizációs specifikáció. A
+szolgáltatók, szinkronizálási szabályok, konfliktuskezelés, titkosítás
+és hitelesítés részletei nyitottak.
+
+### Offline-first működés
+
+-   Internetkapcsolat nélkül is lehessen hangot rögzíteni, a helyi
+    felvételeket megnyitni és lejátszani, valamint a már letöltött
+    offline STT-modelleket használni.
+-   Az online STT-hez vagy felhőszolgáltatáshoz kötött feladatok
+    kapcsolat hiányában maradjanak helyben, látható várakozó állapotban;
+    a kapcsolat visszatérése önmagában ne indítson nem engedélyezett
+    fizetős feldolgozást.
+-   Az offline működéshez szükséges alkalmazásadatokat és felvételeket
+    helyben kell megőrizni. A pontos helyi tárolási és visszaállítási
+    megoldás platformfüggő tervezést igényel.
+
+## 4. Hangrögzítés
+
+### Eldöntött követelmények
+
+-   A mobilalkalmazásokban és a PC-s alkalmazásban legyen hangrögzítési
+    lehetőség.
+-   Az eredeti hangfelvételt minden esetben meg kell őrizni.
+-   A maximális felvételi időt első körben nem korlátozzuk.
+-   A folyamatos mentés kötelező követelmény: a hangadatokat rögzítés
+    közben rendszeresen, biztonságosan le kell írni a háttértárra, nem
+    csak a felvétel leállításakor.
+-   A felvétel lezárt képernyő melletti folytatása opcionális
+    funkcióként kerüljön a követelmények közé.
+-   Más alkalmazás használata közben történő rögzítés lehetőségét is
+    vizsgálni kell, az adott operációs rendszer korlátozásainak
+    figyelembevételével.
+-   Váratlan alkalmazásleállás esetén a lehető legtöbb rögzített
+    hanganyag legyen visszaállítható.
+
+### Hangformátumok
+
+A formátum nincs véglegesen kiválasztva. Több formátum támogatása
+kívánatos, de ha ez túlzott bonyolultságot okoz, kezdetben egy vagy
+néhány formátum is elegendő.
+
+Felmerült formátumok:
+
+-   M4A / AAC
+-   WAV
+-   FLAC
+-   MP3
+
+Az alkalmazásnak a támogatott importformátumokat és a saját rögzítési
+formátumot külön is kezelnie kell.
+
+## 5. Beszédfelismerés (STT)
+
+### Általános követelmények
+
+-   Offline és online beszédfelismerés is legyen.
+-   Az átírási folyamat automatikusan induljon a felhasználó
+    alapértelmezett motorjával; a felvétel közbeni részleges feldolgozás
+    is támogatandó, ha az adott motor és platform lehetővé teszi.
+-   A folyamatos, valós idejű szövegmegjelenítés nem minden motor
+    esetében elvárás; az utólagos átírás kötelező.
+-   A felvétel utáni, utólagos átírás is legyen támogatott.
+-   A rendszer többnyelvű legyen; az elérhető nyelvek az adott modelltől
+    vagy szolgáltatótól függenek.
+-   Elsődleges teszt- és használati nyelv: magyar és angol.
+-   A nyelv automatikus felismerése és kézi megadása is vizsgálandó.
+-   A modellválaszték és az STT-szolgáltatók később bővíthetők legyenek.
+
+### Átiratkövetelmények
+
+  -----------------------------------------------------------------------
+  Azonosító               Követelmény             Státusz
+  ----------------------- ----------------------- -----------------------
+    STT-01                  Automatikus átírási    Kötelező
+                                                    folyamat; felvétel
+                                                    közbeni részleges
+                                                    feldolgozás, ha a
+                                                    motor támogatja
+
+  STT-02                  Felvétel utáni átírás   Kötelező
+
+  STT-03                  Beszélők automatikus    Opcionális, ha a motor
+                          elkülönítése            támogatja
+                          (diarizáció)            
+
+  STT-04                  Mondatonkénti           Kötelező
+                          időbélyegek             
+
+  STT-05                  Kézi átiratjavítás      Kötelező
+
+  STT-06                  Minden átiratmódosítás  Kötelező
+                          verziókövetése          
+  -----------------------------------------------------------------------
+
+További következmények:
+
+-   Az eredeti hang, az automatikus átiratok és a felhasználó által
+    javított változatok külön kezelendők.
+-   Egy új feldolgozás ne írja felül észrevétlenül a korábbi átiratot.
+-   Az átiratverziókhoz rögzíteni kell, melyik STT-motor és modell
+    készítette őket.
+-   Az időbélyegek a hangfelvétel idővonalához kapcsolódjanak.
+-   Egy mondatra kattintva a lejátszás ugorhasson az adott mondat
+    hangrészletéhez.
+-   A diarizáció nem lehet az átírás előfeltétele.
+-   Ha az STT-szolgáltató vagy modell nem ad megfelelő időbélyegeket,
+    külön alignment megoldás válhat szükségessé.
+
+## 6. Offline STT modellrendszer
+
+### Eldöntött koncepció
+
+Az alkalmazás ne egyetlen beépített STT-modellhez kötődjön.
+
+A felhasználó:
+
+1.  Az alkalmazás hivatalos modellkatalógusából választhasson.
+2.  A kiválasztott modellt közvetlenül a modell hivatalos vagy
+    megbízható forrásából tölthesse le; ne a Voice Archive saját
+    szerveréről.
+3.  Saját modellfájlt is hozzáadhasson, ha az támogatott
+    futtatókörnyezethez és formátumhoz tartozik.
+4.  Később fejlesztői adapterekkel új STT-motorok legyenek hozzáadhatók.
+
+A korábban felmerült 100--200 MB-os modellméret-korlátot eltávolítottuk.
+Több gigabájtos modellek is elfogadhatók. A modellméret legyen
+választható, a tényleges RAM-, CPU- és GPU-igény pedig legyen
+feltüntetve.
+
+A nagyobb modell nem jelent automatikusan jobb felismerést minden
+nyelven és minden felvételen; a minőséget tesztelni kell.
+
+### Felmerült offline modellek és futtatókörnyezetek
+
+Ezek vizsgálandó jelöltek, nem mindegyik platformkompatibilitása
+igazolt.
+
+  -----------------------------------------------------------------------
+  Név                     Típus / szerep          Megjegyzés
+  ----------------------- ----------------------- -----------------------
+  Whisper                 Többnyelvű              Első offline
+                          STT-modellcsalád        referenciajelölt
+
+  whisper.cpp             Whisper                 PC és mobil irányban is
+                          futtatókörnyezet        vizsgálandó
+
+  Qwen3-ASR               Többnyelvű STT-modell   Magyar/angol támogatás
+                                                  és mobilfuttatás
+                                                  ellenőrizendő
+
+  NVIDIA Parakeet         STT-modellek            Elsősorban PC-s
+                                                  használat vizsgálandó
+
+  Vosk                    Offline STT toolkit és  Magyar modell minősége
+                          modellek                ellenőrizendő
+
+  sherpa-onnx             Több modell futtatására Több platform és
+                          alkalmas keretrendszer  modellformátum
+                                                  támogatása miatt
+                                                  érdekes
+  -----------------------------------------------------------------------
+
+Lehetséges hivatalos projektek:
+
+-   whisper.cpp: https://github.com/ggml-org/whisper.cpp
+-   Qwen3-ASR: https://github.com/QwenLM/Qwen3-ASR
+-   sherpa-onnx: https://github.com/k2-fsa/sherpa-onnx
+-   Vosk: https://alphacephei.com/vosk/
+
+A modellkatalógus minden bejegyzésénél lehetőség szerint tárolandó:
+
+-   Modellnév és verzió.
+-   Gyártó / karbantartó.
+-   Hivatalos letöltési URL.
+-   Fájlméret.
+-   SHA-256 vagy más ellenőrző összeg.
+-   Licenc és felhasználási feltételek.
+-   Támogatott nyelvek.
+-   Támogatott platformok és futtatókörnyezet.
+-   Becsült RAM-, CPU- és GPU-igény.
+-   Streaming, időbélyegzés és diarizáció képességei.
+
+A letöltés előtt ellenőrizni kell a forrás hitelességét, a fájl
+integritását és a licencet.
+
+### Egyéni modellek
+
+-   Támogatni kell a kiválasztott futtatókörnyezetek modellfájljainak
+    kézi hozzáadását.
+-   A rendszer ellenőrizze a modell és a futtatókörnyezet
+    kompatibilitását.
+-   Nem követelmény, hogy tetszőleges modell automatikusan működjön.
+-   Később legyen lehetőség egyedi STT-adapterek fejlesztésére.
+-   A modellkatalógus és a futtatómotorok kezelése legyen elkülönítve.
+
+## 7. STT-motor kiválasztása és hibakezelés
+
+### Eldöntött követelmények
+
+-   A felhasználó választhassa ki az alapértelmezett STT-motort.
+-   Ne válasszon az alkalmazás önállóan másik motort pusztán azért, mert
+    az gyorsabbnak vagy pontosabbnak tűnik.
+-   Ha egy motor nem érhető el vagy hibával leáll, az eredeti
+    hangfelvétel maradjon meg.
+-   A feldolgozás állapota és hibája legyen látható.
+-   Automatikus motorváltás csak külön felhasználói engedéllyel
+    történhet.
+-   Motorváltás esetén rögzíteni kell, hogy melyik motor készítette az
+    adott átiratot.
+
+## 8. Online STT -- OpenAI
+
+### Eldöntött irány
+
+-   Első online STT-szolgáltatóként az OpenAI API használata.
+-   A felhasználó a saját API-kulcsát adja meg.
+-   A hívások közvetlenül a kliensalkalmazásból történnek; az első
+    ütemben nem készül saját proxy/backend.
+-   Az API-kulcsot biztonságos, platformspecifikus titoktárolóban kell
+    tárolni.
+-   Az API-kulcs nem kerülhet a GitHub repositoryba, naplókba vagy a
+    felhőben szinkronizált felvételadatok közé.
+-   Az online átírás használatalapú költségű; a költség és az árak
+    változhatnak.
+
+Az OpenAI jelenlegi dokumentációját a fejlesztés megkezdésekor újra
+ellenőrizni kell:
+https://developers.openai.com/api/docs/guides/speech-to-text
+
+A felhasználó által megadott API-kulcs biztonságos tárolása
+platformonként eltérő megoldást igényelhet (Android Keystore, iOS
+Keychain, Windows Credential Manager/DPAPI, Linux Secret Service, macOS
+Keychain).
+
+**Fontos:** a böngészős PWA-ban megadott hosszú életű API-kulcs védelme
+nem egyenértékű a natív operációs rendszer titoktárolójával. A
+telepíthető PC-s alkalmazás az elsődleges PC-s cél.
+
+## 9. Egységes STT Engine interfész -- architekturális javaslat
+
+Javasolt elv: a Voice Archive közös STT-rétege ne függjön egyetlen
+modell vagy szolgáltató API-jától.
+
+A motorok egységes interfészen keresztül legyenek elérhetők. Az
+interfész kezelje legalább:
+
+-   motor és modell azonosítója, verziója;
+-   támogatott nyelvek és képességek;
+-   fájlalapú átírás;
+-   streaming / élő átírás, ha támogatott;
+-   megszakítás és feldolgozási állapot;
+-   átiratszegmensek és időbélyegek;
+-   beszélőazonosítók, ha támogatottak;
+-   hibák és diagnosztikai információk;
+-   modell- és szolgáltató-specifikus beállítások.
+
+A képességeket minden motor esetében deklarálni kell. A közös felület ne
+feltételezze, hogy minden modell támogatja a streaminget, diarizációt
+vagy szó szintű időbélyegeket.
+
+Ez javasolt architekturális irány, a konkrét interfész és adattípusok
+még tervezendők.
+
+## 10. PC-s alkalmazás
+
+### Eldöntött követelmények
+
+  -----------------------------------------------------------------------
+  Azonosító               Követelmény             Státusz
+  ----------------------- ----------------------- -----------------------
+  PC-01                   Telepíthető asztali     Kötelező
+                          alkalmazás              
+
+  PC-02                   Windows támogatás       Kötelező
+
+  PC-03                   Linux támogatás         Kötelező
+
+  PC-04                   Későbbi macOS-port      Kötelező
+                          lehetősége              architekturális
+                                                  szempont
+
+  PC-05                   Külső hangfájlok        Kötelező
+                          importálása             
+
+  PC-06                   Drag & drop, egy vagy   Kötelező
+                          több fájl               
+
+  PC-07                   Több felvétel kötegelt  Kötelező
+                          feldolgozása            
+
+  PC-08                   Keresés az összes       Kötelező
+                          felvétel teljes         
+                          átiratában              
+  -----------------------------------------------------------------------
+
+További viselkedési elvárások:
+
+-   Importáláskor az eredeti fájl maradjon meg.
+-   Több fájl feldolgozása háttérben, sorban történhessen.
+-   Egy fájl hibája ne állítsa le a teljes köteget.
+-   A feldolgozási sor és az egyes feladatok állapota legyen követhető.
+-   Keresési találatra kattintva megnyitható legyen a felvétel és a
+    megfelelő átiratrészlet.
+-   A PC-s alkalmazás legyen alkalmas nagyobb offline modellek
+    kezelésére is.
+
+### PC-s felület -- eddigi koncepció
+
+Ez csak felületi elképzelés, nem végleges dizájn:
+
+1.  Bal oldali navigáció: összes felvétel, kedvencek, mappák, címkék,
+    feldolgozási sor.
+2.  Középső felvétellista: cím, dátum, hossz, feldolgozási állapot.
+3.  Új felvétel indítása és külső fájlok importálása.
+4.  Részletes nézet: hanghullámforma, lejátszó, mondatonkénti átirat,
+    időbélyegek.
+5.  Átiratszerkesztő és verziótörténet.
+6.  Opcionális AI-eszközök: összefoglalás, teendők, kulcsszavak.
+
+A PC-s felület ne csak a mobilfelület nagyított változata legyen; legyen
+kényelmes hangarchívum- és átiratkezelő munkaállomás.
+
+### PC-s további javaslatok -- még nem elfogadott követelmények
+
+-   Külső átiratok importálása (TXT, SRT, VTT, JSON).
+-   Billentyűparancsok.
+-   Külső mikrofon kiválasztása.
+-   Több felvétel együttes keresése és szűrése.
+-   Kötegelt exportálás.
+
+## 11. AI-funkciók
+
+### Eddigi döntés
+
+Az AI-funkciók opcionálisak legyenek, ne legyenek szükségesek az
+alapvető rögzítéshez és átíráshoz.
+
+Felmerült funkciók:
+
+-   Rövid összefoglaló (summary).
+-   Részletes összefoglaló.
+-   Főbb pontok kiemelése.
+-   Teendők és feladatok kigyűjtése.
+-   Kulcsszavak, témák, nevek és dátumok kiemelése.
+
+A szolgáltató, a modellek, az API-kulcs kezelése és az AI-funkciók
+pontos köre még tisztázandó.
+
+## 12. Nyitott kérdések
+
+Ezekről még nem született végleges döntés. A Copilot ne találja ki a
+válaszokat, és ne tekintse őket lezárt követelménynek.
+
+### Felhőszinkronizáció
+
+-   Mely szolgáltatók legyenek támogatva elsőként?
+-   Google Drive, OneDrive, Dropbox, WebDAV, S3-kompatibilis tárhely?
+-   Egyidejűleg több tárhely használható legyen?
+-   Mi legyen a szinkronizáció forrása és konfliktuskezelése?
+-   Hogyan működjön offline állapotban és több eszköz között?
+-   Milyen titkosítás szükséges?
+
+### Adatvédelem és biztonság
+
+-   Helyi fájlok titkosítása szükséges-e?
+-   Felhasználó által megadott titkosítási kulcs?
+-   Törlési és visszaállítási szabályok?
+-   API-kulcsok és hozzáférési tokenek tárolása.
+-   Naplózás és diagnosztika adatvédelmi korlátai.
+
+### Átiratok és feldolgozás
+
+-   A valós idejű átirat hogyan kapcsolódjon az utólagos, pontosabb
+    átirathoz?
+-   A véglegesnek jelölt vagy kézzel javított szöveg hogyan védhető az
+    újrafeldolgozás felülírásától?
+-   Pontos időbélyeg-formátum és alignment megoldás.
+-   Diarizáció és beszélőnevek szerkesztése.
+-   Nyelvfelismerés és többnyelvű, kódváltásos beszéd kezelése.
+
+### STT-modellek
+
+-   Pontosan mely modellek kerüljenek az első hivatalos katalógusba?
+-   Milyen modellformátumok legyenek elsőként támogatva?
+-   Mely futtatókörnyezetek legyenek az elsődlegesek?
+-   Mobilon mely modellek és méretek reálisak?
+-   Modellfrissítés, eltávolítás, tárhelykezelés.
+-   Licenc- és forrásellenőrzési folyamat.
+-   Modellletöltés folytatása megszakítás után.
+
+### Hangfájlok
+
+-   Alapértelmezett rögzítési formátum és minőség.
+-   Támogatott importformátumok.
+-   Hang normalizálása, csatornák, mintavételi frekvencia.
+-   Felvétel szüneteltetése és folytatása.
+-   Sérült vagy részleges felvételek helyreállítása.
+
+### Keresés és rendszerezés
+
+-   Mappák, címkék, kedvencek.
+-   Metaadatok és jegyzetek.
+-   Keresés az átiratok mellett összefoglalókban is.
+-   Szűrés dátum, nyelv, modell, beszélő és címke alapján.
+
+### Export
+
+-   TXT, PDF, SRT, VTT, JSON vagy más formátumok.
+-   Eredeti hang és átirat együttes exportja.
+-   Időbélyegek és beszélőjelölések exportálása.
+-   Tömeges export.
+
+### Open-source projekt
+
+-   Végleges licenc (MIT, GPL-3.0 vagy más).
+-   Harmadik féltől származó modellek és könyvtárak licenceinek
+    kezelése.
+-   Hozzájárulási irányelvek (CONTRIBUTING).
+-   Biztonsági hibák bejelentésének folyamata.
+
+### Költség és automatikus online feldolgozás
+
+-   Kell-e minden fizetős online STT-feldolgozás előtt külön
+    felhasználói jóváhagyás, vagy elegendő egy előzetesen bekapcsolt
+    automatikus feldolgozási beállítás?
+-   Szükséges-e költségkeret, becsült díjmegjelenítés vagy más
+    költségvédelmi beállítás az API-hívások előtt?
+-   Milyen felhasználói engedély szükséges ahhoz, hogy a hangfelvétel
+    automatikusan külső STT-szolgáltatóhoz kerüljön?
+
+------------------------------------------------------------------------
+
+## 13. Copilotnak szóló projektirányelvek
+
+A következő elveket a projekt fejlesztése során tartsd be:
+
+1.  **Ne találj ki lezárt követelményt.** A fenti nyitott kérdéseket
+    jelöld nyitottnak, és kérj döntést, ha a megoldásuk szükséges.
+2.  **Ne vezess be saját szervert vagy kötelező backend szolgáltatást.**
+    Az első ütem saját szerver nélkül működjön.
+3.  **Ne tölts fel hangfelvételeket vagy személyes adatokat GitHubra.**
+4.  **Az eredeti hangfelvétel megőrzése elsődleges.** Az átírás hibája
+    vagy újrafeldolgozása nem veszélyeztetheti az eredeti fájlt.
+5.  **Az STT legyen szolgáltató- és modellfüggetlen.** Ne építsd a
+    teljes alkalmazást közvetlenül egyetlen modell API-ja köré.
+6.  **A modellkatalógus ne legyen a modellfájlok tárhelye.** A
+    modellfájlok a hivatalos vagy megbízható forrásból töltődjenek le.
+7.  **Minden modell és futtatókörnyezet licencét ellenőrizni kell.**
+8.  **A platformfüggetlen üzleti logikát válaszd el a natív
+    platformfunkcióktól.**
+9.  **A macOS-port lehetőségét már most vedd figyelembe.**
+10. **Az API-kulcsokat és tokeneket soha ne tárold a forráskódban vagy a
+    repositoryban.**
+11. **A modellképességeket futásidőben vagy deklarált metaadatokból
+    kezeld.** Ne feltételezd, hogy minden motor támogat minden funkciót.
+12. **A verziózott átiratokat ne írd felül.** Minden módosítás és új
+    feldolgozás legyen visszakövethető.
+13. **A hibák legyenek izoláltak.** Egy hangfájl vagy modell hibája ne
+    tegye használhatatlanná a teljes alkalmazást.
+14. **Dokumentáld a technikai döntéseket.** A fontos architekturális
+    döntésekhez készüljenek ADR-ek (Architecture Decision Records).
+15. **Ne készíts fejlesztési időtervet vagy ütemezést, amíg a
+    felhasználó ezt külön nem kéri.** Jelenleg a cél a technikai
+    követelmények tisztázása.
+
+## 14. Javasolt projektalapú dokumentumok
+
+Ezek később hasznosak lehetnek a repositoryban:
+
+-   `README.md` -- projektbemutató.
+-   `REQUIREMENTS.md` -- ez a követelménylista.
+-   `ARCHITECTURE.md` -- jóváhagyott rendszerarchitektúra.
+-   `DECISIONS/` -- architekturális döntési naplók.
+-   `CONTRIBUTING.md` -- közreműködési irányelvek.
+-   `SECURITY.md` -- biztonsági hibák bejelentése és biztonsági elvek.
+-   `LICENSE` -- kiválasztott open-source licenc.
+
+**A jelen dokumentum nem jelenti azt, hogy a fenti architektúra vagy
+technológiai választások már véglegesek. A jóváhagyott követelményeket
+és a nyitott kérdéseket külön kell kezelni.**

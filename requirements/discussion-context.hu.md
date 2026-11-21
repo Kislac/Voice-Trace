@@ -1,0 +1,73 @@
+# Követelményfeltárási összefoglaló
+
+**Forrás:** [A teljes ChatGPT-beszélgetés nyers exportja](../docs/history/chatgpt-export-raw.hu.md)  
+**Állapot:** háttéranyag; a jóváhagyott követelményeket a [requirements-v0.7.hu.md](requirements-v0.7.hu.md) tartalmazza.
+
+Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit rendezi. A beszélgetésben szereplő asszisztensi javaslatok, terméknevek, árak és technológiai ötletek önmagukban nem jóváhagyott követelmények.
+
+## Megerősített projektirány
+
+- A Voice Archive többplatformos hangrögzítő, hangarchívum és átíró alkalmazás.
+- A felhasználó által rögzített eredeti hangfájl elsődleges adat, azt átírás vagy újrafeldolgozás nem írhatja felül.
+- Internet nélkül is lehessen rögzíteni és a helyi archívumot használni; offline átírás letöltött, kompatibilis modell esetén is legyen elérhető.
+- A kezdeti PC-s alkalmazás telepíthető asztali alkalmazás legyen Windows és Linux alatt. A macOS-t már az architektúrában figyelembe kell venni.
+- Android és iOS teljes értékű célplatformok; a mobilos megvalósítás később következhet.
+- Az első fejlesztési cél a PC-s alkalmazás. Ez fejlesztési prioritás, nem a többi platform elhagyása.
+- Nem készül saját Voice Archive backend, központi fiók vagy saját fájltároló szolgáltatás.
+- A nyilvános GitHub-repository forráskódot és dokumentációt tartalmazhat, felhasználói hanganyagot, személyes adatot vagy titkot nem.
+- A kötelező havi előfizetés kerülendő. Ingyenes és nyílt forrású megoldások, illetve egyszeri díjak előnyösek; online STT használatalapú díja elfogadható lehet.
+
+## Funkcionális követelmények
+
+### Rögzítés és archívum
+
+- A maximális rögzítési időt első körben nem korlátozzuk.
+- A hangot rögzítés közben rendszeresen, biztonságosan menteni kell; váratlan leállás után a lehető legtöbb adat legyen helyreállítható.
+- A lezárt képernyő melletti rögzítés opcionális, és platformonként ellenőrizendő.
+- A formátumválasztás nyitott. Az importformátumok és a saját rögzítési formátum külön kezelendők.
+
+### Átírás és feldolgozás
+
+- Online és offline STT is szükséges; a nyelvek és képességek modelltől vagy szolgáltatótól függenek. Magyar és angol az elsődleges tesztnyelv.
+- Az átírás automatikusan induljon a felhasználó által beállított alapértelmezett motorral. Felvétel közbeni részleges feldolgozás lehetséges, de a folyamatos, valós idejű szövegmegjelenítés nem minden motornál elvárás.
+- Utólagos átírás kötelező. Az offline és online, illetve kézzel javított változatokat külön, visszakövethető verzióként kell kezelni.
+- Mondatonkénti időbélyeg szükséges. A diarizáció opcionális, ha az adott motor támogatja.
+- Hiba esetén az eredeti hang maradjon meg, a feldolgozási állapot legyen látható, és motorváltás csak külön felhasználói engedéllyel történhessen.
+
+### STT-motorok és modellek
+
+- Legyen hivatalos modellkatalógus; a modellfájlok közvetlenül a hivatalos vagy megbízható forrásból tölthetők le, nem a Voice Archive szerveréről.
+- A modellméret nincs korlátozva; a katalógus lehetőség szerint jelezze a méretet, licencet, nyelveket, platformokat, futtatókörnyezetet és erőforrásigényt.
+- A felhasználó támogatott futtatókörnyezethez tartozó saját modellfájlt is hozzáadhasson. Tetszőleges modell automatikus kompatibilitása nem elvárás; később fejlesztői adapterekkel bővíthető legyen.
+- A felhasználó választja ki az alapértelmezett motort. Az alkalmazás ne váltson át észrevétlenül másik motorra.
+- Első online szolgáltatóként az OpenAI API szerepel. A felhasználó saját kulcsát biztonságos, platformfüggő tárban kell tartani; a konkrét megvalósítás még nincs kiválasztva.
+
+### PC-s alkalmazás
+
+- Telepíthető Windows- és Linux-alkalmazás, későbbi macOS-port lehetőségével.
+- Külső hangfájlok egyenként és tömegesen importálhatók, többek között drag and drop használatával.
+- Több fájl feldolgozható háttérsorban; egy fájl hibája nem állíthatja le a többit.
+- A teljes átiratállományban lehessen keresni, és a találat nyissa meg a megfelelő felvételt és szövegrészt.
+
+### Költségek és opcionális AI
+
+- Az összefoglalók és egyéb generatív AI-funkciók opcionálisak; az alapvető rögzítéshez és átíráshoz nem szükségesek.
+- A fizetős, használatalapú STT elfogadható, de az automatikus feltöltéshez és a várható költség kezeléséhez felhasználói szabályokra van szükség.
+
+## Nyitott döntések
+
+- Felhőszinkronizálás: elsőként támogatott szolgáltatók és protokollok, egy vagy több tárhely, konfliktuskezelés, offline működés és titkosítás. Google Drive, OneDrive, Dropbox, WebDAV és S3 kompatibilis tárhely csak felmerült lehetőség.
+- Adatvédelem: helyi és felhős titkosítás, törlés és visszaállítás, diagnosztikai naplózás.
+- Fizetős online STT: automatikus indításhoz szükséges jóváhagyás, költségbecslés vagy felhasználói keret.
+- Pontos hangformátumok, sérült felvételek helyreállítása és szüneteltetés/folytatás.
+- Első modellkatalógus, modellformátumok és futtatókörnyezetek.
+- Átiratverziók kapcsolata az élő, utólagos és kézzel javított szöveg között.
+- Exportformátumok, mappák, címkék, jegyzetek és további keresési szűrők.
+- Nyílt forráskódú licenc.
+- A programozási nyelv, UI-keretrendszer, desktop wrapper, mobiltechnológia, csomagkezelő és helyi adatbázis.
+
+## Nem tekintendő eldöntöttnek
+
+A beszélgetésben szereplő React, TypeScript, Capacitor, Tauri, PWA, SQLite, IndexedDB, Whisper/whisper.cpp, Qwen3-ASR, Parakeet, Vosk, sherpa-onnx, S3, Cloudflare Workers és konkrét API-árak javaslatok vagy korabeli állítások voltak. Ezek közül egyik sem végleges technológiai döntés pusztán attól, hogy a beszélgetésben szerepel.
+
+A beszélgetés korábbi részeiben szerepelt kötelező saját backend/proxy és PWA-központú elképzelés, valamint 100–200 MB-os modellkeret. Ezeket a későbbi felhasználói pontosítás felülírta: saját backend nem cél, a PC-alkalmazás telepíthető legyen, a modellméret pedig választható és korlátlan lehet.

@@ -1,0 +1,12 @@
+# Local recordings and application data
+/local-data/
+/recordings/
+
+# Downloaded model artifacts
+/models-cache/
+
+# Local credentials and environment files
+.env
+.env.*
+!.env.example
+recordings
