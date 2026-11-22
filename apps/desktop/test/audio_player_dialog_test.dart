@@ -15,6 +15,7 @@ class FakePlayback implements AudioPlayback {
   Duration? sought;
   bool disposed = false;
   int toggles = 0;
+  bool? autoplay;
   @override
   Stream<Duration> get position => positions.stream;
   @override
@@ -24,8 +25,10 @@ class FakePlayback implements AudioPlayback {
   @override
   Stream<String> get errors => failures.stream;
   @override
-  Future<void> open(String path) async {
+  Future<void> open(String path, {bool play = false}) async {
+    autoplay = play;
     durations.add(const Duration(seconds: 10));
+    states.add(play);
   }
 
   @override
@@ -122,7 +125,8 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          await tester.tap(find.byIcon(Icons.play_arrow));
+          expect(player.autoplay, isTrue);
+          await tester.tap(find.byIcon(Icons.pause));
           expect(player.toggles, 1);
           player.positions.add(const Duration(milliseconds: 1500));
           await tester.pump();
@@ -184,7 +188,8 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.textContaining('Waveform unavailable'), findsOneWidget);
-      await tester.tap(find.byIcon(Icons.play_arrow));
+      expect(player.autoplay, isTrue);
+      await tester.tap(find.byIcon(Icons.pause));
       expect(player.toggles, 1);
       player.failures.add('decoder failed');
       await tester.pump();

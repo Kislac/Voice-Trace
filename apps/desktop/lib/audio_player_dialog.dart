@@ -14,7 +14,7 @@ abstract class AudioPlayback {
   Stream<Duration> get duration;
   Stream<bool> get playing;
   Stream<String> get errors;
-  Future<void> open(String path);
+  Future<void> open(String path, {bool play = false});
   Future<void> toggle();
   Future<void> seek(Duration position);
   Future<void> dispose();
@@ -36,8 +36,8 @@ class MediaKitPlayback implements AudioPlayback {
   @override
   Stream<String> get errors => _player.stream.error;
   @override
-  Future<void> open(String path) =>
-      _player.open(Media(File(path).uri.toString()), play: false);
+  Future<void> open(String path, {bool play = false}) =>
+      _player.open(Media(File(path).uri.toString()), play: play);
   @override
   Future<void> toggle() => _player.playOrPause();
   @override
@@ -108,7 +108,7 @@ class _AudioPlayerDialogState extends State<AudioPlayerDialog> {
           if (mounted) setState(() => _playerError = value);
         }),
       ]);
-      await player.open(widget.path);
+      await player.open(widget.path, play: true);
       if (mounted) setState(() => _opening = false);
     } catch (error) {
       if (mounted) {

@@ -60,7 +60,7 @@ The UTF-8 JSON object has `schema_version` (integer, currently `1`), `transcript
 
 ### Playback
 
-Use the play button on a recording to open its player. Play or pause, seek with the timeline or by clicking the waveform, and choose a transcript version. Timed segments are highlighted during playback and can be clicked to seek. Older untimed versions remain readable without invented timing; model segments are not necessarily sentences. Closing the player stops playback and waveform generation.
+Use the play button on a recording to open its player and start playback. Pause or resume, seek with the timeline or by clicking the waveform, and choose a transcript version. Timed segments are highlighted during playback and can be clicked to seek. Individual words are not highlighted: word-level timing is not stored. Older untimed versions remain readable without invented timing; model segments are not necessarily sentences. Closing the player stops playback and waveform generation.
 
 Playback uses the Windows audio-only `media_kit`/libmpv backend. Waveform generation separately uses the configured or already installed FFmpeg, streams decoded mono audio and keeps a bounded number of peaks; it does not modify the source. It does not automatically download offline tools: install a model to install the managed tools, or configure FFmpeg under **Settings > Offline tools**. A waveform failure is shown without disabling playback. Waveforms are regenerated when the player opens. Codec support depends on the bundled playback backend and FFmpeg; decoding errors are reported.
 

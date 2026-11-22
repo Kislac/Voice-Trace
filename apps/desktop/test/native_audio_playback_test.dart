@@ -8,7 +8,7 @@ void main() {
   final ffmpeg = Platform.environment['VOICE_TRACE_TEST_FFMPEG'];
   final library = Platform.environment['LIBMPV_LIBRARY_PATH'];
   test(
-    'native player opens, plays, seeks and pauses a local recording',
+    'native player autoplays, seeks and pauses a local recording',
     () async {
       final temporary = await Directory.systemTemp.createTemp(
         'voice_trace_player_',
@@ -33,12 +33,11 @@ void main() {
       final duration = player.duration
           .firstWhere((value) => value > Duration.zero)
           .timeout(const Duration(seconds: 15));
-      await player.open(path);
-      expect(await duration, const Duration(seconds: 5));
       final playing = player.playing
           .firstWhere((value) => value)
           .timeout(const Duration(seconds: 15));
-      await player.toggle();
+      await player.open(path, play: true);
+      expect(await duration, const Duration(seconds: 5));
       await playing;
       await player.seek(const Duration(seconds: 3));
       final sought = await player.position
