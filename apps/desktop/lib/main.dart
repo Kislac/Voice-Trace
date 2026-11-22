@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'archive_library.dart';
 import 'folder_library.dart';
 import 'model_dialog.dart';
 import 'transcription.dart';
@@ -16,7 +17,9 @@ void main() {
 }
 
 class VoiceArchiveApp extends StatelessWidget {
-  const VoiceArchiveApp({super.key});
+  const VoiceArchiveApp({super.key, this.initializeStorage = true});
+
+  final bool initializeStorage;
 
   @override
   Widget build(BuildContext context) {
@@ -31,13 +34,15 @@ class VoiceArchiveApp extends StatelessWidget {
         scaffoldBackgroundColor: const Color(0xFFF1F3F0),
         useMaterial3: true,
       ),
-      home: const AudioLibraryPage(),
+      home: AudioLibraryPage(initializeStorage: initializeStorage),
     );
   }
 }
 
 class AudioLibraryPage extends StatefulWidget {
-  const AudioLibraryPage({super.key});
+  const AudioLibraryPage({super.key, this.initializeStorage = true});
+
+  final bool initializeStorage;
 
   @override
   State<AudioLibraryPage> createState() => _AudioLibraryPageState();
@@ -60,7 +65,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   final List<ImportedAudio> _recordings = [];
   final List<ImportedAudio> _folderRecordings = [];
   final List<String> _folders = [];
-  FolderLibrary? _folderLibrary;
+  ArchiveLibrary? _archiveLibrary;
+  final FolderLibrary _folderScanner = FolderLibrary();
   Timer? _folderRefreshTimer;
   bool _isRefreshingFolders = false;
   String? _folderError;
@@ -73,17 +79,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   @override
   void initState() {
     super.initState();
-    _initializeFolders();
+    if (widget.initializeStorage) _initializeFolders();
   }
 
   Future<void> _initializeFolders() async {
     try {
+      final archive = await ArchiveLibrary.open(
+        ArchiveLibrary.defaultDirectory(),
+      );
+      if (!mounted) {
+        await archive.close();
+        return;
+      }
+      _archiveLibrary = archive;
       final directory = await getApplicationSupportDirectory();
       _supportDirectory = directory;
-      final library = FolderLibrary(File('${directory.path}/folders.json'));
-      final folders = await library.loadFolders();
-      if (!mounted) return;
-      _folderLibrary = library;
+      final folders = await archive.loadFolders();
       setState(() => _folders.addAll(folders));
       await _refreshFolders();
       if (!mounted) return;
@@ -99,15 +110,17 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _refreshFolders() async {
-    final library = _folderLibrary;
-    if (library == null || _isRefreshingFolders) return;
+    if (_archiveLibrary == null || _isRefreshingFolders) return;
     _isRefreshingFolders = true;
     final recordings = <ImportedAudio>[];
     final unavailable = <String>[];
     try {
       for (final folder in List<String>.of(_folders)) {
         try {
-          final files = await library.audioFiles(folder, _audioTypes.toSet());
+          final files = await _folderScanner.audioFiles(
+            folder,
+            _audioTypes.toSet(),
+          );
           for (final file in files) {
             try {
               final stat = await file.stat();
@@ -148,7 +161,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     try {
       final folder = await getDirectoryPath();
       if (folder == null || !mounted || _folders.contains(folder)) return;
-      final library = _folderLibrary;
+      final library = _archiveLibrary;
       if (library == null) throw StateError('Folder storage is unavailable');
       final updated = [..._folders, folder];
       await library.saveFolders(updated);
@@ -160,6 +173,27 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         ScaffoldMessenger.of(
           context,
         ).showSnackBar(SnackBar(content: Text('Could not add folder: $error')));
+      }
+    }
+  }
+
+  Future<void> _openLibrary() async {
+    final archive = _archiveLibrary;
+    if (archive == null) return;
+    try {
+      final executable = Platform.isWindows
+          ? 'explorer.exe'
+          : Platform.isMacOS
+          ? 'open'
+          : 'xdg-open';
+      await Process.start(executable, [archive.directory.path]);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not open Voice Archive folder: $error'),
+          ),
+        );
       }
     }
   }
@@ -185,8 +219,15 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   Future<void> _transcribe(ImportedAudio recording) async {
     final selection = _whisperSelection;
     final directory = _supportDirectory;
+    final archive = _archiveLibrary;
     if (selection == null || directory == null) {
       await _selectModel();
+      return;
+    }
+    if (archive == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Voice Archive library is not ready.')),
+      );
       return;
     }
     setState(() => _transcribingPath = recording.path);
@@ -202,14 +243,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         audioPath: recording.path,
         modelPath: modelStore.fileFor(selection.model).path,
       );
-      final result =
-          await TranscriptStore(Directory('${directory.path}/transcripts'))
-              .save(
-                audioPath: recording.path,
-                engine: engine.id,
-                model: selection.model.id,
-                text: text,
-              );
+      await TranscriptStore(archive).save(
+        audioPath: recording.path,
+        engine: engine.id,
+        model: selection.model.id,
+        text: text,
+      );
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -233,7 +272,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       );
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Transcript saved: ${result.path}')),
+          SnackBar(
+            content: Text('Transcript saved to ${archive.databasePath}'),
+          ),
         );
       }
     } catch (error) {
@@ -248,12 +289,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _showTranscripts(ImportedAudio recording) async {
-    final directory = _supportDirectory;
-    if (directory == null) return;
+    final archive = _archiveLibrary;
+    if (archive == null) return;
     try {
-      final transcripts = await TranscriptStore(
-        Directory('${directory.path}/transcripts'),
-      ).loadFor(recording.path);
+      final transcripts = await TranscriptStore(archive)
+          .loadFor(recording.path);
       if (!mounted) return;
       await showDialog<void>(
         context: context,
@@ -309,7 +349,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   Future<void> _removeFolder(String folder) async {
     try {
-      final library = _folderLibrary;
+      final library = _archiveLibrary;
       if (library == null) throw StateError('Folder storage is unavailable');
       final updated = _folders.where((item) => item != folder).toList();
       await library.saveFolders(updated);
@@ -332,6 +372,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   @override
   void dispose() {
     _folderRefreshTimer?.cancel();
+    final archive = _archiveLibrary;
+    if (archive != null) unawaited(archive.close());
     super.dispose();
   }
 
@@ -445,8 +487,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                   onImport: _importAudio,
                   onAddFolder: _addFolder,
                   onSelectModel: _selectModel,
+                  onOpenLibrary: _openLibrary,
                   modelName: _whisperSelection?.model.id,
                   isImporting: _isImporting,
+                  libraryReady: _archiveLibrary != null,
                 ),
                 Expanded(
                   child: Padding(
@@ -675,15 +719,19 @@ class _TopBar extends StatelessWidget {
     required this.onImport,
     required this.onAddFolder,
     required this.onSelectModel,
+    required this.onOpenLibrary,
     required this.modelName,
     required this.isImporting,
+    required this.libraryReady,
   });
 
   final VoidCallback onImport;
   final VoidCallback onAddFolder;
   final VoidCallback onSelectModel;
+  final VoidCallback onOpenLibrary;
   final String? modelName;
   final bool isImporting;
+  final bool libraryReady;
 
   @override
   Widget build(BuildContext context) {
@@ -700,6 +748,12 @@ class _TopBar extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            OutlinedButton.icon(
+              onPressed: libraryReady ? onOpenLibrary : null,
+              icon: const Icon(Icons.folder_open_outlined, size: 18),
+              label: const Text('Open library'),
+            ),
+            const SizedBox(width: 8),
             OutlinedButton.icon(
               onPressed: onSelectModel,
               icon: const Icon(Icons.memory, size: 18),

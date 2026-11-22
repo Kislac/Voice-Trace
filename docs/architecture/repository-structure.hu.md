@@ -3,7 +3,7 @@
 **Állapot:** technológiától független szerkezeti döntésjavaslat  
 **Fejlesztési fókusz:** először a PC-s alkalmazás; a mobil és macOS célplatformok maradnak az architektúra részei.
 
-A könyvtárak a felelősségi határokat rögzítik. A közös alkalmazási felület és logika Flutter/Dart alapú; ezt a [0001-es ADR](../decisions/0001-flutter-dart-platform.hu.md) rögzíti. A natív platformintegrációk, STT runtime-ok és tartós helyi adattárolás külön adapterként maradnak kezelve.
+A könyvtárak a felelősségi határokat rögzítik. A közös alkalmazási felület és logika Flutter/Dart alapú; ezt a [0001-es ADR](../decisions/0001-flutter-dart-platform.hu.md) rögzíti. A helyi felhasználói archívum és SQLite-katalógus elhelyezéséről a [0002-es ADR](../decisions/0002-local-archive-storage.hu.md) rendelkezik. A natív platformintegrációk és STT runtime-ok külön adapterként maradnak kezelve.
 
 ```text
 Voice-Archive/
@@ -56,4 +56,4 @@ Voice-Archive/
 
 ## Mi nincs még eldöntve?
 
-A konkrét STT-futtatókörnyezet és modell, helyi adatbázis, importált fájlok tartós kezelése, Windows/Linux csomagolás, valamint a natív audio- és fájlpluginek részletei további technikai döntések. A struktúra megőrzi a platformhatárokat anélkül, hogy ezeket előre lezárná.
+A konkrét STT-futtatókörnyezet és modell, importált fájlok további metaadatainak kezelése, Windows/Linux csomagolás, valamint a natív audio- és fájlpluginek részletei további technikai döntések. A struktúra megőrzi a platformhatárokat anélkül, hogy ezeket előre lezárná.

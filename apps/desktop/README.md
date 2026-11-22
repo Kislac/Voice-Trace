@@ -19,7 +19,7 @@ Install FFmpeg and build the CPU-only whisper.cpp runtime as described in the [W
 2. Import an audio file or add a folder, then use the **Transcribe** action on the recording. The runtime converts audio to a temporary WAV and runs locally.
 3. Use **View transcripts** on a recording to reopen saved transcript versions. Each version records the engine and model.
 
-Models are downloaded from the source recommended by whisper.cpp and verified against its published SHA-1 checksums. The models and runtime are MIT licensed. Models, remembered folder paths, and transcript versions are stored in the user's application support directory, not in the repository. FFmpeg licensing depends on the selected build and configuration.
+Models are downloaded from the source recommended by whisper.cpp and verified against its published SHA-1 checksums. The models and runtime are MIT licensed. The archive is created at `%USERPROFILE%\Voice Archive` on first app launch. It contains `catalog.sqlite` for folder references and transcript versions; **Open library** opens this folder. Models and the runtime selection remain in the user's application support directory, not in the repository. FFmpeg licensing depends on the selected build and configuration.
 
 Added folders are remembered and their immediate audio files are rescanned every five seconds; subfolders are not scanned. Individual file imports remain in memory only. Removing a folder or file from the library does not delete its source. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
 

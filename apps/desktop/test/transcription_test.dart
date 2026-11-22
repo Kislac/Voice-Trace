@@ -1,7 +1,7 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:voice_archive/archive_library.dart';
 import 'package:voice_archive/transcription.dart';
 import 'package:voice_archive/whisper_models.dart';
 
@@ -15,24 +15,31 @@ void main() {
       addTearDown(() => directory.delete(recursive: true));
       final source = File('${directory.path}/source.mp3');
       await source.writeAsString('original');
-      final store = TranscriptStore(Directory('${directory.path}/transcripts'));
-      final first = await store.save(
-        audioPath: source.path,
-        engine: 'whisper.cpp',
-        model: 'base',
-        text: 'first',
+      final library = await ArchiveLibrary.open(
+        Directory('${directory.path}/Voice Archive'),
       );
-      final second = await store.save(
-        audioPath: source.path,
-        engine: 'whisper.cpp',
-        model: 'small',
-        text: 'second',
-      );
-      expect(first.path, isNot(second.path));
-      expect(jsonDecode(await first.readAsString())['model'], 'base');
-      expect(await store.loadFor(source.path), hasLength(2));
-      expect(await store.loadFor('other.mp3'), isEmpty);
-      expect(await source.readAsString(), 'original');
+      try {
+        final store = TranscriptStore(library);
+        await store.save(
+          audioPath: source.path,
+          engine: 'whisper.cpp',
+          model: 'base',
+          text: 'first',
+        );
+        await store.save(
+          audioPath: source.path,
+          engine: 'whisper.cpp',
+          model: 'small',
+          text: 'second',
+        );
+        final transcripts = await store.loadFor(source.path);
+        expect(transcripts, hasLength(2));
+        expect(transcripts.last['model'], 'base');
+        expect(await store.loadFor('other.mp3'), isEmpty);
+        expect(await source.readAsString(), 'original');
+      } finally {
+        await library.close();
+      }
     },
   );
 
