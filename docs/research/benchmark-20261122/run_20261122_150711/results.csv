@@ -1,0 +1,2 @@
+﻿recording,model,status,duration_seconds,elapsed_seconds,max_volume_dbfs,transcript_words,reference_words,hits,substitutions,deletions,insertions,wer,reference_characters,character_errors,cer
+-XhCwpzPf2w,tiny,scored,29.802813,1.16,-0.8,24,21,9,11,1,4,0.7619047619047619,154,25,0.16233766233766234

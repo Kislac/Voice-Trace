@@ -1,0 +1,36 @@
+{
+  "metadata": {
+    "created_at": "2026-11-22T14:46:52",
+    "language": "hu",
+    "runtime": "C:\\Users\\kisla\\develop\\voice-archive-whisper-v1.9.5\\build\\bin\\Release\\whisper-cli.exe",
+    "model_directory": "C:\\Users\\kisla\\Voice Trace\\Models",
+    "source_directory": "d:\\Kislac\\GIT\\Voice-Trace\\recordings\\other\\auto_download",
+    "model_ids": [
+      "tiny"
+    ],
+    "scoring": "jiwer word error rate; Unicode NFKC/casefold, punctuation removed, known non-speech annotations excluded",
+    "limitations": "Captions may differ from verbatim speech; silent audio and missing captions are not scored.",
+    "unmatched_subtitles": [
+      "Magyarország én így szeretlek! 🇭🇺 #shorts #stumpfpatrik #literálisan [wnbtqoFfddg].hu.vtt"
+    ]
+  },
+  "runs": [
+    {
+      "recording": "-XhCwpzPf2w",
+      "model": "tiny",
+      "duration_seconds": 29.802813,
+      "elapsed_seconds": 1.12,
+      "max_volume_dbfs": -0.8,
+      "status": "scored",
+      "reference_words": 21,
+      "hits": 9,
+      "substitutions": 11,
+      "deletions": 1,
+      "insertions": 4,
+      "wer": 0.7619047619047619,
+      "reference_characters": 154,
+      "character_errors": 25,
+      "cer": 0.16233766233766234
+    }
+  ]
+}

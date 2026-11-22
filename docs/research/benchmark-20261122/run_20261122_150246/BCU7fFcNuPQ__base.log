@@ -1,0 +1,53 @@
+load_backend: loaded CPU backend from C:\Users\kisla\AppData\Roaming\com.example\Voice Trace\runtimes\whisper-b5454-x64\Release\ggml-cpu-alderlake.dll
+whisper_init_from_file_with_params_no_state: loading model from 'C:\Users\kisla\Voice Trace\Models\ggml-base.bin'
+whisper_init_with_params_no_state: use gpu    = 1
+whisper_init_with_params_no_state: flash attn = 1
+whisper_init_with_params_no_state: gpu_device = 0
+whisper_init_with_params_no_state: dtw        = 0
+whisper_init_with_params_no_state: devices    = 1
+whisper_init_with_params_no_state: backends   = 1
+whisper_model_load: loading model
+whisper_model_load: n_vocab       = 51865
+whisper_model_load: n_audio_ctx   = 1500
+whisper_model_load: n_audio_state = 512
+whisper_model_load: n_audio_head  = 8
+whisper_model_load: n_audio_layer = 6
+whisper_model_load: n_text_ctx    = 448
+whisper_model_load: n_text_state  = 512
+whisper_model_load: n_text_head   = 8
+whisper_model_load: n_text_layer  = 6
+whisper_model_load: n_mels        = 80
+whisper_model_load: ftype         = 1
+whisper_model_load: qntvr         = 0
+whisper_model_load: type          = 2 (base)
+whisper_model_load: adding 1608 extra tokens
+whisper_model_load: n_langs       = 99
+whisper_model_load:          CPU total size =   147.37 MB
+whisper_model_load: model size    =  147.37 MB
+whisper_backend_init_gpu: device 0: CPU (type: 0)
+whisper_backend_init_gpu: no GPU found
+whisper_init_state: kv self size  =    6.29 MB
+whisper_init_state: kv cross size =   18.87 MB
+whisper_init_state: kv pad  size  =    3.15 MB
+whisper_init_state: compute buffer (conv)   =   16.28 MB
+whisper_init_state: compute buffer (encode) =   23.09 MB
+whisper_init_state: compute buffer (cross)  =    4.66 MB
+whisper_init_state: compute buffer (decode) =   96.37 MB
+read_audio_data: reading audio data from 'C:\Users\kisla\AppData\Local\Temp\voice_trace_benchmark_tj9sfbu6\BCU7fFcNuPQ.wav' ...
+read_audio_data: trying to decode with miniaudio
+
+system_info: n_threads = 4 / 32 | WHISPER : VITISAI = 0 | COREML = 0 | OPENVINO = 0 | CPU : SSE3 = 1 | SSSE3 = 1 | AVX = 1 | AVX_VNNI = 1 | AVX2 = 1 | F16C = 1 | FMA = 1 | BMI2 = 1 | OPENMP = 1 | REPACK = 1 | 
+
+main: processing 'C:\Users\kisla\AppData\Local\Temp\voice_trace_benchmark_tj9sfbu6\BCU7fFcNuPQ.wav' (1475860 samples, 92.2 sec), 4 threads, 1 processors, 5 beams + best of 5, lang = hu, task = transcribe, timestamps = 1 ...
+
+output_txt: saving output to 'd:\Kislac\GIT\Voice-Trace\recordings\other\benchmark-20261122\run_20261122_150246\BCU7fFcNuPQ__base.txt'
+
+whisper_print_timings:     load time =   216.39 ms
+whisper_print_timings:     fallbacks =   0 p /   0 h
+whisper_print_timings:      mel time =    38.43 ms
+whisper_print_timings:   sample time =  1281.75 ms /  3497 runs (     0.37 ms per run)
+whisper_print_timings:   encode time =  2051.40 ms /     4 runs (   512.85 ms per run)
+whisper_print_timings:   decode time =    90.16 ms /    24 runs (     3.76 ms per run)
+whisper_print_timings:   batchd time =  5065.26 ms /  3458 runs (     1.46 ms per run)
+whisper_print_timings:   prompt time =   466.87 ms /   666 runs (     0.70 ms per run)
+whisper_print_timings:    total time =  9253.38 ms
