@@ -101,6 +101,7 @@
   "playAudio": "Play audio",
   "pauseAudio": "Pause audio",
   "playerTranscriptVersion": "Transcript version",
+  "followTranscript": "Follow transcript",
   "playerError": "Playback error: {error}",
   "@playerError": {"placeholders": {"error": {"type": "String"}}},
   "waveformError": "Waveform unavailable: {error}. Configure FFmpeg in Settings > Offline tools or install the offline tools with a model.",

@@ -90,6 +90,7 @@
   "playAudio": "Hang lejátszása",
   "pauseAudio": "Lejátszás szüneteltetése",
   "playerTranscriptVersion": "Átirat verziója",
+  "followTranscript": "Átirat automatikus követése",
   "playerError": "Lejátszási hiba: {error}",
   "waveformError": "A hullámforma nem érhető el: {error}. Állítsd be az FFmpeg-et a Beállítások > Offline eszközök alatt, vagy telepítsd az offline eszközöket egy modellel.",
   "waveformMissing": "A hullámforma nem érhető el: az FFmpeg nincs telepítve. Állítsd be a Beállítások > Offline eszközök alatt, vagy telepítsd az offline eszközöket egy modellel.",

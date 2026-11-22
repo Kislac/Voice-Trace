@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:voice_trace/audio_player_dialog.dart';
@@ -130,11 +131,30 @@ void main() {
           expect(player.toggles, 1);
           player.positions.add(const Duration(milliseconds: 1500));
           await tester.pump();
-          final first = find.ancestor(
-            of: find.text('first segment'),
-            matching: find.byType(ListTile),
+          final first = find
+              .ancestor(
+                of: find.text('first segment'),
+                matching: find.byType(Material),
+              )
+              .first;
+          final material = tester.widget<Material>(first);
+          final context = tester.element(first);
+          final colors = Theme.of(context).colorScheme;
+          expect(material.color, colors.primary);
+          final foreground = tester
+              .widget<Text>(find.text('first segment'))
+              .style!
+              .color!;
+          final l1 = foreground.computeLuminance();
+          final l2 = colors.primary.computeLuminance();
+          expect(
+            (l1 > l2 ? (l1 + 0.05) / (l2 + 0.05) : (l2 + 0.05) / (l1 + 0.05)),
+            greaterThanOrEqualTo(4.5),
           );
-          expect(tester.widget<ListTile>(first).selected, isTrue);
+          final time = tester.getTopLeft(find.text('00:00:01 – 00:00:03'));
+          final text = tester.getTopLeft(find.text('first segment'));
+          expect((time.dy - text.dy).abs(), lessThan(2));
+          expect(time.dx, lessThan(text.dx));
           await tester.tap(find.text('second segment'));
           expect(player.sought, const Duration(seconds: 3));
           await tester.tap(find.byType(Slider));
@@ -161,6 +181,93 @@ void main() {
           expect(waveform.cancelled, isTrue);
         }
       }
+    },
+  );
+
+  testWidgets(
+    'manual scroll pauses following and enabling it returns to the current segment',
+    (tester) async {
+      tester.view.physicalSize = const Size(1000, 700);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final player = FakePlayback();
+      final segments = [
+        for (var i = 0; i < 80; i++)
+          TranscriptSegment(
+            startMs: i * 1000,
+            endMs: (i + 1) * 1000,
+            text: 'segment $i',
+          ),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: AudioPlayerDialog(
+              path: 'example.wav',
+              name: 'example.wav',
+              playbackFactory: () => player,
+              waveformFactory: FakeWaveform.new,
+              ffmpeg: () async => 'ffmpeg',
+              transcripts: [
+                {
+                  'engine': 'test',
+                  'model': 'model',
+                  'createdAt': 'date',
+                  'text': 'full',
+                  'segments': segments,
+                },
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      Finder follow = find.widgetWithText(FilterChip, 'Follow transcript');
+      expect(tester.widget<FilterChip>(follow).selected, isTrue);
+      final scrollable = tester.state<ScrollableState>(
+        find
+            .descendant(
+              of: find.byType(SingleChildScrollView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
+      player.positions.add(const Duration(seconds: 45));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      final followedOffset = scrollable.position.pixels;
+      expect(followedOffset, greaterThan(500));
+      await tester.drag(
+        find.byType(SingleChildScrollView),
+        const Offset(0, 180),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(follow).selected, isFalse);
+      final manualOffset = scrollable.position.pixels;
+      expect(manualOffset, lessThan(followedOffset));
+      player.positions.add(const Duration(seconds: 60));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(scrollable.position.pixels, closeTo(manualOffset, 0.1));
+      await tester.tap(follow);
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(follow).selected, isTrue);
+      expect(scrollable.position.pixels, greaterThan(followedOffset));
+      await tester.sendEventToBinding(
+        PointerScrollEvent(
+          position: tester.getCenter(find.byType(SingleChildScrollView)),
+          scrollDelta: const Offset(0, -100),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<FilterChip>(follow).selected, isFalse);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 
