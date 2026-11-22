@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'l10n/app_localizations.dart';
 import 'whisper_models.dart';
 
 class WhisperSelection {
@@ -29,7 +30,9 @@ class ModelDialog extends StatefulWidget {
 }
 
 class _ModelDialogState extends State<ModelDialog> {
-  late final WhisperModelStore _store = WhisperModelStore(widget.modelDirectory);
+  late final WhisperModelStore _store = WhisperModelStore(
+    widget.modelDirectory,
+  );
   late final File _runtimeFile = File(
     '${widget.settingsDirectory.path}${Platform.pathSeparator}'
     'whisper-runtime.txt',
@@ -38,7 +41,8 @@ class _ModelDialogState extends State<ModelDialog> {
   String? _executable;
   String? _selected;
   String? _busy;
-  String? _error;
+  Object? _error;
+  bool _downloadError = false;
   double? _progress;
 
   @override
@@ -61,7 +65,7 @@ class _ModelDialogState extends State<ModelDialog> {
         }
       }
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) setState(() => _error = error);
     }
   }
 
@@ -77,7 +81,7 @@ class _ModelDialogState extends State<ModelDialog> {
       await _runtimeFile.writeAsString(selected.path, flush: true);
       if (mounted) setState(() => _executable = selected.path);
     } catch (error) {
-      if (mounted) setState(() => _error = '$error');
+      if (mounted) setState(() => _error = error);
     }
   }
 
@@ -86,6 +90,7 @@ class _ModelDialogState extends State<ModelDialog> {
       _busy = model.id;
       _progress = null;
       _error = null;
+      _downloadError = false;
     });
     var percent = -1;
     try {
@@ -103,7 +108,12 @@ class _ModelDialogState extends State<ModelDialog> {
         });
       }
     } catch (error) {
-      if (mounted) setState(() => _error = 'Download failed: $error');
+      if (mounted) {
+        setState(() {
+          _error = error;
+          _downloadError = true;
+        });
+      }
     } finally {
       if (mounted) setState(() => _busy = null);
     }
@@ -111,8 +121,9 @@ class _ModelDialogState extends State<ModelDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
     return AlertDialog(
-      title: const Text('Offline Whisper models'),
+      title: Text(strings.offlineModels),
       content: SizedBox(
         width: 580,
         child: SingleChildScrollView(
@@ -123,12 +134,12 @@ class _ModelDialogState extends State<ModelDialog> {
               for (final model in whisperModels)
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text('Whisper ${model.id}'),
+                  title: Text(strings.whisperModel(model.id)),
                   subtitle: Text(
-                    '${model.size} download · ${model.memory} RAM · CPU',
+                    strings.modelDetails(model.size, model.memory),
                   ),
                   leading: IconButton(
-                    tooltip: 'Select ${model.id}',
+                    tooltip: strings.selectModel(model.id),
                     onPressed: _available.contains(model.id) && _busy == null
                         ? () => setState(() => _selected = model.id)
                         : null,
@@ -146,7 +157,7 @@ class _ModelDialogState extends State<ModelDialog> {
                       : _available.contains(model.id)
                       ? const Icon(Icons.check_circle_outline)
                       : IconButton(
-                          tooltip: 'Download model',
+                          tooltip: strings.downloadModel,
                           onPressed: _busy == null
                               ? () => _download(model)
                               : null,
@@ -158,19 +169,24 @@ class _ModelDialogState extends State<ModelDialog> {
                 children: [
                   Expanded(
                     child: Text(
-                      _executable ?? 'whisper-cli.exe not selected',
+                      _executable ?? strings.runtimeNotSelected,
                       maxLines: 2,
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
                   TextButton(
                     onPressed: _chooseRuntime,
-                    child: const Text('Choose runtime'),
+                    child: Text(strings.chooseRuntime),
                   ),
                 ],
               ),
               if (_error != null)
-                Text(_error!, style: const TextStyle(color: Colors.red)),
+                Text(
+                  _downloadError
+                      ? strings.downloadFailed('$_error')
+                      : strings.modelSetupFailed('$_error'),
+                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
             ],
           ),
         ),
@@ -178,7 +194,7 @@ class _ModelDialogState extends State<ModelDialog> {
       actions: [
         TextButton(
           onPressed: _busy == null ? () => Navigator.pop(context) : null,
-          child: const Text('Cancel'),
+          child: Text(strings.cancel),
         ),
         FilledButton(
           onPressed:
@@ -194,7 +210,7 @@ class _ModelDialogState extends State<ModelDialog> {
                   ),
                 )
               : null,
-          child: const Text('Use model'),
+          child: Text(strings.useModel),
         ),
       ],
     );

@@ -4,11 +4,13 @@ import 'dart:io';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'app_build_info.dart';
 import 'archive_library.dart';
 import 'folder_library.dart';
+import 'l10n/app_localizations.dart';
 import 'model_dialog.dart';
 import 'transcription.dart';
 import 'whisper_models.dart';
@@ -17,33 +19,72 @@ void main() {
   runApp(const VoiceTraceApp());
 }
 
-class VoiceTraceApp extends StatelessWidget {
+ThemeData _appTheme(Brightness brightness) {
+  final isLight = brightness == Brightness.light;
+  return ThemeData(
+    colorScheme: ColorScheme.fromSeed(
+      seedColor: const Color(0xFF176B5B),
+      brightness: brightness,
+      surface: isLight ? const Color(0xFFF8F9F6) : null,
+    ),
+    scaffoldBackgroundColor: isLight ? const Color(0xFFF1F3F0) : null,
+    useMaterial3: true,
+  );
+}
+
+class VoiceTraceApp extends StatefulWidget {
   const VoiceTraceApp({super.key, this.initializeStorage = true});
 
   final bool initializeStorage;
+
+  @override
+  State<VoiceTraceApp> createState() => _VoiceTraceAppState();
+}
+
+class _VoiceTraceAppState extends State<VoiceTraceApp> {
+  ThemeMode _themeMode = ThemeMode.light;
+  Locale _locale = const Locale('en');
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'Voice Trace',
       debugShowCheckedModeBanner: false,
-      theme: ThemeData(
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: const Color(0xFF176B5B),
-          surface: const Color(0xFFF8F9F6),
-        ),
-        scaffoldBackgroundColor: const Color(0xFFF1F3F0),
-        useMaterial3: true,
+      locale: _locale,
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      theme: _appTheme(Brightness.light),
+      darkTheme: _appTheme(Brightness.dark),
+      themeMode: _themeMode,
+      home: AudioLibraryPage(
+        initializeStorage: widget.initializeStorage,
+        themeMode: _themeMode,
+        locale: _locale,
+        onThemeChanged: (value) => setState(() => _themeMode = value),
+        onLocaleChanged: (value) => setState(() => _locale = value),
       ),
-      home: AudioLibraryPage(initializeStorage: initializeStorage),
     );
   }
 }
 
 class AudioLibraryPage extends StatefulWidget {
-  const AudioLibraryPage({super.key, this.initializeStorage = true});
+  const AudioLibraryPage({
+    super.key,
+    this.initializeStorage = true,
+    required this.themeMode,
+    required this.locale,
+    required this.onThemeChanged,
+    required this.onLocaleChanged,
+  });
 
   final bool initializeStorage;
+  final ThemeMode themeMode;
+  final Locale locale;
+  final ValueChanged<ThemeMode> onThemeChanged;
+  final ValueChanged<Locale> onLocaleChanged;
 
   @override
   State<AudioLibraryPage> createState() => _AudioLibraryPageState();
@@ -70,7 +111,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   final FolderLibrary _folderScanner = FolderLibrary();
   Timer? _folderRefreshTimer;
   bool _isRefreshingFolders = false;
-  String? _folderError;
+  Object? _folderLoadError;
+  List<String> _unavailableFolders = [];
   Directory? _supportDirectory;
   Directory? _modelDirectory;
   WhisperSelection? _whisperSelection;
@@ -107,7 +149,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       );
     } catch (error) {
       if (mounted) {
-        setState(() => _folderError = 'Could not load folders: $error');
+        setState(() => _folderLoadError = error);
       }
     }
   }
@@ -150,9 +192,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           _folderRecordings
             ..clear()
             ..addAll(recordings);
-          _folderError = unavailable.isEmpty
-              ? null
-              : 'Unavailable folders: ${unavailable.join(', ')}';
+          _unavailableFolders = unavailable;
         });
       }
     } finally {
@@ -165,7 +205,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       final folder = await getDirectoryPath();
       if (folder == null || !mounted || _folders.contains(folder)) return;
       final library = _archiveLibrary;
-      if (library == null) throw StateError('Folder storage is unavailable');
+      if (library == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(AppLocalizations.of(context)!.storageUnavailable),
+            ),
+          );
+        }
+        return;
+      }
       final updated = [..._folders, folder];
       await library.saveFolders(updated);
       if (!mounted) return;
@@ -173,9 +222,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       await _refreshFolders();
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Could not add folder: $error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.addFolderFailed('$error'),
+            ),
+          ),
+        );
       }
     }
   }
@@ -193,7 +246,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not open Voice Trace folder: $error')),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.openLibraryFailed('$error'),
+            ),
+          ),
         );
       }
     }
@@ -204,7 +261,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     final supportDirectory = _supportDirectory;
     if (modelDirectory == null || supportDirectory == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Application storage is unavailable.')),
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.storageUnavailable),
+        ),
       );
       return;
     }
@@ -231,7 +290,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
     if (archive == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Voice Trace library is not ready.')),
+        SnackBar(content: Text(AppLocalizations.of(context)!.libraryNotReady)),
       );
       return;
     }
@@ -239,7 +298,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     try {
       final modelStore = WhisperModelStore(modelDirectory);
       if (!await modelStore.isValid(selection.model)) {
-        throw StateError('The selected model is missing or corrupted.');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(AppLocalizations.of(context)!.modelMissing)),
+          );
+        }
+        return;
       }
       final engine = WhisperCppEngine(executable: selection.executable);
       final text = await engine.transcribe(
@@ -268,7 +332,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
+              child: Text(AppLocalizations.of(context)!.close),
             ),
           ],
         ),
@@ -276,15 +340,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
-            content: Text('Transcript saved to ${archive.databasePath}'),
+            content: Text(
+              AppLocalizations.of(context)!
+                  .transcriptSaved(archive.databasePath),
+            ),
           ),
         );
       }
     } catch (error) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(SnackBar(content: Text('Transcription failed: $error')));
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.transcriptionFailed('$error'),
+            ),
+          ),
+        );
       }
     } finally {
       if (mounted) setState(() => _transcribingPath = null);
@@ -302,14 +373,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         context: context,
         builder: (context) => AlertDialog(
           title: Text(
-            'Transcripts: ${recording.name}',
+            AppLocalizations.of(context)!.transcriptsTitle(recording.name),
             maxLines: 2,
             overflow: TextOverflow.ellipsis,
           ),
           content: SizedBox(
             width: 600,
             child: transcripts.isEmpty
-                ? const Text('No transcripts yet')
+                ? Text(AppLocalizations.of(context)!.noTranscripts)
                 : SingleChildScrollView(
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
@@ -319,7 +390,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                             title: Text(
                               '${transcript['engine']} / ${transcript['model']}',
                             ),
-                            subtitle: Text('${transcript['createdAt']}'),
+                            subtitle: Text(
+                              _formatDate(
+                                context,
+                                DateTime.parse(
+                                  transcript['createdAt'] as String,
+                                ),
+                              ),
+                            ),
                             children: [
                               Padding(
                                 padding: const EdgeInsets.all(12),
@@ -336,7 +414,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: const Text('Close'),
+              child: Text(AppLocalizations.of(context)!.close),
             ),
           ],
         ),
@@ -344,7 +422,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not load transcripts: $error')),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.loadTranscriptsFailed('$error'),
+            ),
+          ),
         );
       }
     }
@@ -353,7 +435,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   Future<void> _removeFolder(String folder) async {
     try {
       final library = _archiveLibrary;
-      if (library == null) throw StateError('Folder storage is unavailable');
+      if (library == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(AppLocalizations.of(context)!.storageUnavailable),
+            ),
+          );
+        }
+        return;
+      }
       final updated = _folders.where((item) => item != folder).toList();
       await library.saveFolders(updated);
       if (!mounted) return;
@@ -366,7 +457,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Could not remove folder: $error')),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.removeFolderFailed('$error'),
+            ),
+          ),
         );
       }
     }
@@ -404,7 +499,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     try {
       final selectedFiles = await openFiles(
         acceptedTypeGroups: [
-          XTypeGroup(label: 'Audio files', extensions: _audioTypes),
+          XTypeGroup(
+            label: AppLocalizations.of(context)!.audioFiles,
+            extensions: _audioTypes,
+          ),
         ],
       );
       final existingPaths = [
@@ -445,7 +543,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       }
       if (failedFiles > 0) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('$failedFiles file(s) could not be read.')),
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.filesFailed(failedFiles),
+            ),
+          ),
         );
       }
     } catch (error) {
@@ -453,7 +555,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         return;
       }
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Could not import audio files: $error')),
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.importFailed('$error')),
+        ),
       );
     } finally {
       if (mounted) {
@@ -468,6 +572,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       builder: (context) => const _VoiceTraceAboutDialog(),
     );
   }
+
+  Future<void> _showSettings() => showDialog<void>(
+    context: context,
+    builder: (context) => _SettingsDialog(
+      themeMode: widget.themeMode,
+      locale: widget.locale,
+      onThemeChanged: widget.onThemeChanged,
+      onLocaleChanged: widget.onLocaleChanged,
+    ),
+  );
 
   String _extensionOf(String fileName) {
     final separator = fileName.lastIndexOf('.');
@@ -484,11 +598,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   @override
   Widget build(BuildContext context) {
     final visibleRecordings = _visibleRecordings;
+    final strings = AppLocalizations.of(context)!;
 
     return Scaffold(
       body: Row(
         children: [
-          _LibrarySidebar(folders: _folders, onRemoveFolder: _removeFolder),
+          _LibrarySidebar(
+            folders: _folders,
+            onRemoveFolder: _removeFolder,
+            onSettings: _showSettings,
+          ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -512,10 +631,21 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                         _LibraryHeader(
                           recordingCount: _visibleRecordings.length,
                         ),
-                        if (_folderError != null)
+                        if (_folderLoadError != null)
                           Text(
-                            _folderError!,
-                            style: const TextStyle(color: Colors.red),
+                            strings.loadFoldersFailed('$_folderLoadError'),
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        if (_unavailableFolders.isNotEmpty)
+                          Text(
+                            strings.unavailableFolders(
+                              _unavailableFolders.join(', '),
+                            ),
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
                           ),
                         const SizedBox(height: 22),
                         _SearchField(
@@ -573,21 +703,120 @@ class ImportedAudio {
   final DateTime importedAt;
 }
 
+class _SettingsDialog extends StatefulWidget {
+  const _SettingsDialog({
+    required this.themeMode,
+    required this.locale,
+    required this.onThemeChanged,
+    required this.onLocaleChanged,
+  });
+
+  final ThemeMode themeMode;
+  final Locale locale;
+  final ValueChanged<ThemeMode> onThemeChanged;
+  final ValueChanged<Locale> onLocaleChanged;
+
+  @override
+  State<_SettingsDialog> createState() => _SettingsDialogState();
+}
+
+class _SettingsDialogState extends State<_SettingsDialog> {
+  late ThemeMode _themeMode = widget.themeMode;
+  late Locale _locale = widget.locale;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return Theme(
+      data: _appTheme(
+        _themeMode == ThemeMode.dark ? Brightness.dark : Brightness.light,
+      ),
+      child: AlertDialog(
+        title: Text(strings.settings),
+        content: SizedBox(
+          width: 360,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Builder(
+                builder: (context) => Text(
+                  strings.appearance,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<ThemeMode>(
+                initialValue: _themeMode,
+                decoration: InputDecoration(labelText: strings.theme),
+                items: [
+                  DropdownMenuItem(
+                    value: ThemeMode.light,
+                    child: Text(strings.light),
+                  ),
+                  DropdownMenuItem(
+                    value: ThemeMode.dark,
+                    child: Text(strings.dark),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() => _themeMode = value);
+                  widget.onThemeChanged(value);
+                },
+              ),
+              const SizedBox(height: 16),
+              DropdownButtonFormField<Locale>(
+                initialValue: _locale,
+                decoration: InputDecoration(labelText: strings.language),
+                items: [
+                  for (final locale in AppLocalizations.supportedLocales)
+                    DropdownMenuItem(
+                      value: locale,
+                      child: Text(lookupAppLocalizations(locale).languageName),
+                    ),
+                ],
+                onChanged: (value) {
+                  if (value == null) return;
+                  setState(() => _locale = value);
+                  widget.onLocaleChanged(value);
+                },
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(strings.close),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _LibrarySidebar extends StatelessWidget {
-  const _LibrarySidebar({required this.folders, required this.onRemoveFolder});
+  const _LibrarySidebar({
+    required this.folders,
+    required this.onRemoveFolder,
+    required this.onSettings,
+  });
 
   final List<String> folders;
   final ValueChanged<String> onRemoveFolder;
+  final VoidCallback onSettings;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    final strings = AppLocalizations.of(context)!;
 
     return Container(
       width: 236,
-      decoration: const BoxDecoration(
-        color: Color(0xFFFAFBF8),
-        border: Border(right: BorderSide(color: Color(0xFFE1E5DF))),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(right: BorderSide(color: colors.outlineVariant)),
       ),
       padding: const EdgeInsets.fromLTRB(18, 24, 14, 18),
       child: Column(
@@ -621,15 +850,15 @@ class _LibrarySidebar extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 34),
-          const _SidebarItem(
+          _SidebarItem(
             icon: Icons.library_music_outlined,
-            label: 'Audio library',
+            label: strings.audioLibrary,
             selected: true,
           ),
           const SizedBox(height: 20),
-          const Text(
-            'FOLDERS',
-            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+          Text(
+            strings.folders,
+            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
           ),
           const SizedBox(height: 8),
           Expanded(
@@ -648,7 +877,7 @@ class _LibrarySidebar extends StatelessWidget {
                     ),
                   ),
                   IconButton(
-                    tooltip: 'Remove folder',
+                    tooltip: strings.removeFolder,
                     onPressed: () => onRemoveFolder(folders[index]),
                     icon: const Icon(Icons.close, size: 16),
                   ),
@@ -657,17 +886,33 @@ class _LibrarySidebar extends StatelessWidget {
             ),
           ),
           const Divider(height: 1),
+          Material(
+            color: colors.surface,
+            child: ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: const Icon(Icons.settings_outlined),
+              title: Text(strings.settings),
+              onTap: onSettings,
+            ),
+          ),
           const SizedBox(height: 14),
-          const Row(
+          Row(
             children: [
-              Icon(Icons.computer_outlined, size: 16, color: Color(0xFF68736D)),
-              SizedBox(width: 9),
+              Icon(
+                Icons.computer_outlined,
+                size: 16,
+                color: colors.onSurfaceVariant,
+              ),
+              const SizedBox(width: 9),
               Expanded(
                 child: Text(
-                  'Windows desktop',
+                  strings.windowsDesktop,
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12, color: Color(0xFF68736D)),
+                  style: TextStyle(
+                    fontSize: 12,
+                    color: colors.onSurfaceVariant,
+                  ),
                 ),
               ),
             ],
@@ -696,7 +941,7 @@ class _SidebarItem extends StatelessWidget {
     return Container(
       height: 42,
       decoration: BoxDecoration(
-        color: selected ? const Color(0xFFE7F1EC) : Colors.transparent,
+        color: selected ? colors.secondaryContainer : colors.surface,
         borderRadius: BorderRadius.circular(7),
       ),
       padding: const EdgeInsets.symmetric(horizontal: 11),
@@ -705,7 +950,9 @@ class _SidebarItem extends StatelessWidget {
           Icon(
             icon,
             size: 18,
-            color: selected ? colors.primary : const Color(0xFF68736D),
+            color: selected
+                ? colors.onSecondaryContainer
+                : colors.onSurfaceVariant,
           ),
           const SizedBox(width: 10),
           Expanded(
@@ -716,7 +963,9 @@ class _SidebarItem extends StatelessWidget {
               style: TextStyle(
                 fontSize: 13,
                 fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected ? colors.primary : const Color(0xFF39443E),
+                color: selected
+                    ? colors.onSecondaryContainer
+                    : colors.onSurface,
               ),
             ),
           ),
@@ -749,12 +998,14 @@ class _TopBar extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final colors = Theme.of(context).colorScheme;
     return Container(
       height: 66,
       padding: const EdgeInsets.symmetric(horizontal: 32),
-      decoration: const BoxDecoration(
-        color: Color(0xFFFAFBF8),
-        border: Border(bottom: BorderSide(color: Color(0xFFE1E5DF))),
+      decoration: BoxDecoration(
+        color: colors.surface,
+        border: Border(bottom: BorderSide(color: colors.outlineVariant)),
       ),
       child: SingleChildScrollView(
         scrollDirection: Axis.horizontal,
@@ -765,19 +1016,23 @@ class _TopBar extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: libraryReady ? onOpenLibrary : null,
               icon: const Icon(Icons.folder_open_outlined, size: 18),
-              label: const Text('Open library'),
+              label: Text(strings.openLibrary),
             ),
             const SizedBox(width: 8),
             OutlinedButton.icon(
               onPressed: onSelectModel,
               icon: const Icon(Icons.memory, size: 18),
-              label: Text(modelName == null ? 'Models' : 'Whisper $modelName'),
+              label: Text(
+                modelName == null
+                    ? strings.models
+                    : strings.whisperModel(modelName!),
+              ),
             ),
             const SizedBox(width: 8),
             OutlinedButton.icon(
               onPressed: onAddFolder,
               icon: const Icon(Icons.create_new_folder_outlined, size: 18),
-              label: const Text('Add folder'),
+              label: Text(strings.addFolder),
             ),
             const SizedBox(width: 8),
             FilledButton.icon(
@@ -788,13 +1043,15 @@ class _TopBar extends StatelessWidget {
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
                   : const Icon(Icons.file_upload_outlined, size: 18),
-              label: Text(isImporting ? 'Importing...' : 'Import audio'),
+              label: Text(
+                isImporting ? strings.importing : strings.importAudio,
+              ),
             ),
             const SizedBox(width: 8),
             OutlinedButton.icon(
               onPressed: onAbout,
               icon: const Icon(Icons.info_outline, size: 18),
-              label: const Text('About'),
+              label: Text(strings.about),
             ),
           ],
         ),
@@ -808,24 +1065,25 @@ class _VoiceTraceAboutDialog extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
     return AlertDialog(
       title: const Text('Voice Trace'),
-      content: const SingleChildScrollView(
+      content: SingleChildScrollView(
         child: ListBody(
           children: [
-            _AboutValue(label: 'Version', value: appVersion),
-            _AboutValue(label: 'Channel', value: appChannel),
-            _AboutValue(label: 'Build', value: appBuild),
-            _AboutValue(label: 'Branch', value: appGitBranch),
-            _AboutValue(label: 'Commit', value: appGitCommit),
-            _AboutValue(label: 'Platform', value: 'Windows desktop'),
+            _AboutValue(label: strings.version, value: appVersion),
+            _AboutValue(label: strings.channel, value: appChannel),
+            _AboutValue(label: strings.build, value: appBuild),
+            _AboutValue(label: strings.branch, value: appGitBranch),
+            _AboutValue(label: strings.commit, value: appGitCommit),
+            _AboutValue(label: strings.platform, value: strings.windowsDesktop),
           ],
         ),
       ),
       actions: [
         TextButton(
           onPressed: Navigator.of(context).pop,
-          child: const Text('Close'),
+          child: Text(strings.close),
         ),
       ],
     );
@@ -866,28 +1124,33 @@ class _LibraryHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final colors = Theme.of(context).colorScheme;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
-        const Expanded(
+        Expanded(
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Text(
-                'Audio library',
-                style: TextStyle(fontSize: 25, fontWeight: FontWeight.w700),
+                strings.audioLibrary,
+                style: const TextStyle(
+                  fontSize: 25,
+                  fontWeight: FontWeight.w700,
+                ),
               ),
-              SizedBox(height: 5),
+              const SizedBox(height: 5),
               Text(
-                'Imported recordings',
-                style: TextStyle(fontSize: 13, color: Color(0xFF68736D)),
+                strings.importedRecordings,
+                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
               ),
             ],
           ),
         ),
         Text(
-          '$recordingCount ${recordingCount == 1 ? 'file' : 'files'}',
-          style: const TextStyle(fontSize: 12, color: Color(0xFF68736D)),
+          strings.fileCount(recordingCount),
+          style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
         ),
       ],
     );
@@ -901,23 +1164,24 @@ class _SearchField extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
     return SizedBox(
       width: 360,
       child: TextField(
         onChanged: onChanged,
         decoration: InputDecoration(
-          hintText: 'Search imported files',
+          hintText: AppLocalizations.of(context)!.searchFiles,
           prefixIcon: const Icon(Icons.search, size: 19),
           isDense: true,
           filled: true,
-          fillColor: const Color(0xFFFAFBF8),
+          fillColor: colors.surface,
           border: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: Color(0xFFDCE2DC)),
+            borderSide: BorderSide(color: colors.outlineVariant),
           ),
           enabledBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
-            borderSide: const BorderSide(color: Color(0xFFDCE2DC)),
+            borderSide: BorderSide(color: colors.outlineVariant),
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
@@ -939,8 +1203,9 @@ class _EmptyLibrary extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
     if (hasSearchQuery) {
-      return const Center(child: Text('No matching files'));
+      return Center(child: Text(strings.noMatchingFiles));
     }
 
     final colors = Theme.of(context).colorScheme;
@@ -954,27 +1219,27 @@ class _EmptyLibrary extends StatelessWidget {
               width: 58,
               height: 58,
               decoration: BoxDecoration(
-                color: const Color(0xFFE7F1EC),
+                color: colors.secondaryContainer,
                 borderRadius: BorderRadius.circular(14),
               ),
               child: Icon(Icons.graphic_eq, size: 30, color: colors.primary),
             ),
             const SizedBox(height: 18),
-            const Text(
-              'No recordings yet',
-              style: TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
+            Text(
+              strings.noRecordings,
+              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
             ),
             const SizedBox(height: 7),
-            const Text(
-              'Import audio files to start building your local library.',
+            Text(
+              strings.emptyLibraryMessage,
               textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: Color(0xFF68736D)),
+              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
             ),
             const SizedBox(height: 18),
             OutlinedButton.icon(
               onPressed: onImport,
               icon: const Icon(Icons.add, size: 18),
-              label: const Text('Choose audio files'),
+              label: Text(strings.chooseAudioFiles),
             ),
           ],
         ),
@@ -1033,28 +1298,28 @@ class _RecordingListHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.fromLTRB(14, 0, 10, 10),
+    final strings = AppLocalizations.of(context)!;
+    final style = TextStyle(
+      fontSize: 11,
+      fontWeight: FontWeight.w600,
+      color: Theme.of(context).colorScheme.onSurfaceVariant,
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 0, 10, 10),
       child: Row(
         children: [
-          Expanded(flex: 5, child: Text('Name', style: _tableHeaderStyle)),
-          Expanded(flex: 2, child: Text('Format', style: _tableHeaderStyle)),
-          Expanded(flex: 2, child: Text('Size', style: _tableHeaderStyle)),
-          Expanded(flex: 2, child: Text('Added', style: _tableHeaderStyle)),
-          SizedBox(width: 42),
-          SizedBox(width: 42),
-          SizedBox(width: 42),
+          Expanded(flex: 5, child: Text(strings.name, style: style)),
+          Expanded(flex: 2, child: Text(strings.format, style: style)),
+          Expanded(flex: 2, child: Text(strings.size, style: style)),
+          Expanded(flex: 2, child: Text(strings.added, style: style)),
+          const SizedBox(width: 42),
+          const SizedBox(width: 42),
+          const SizedBox(width: 42),
         ],
       ),
     );
   }
 }
-
-const _tableHeaderStyle = TextStyle(
-  fontSize: 11,
-  fontWeight: FontWeight.w600,
-  color: Color(0xFF68736D),
-);
 
 class _RecordingRow extends StatelessWidget {
   const _RecordingRow({
@@ -1073,16 +1338,17 @@ class _RecordingRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       child: Row(
         children: [
-          const SizedBox(
+          SizedBox(
             width: 38,
             child: Icon(
               Icons.audio_file_outlined,
               size: 20,
-              color: Color(0xFF52625A),
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
             ),
           ),
           Expanded(
@@ -1110,21 +1376,21 @@ class _RecordingRow extends StatelessWidget {
           Expanded(
             flex: 2,
             child: Text(
-              _formatBytes(recording.sizeBytes),
+              _formatBytes(context, recording.sizeBytes),
               style: const TextStyle(fontSize: 12),
             ),
           ),
           Expanded(
             flex: 2,
             child: Text(
-              _formatDate(recording.importedAt),
+              _formatDate(context, recording.importedAt),
               style: const TextStyle(fontSize: 12),
             ),
           ),
           SizedBox(
             width: 42,
             child: IconButton(
-              tooltip: 'View transcripts',
+              tooltip: strings.viewTranscripts,
               onPressed: onShowTranscripts,
               icon: const Icon(Icons.description_outlined, size: 18),
               visualDensity: VisualDensity.compact,
@@ -1141,7 +1407,7 @@ class _RecordingRow extends StatelessWidget {
                     ),
                   )
                 : IconButton(
-                    tooltip: 'Transcribe',
+                    tooltip: strings.transcribe,
                     onPressed: onTranscribe,
                     icon: const Icon(Icons.transcribe_outlined, size: 18),
                     visualDensity: VisualDensity.compact,
@@ -1150,7 +1416,7 @@ class _RecordingRow extends StatelessWidget {
           SizedBox(
             width: 42,
             child: IconButton(
-              tooltip: 'Remove from list',
+              tooltip: strings.removeFromList,
               onPressed: onRemove,
               icon: const Icon(Icons.close, size: 17),
               visualDensity: VisualDensity.compact,
@@ -1167,34 +1433,39 @@ class _OriginalFilesNote extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return const Padding(
-      padding: EdgeInsets.only(top: 12),
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
       child: Text(
-        'Original files are left untouched.',
-        style: TextStyle(fontSize: 11, color: Color(0xFF68736D)),
+        AppLocalizations.of(context)!.originalFilesNote,
+        style: TextStyle(
+          fontSize: 11,
+          color: Theme.of(context).colorScheme.onSurfaceVariant,
+        ),
       ),
     );
   }
 }
 
-String _formatBytes(int bytes) {
+String _formatBytes(BuildContext context, int bytes) {
+  final locale = Localizations.localeOf(context).toString();
+  final strings = AppLocalizations.of(context)!;
+  final number = NumberFormat.decimalPatternDigits(
+    locale: locale,
+    decimalDigits: bytes < 1024 ? 0 : 1,
+  );
   if (bytes < 1024) {
-    return '$bytes B';
+    return strings.byteSize(number.format(bytes), 'B');
   }
   if (bytes < 1024 * 1024) {
-    return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return strings.byteSize(number.format(bytes / 1024), 'KB');
   }
   if (bytes < 1024 * 1024 * 1024) {
-    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    return strings.byteSize(number.format(bytes / (1024 * 1024)), 'MB');
   }
-  return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1)} GB';
+  return strings.byteSize(number.format(bytes / (1024 * 1024 * 1024)), 'GB');
 }
 
-String _formatDate(DateTime dateTime) {
-  final localDate = dateTime.toLocal();
-  final month = localDate.month.toString().padLeft(2, '0');
-  final day = localDate.day.toString().padLeft(2, '0');
-  final hour = localDate.hour.toString().padLeft(2, '0');
-  final minute = localDate.minute.toString().padLeft(2, '0');
-  return '$month/$day/${localDate.year} $hour:$minute';
+String _formatDate(BuildContext context, DateTime dateTime) {
+  final locale = Localizations.localeOf(context).toString();
+  return DateFormat.yMd(locale).add_jm().format(dateTime.toLocal());
 }
