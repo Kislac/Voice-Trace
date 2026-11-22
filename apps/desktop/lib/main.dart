@@ -602,10 +602,11 @@ class _LibrarySidebar extends StatelessWidget {
                   color: colors.primary,
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: const Icon(
-                  Icons.graphic_eq,
-                  color: Colors.white,
-                  size: 22,
+                child: Image.asset(
+                  'assets/branding/brand/symbol/png/icon-cyan-blue-transparent.png',
+                  width: 26,
+                  height: 26,
+                  fit: BoxFit.contain,
                 ),
               ),
               const SizedBox(width: 11),
