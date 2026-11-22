@@ -447,6 +447,26 @@ Ez csak felületi elképzelés, nem végleges dizájn:
 A PC-s felület ne csak a mobilfelület nagyított változata legyen; legyen
 kényelmes hangarchívum- és átiratkezelő munkaállomás.
 
+### Diktálás -- későbbi PC-s funkció
+
+-   Billentyűkombinációval lehessen diktálást indítani, és a
+    felismert beszédet egy adott jegyzetbe bevinni. A használati élmény
+    a Windows `Win+H` diktálási funkciójához hasonló; ez nem köti ki
+    ugyanannak a billentyűkombinációnak a használatát.
+-   A diktálás a felhasználó által választott STT-motorral és modellel
+    működjön. A motorok és modellek képességeit, a támogatott nyelveket
+    és platformkorlátokat figyelembe kell venni; nem feltételezhető,
+    hogy minden motor támogat folyamatos, valós idejű átírást.
+-   Offline és online motor használatakor is az általános
+    motorválasztási, hibakezelési, adatvédelmi és online feldolgozási
+    engedélyezési követelmények érvényesek. A diktálás nem helyettesíti
+    a meglévő rögzítési és átírási funkciókat, és nem veszélyeztetheti
+    a megőrzött eredeti felvételeket.
+
+A célként szolgáló jegyzet köre, a gyorsbillentyű hatóköre és a
+működés további részletei nyitottak; lásd a 12. fejezetet. A funkcióhoz
+nem tartozik meghatározott fejlesztési ütem.
+
 ### Megjelenési témák -- minden platformon
 
 -   A felület kezdetben világos és sötét témát támogasson, amelyek
@@ -481,7 +501,7 @@ kényelmes hangarchívum- és átiratkezelő munkaállomás.
 ### PC-s további javaslatok -- még nem elfogadott követelmények
 
 -   Külső átiratok importálása (TXT, SRT, VTT, JSON).
--   Billentyűparancsok.
+-   További billentyűparancsok a diktáláson kívül.
 -   Külső mikrofon kiválasztása.
 -   Több felvétel együttes keresése és szűrése.
 -   Kötegelt exportálás.
@@ -586,6 +606,25 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
     jogosultságvesztés, operációs rendszer általi leállítás, illetve
     alkalmazáshiba esetén? Hogyan jelezzük a hibát, az esetleges
     kimaradást és a visszaállítható adatokat?
+
+### Diktálás
+
+-   A céljegyzet a Voice Archive saját jegyzete legyen, vagy más
+    alkalmazás aktív szövegmezőjébe is lehessen diktálni?
+-   A billentyűkombináció csak az alkalmazáson belül vagy globálisan is
+    működjön? Módosítható legyen-e, és hogyan kezeljük a rendszerrel
+    vagy más alkalmazásokkal való ütközéseket?
+-   Hogyan induljon és álljon le a diktálás, hogyan legyen látható az
+    aktív mikrofon, és mi történjen, ha a célmező vagy a fókusz
+    megváltozik?
+-   A szöveg folyamatosan vagy csak a feldolgozás végén kerüljön a
+    jegyzetbe? Hogyan kezeljük a részleges és javított eredményeket,
+    illetve a nem streamingképes motorokat?
+-   A diktálás hangja megőrzendő felvétel legyen-e, és hogyan
+    kapcsolódjon a jegyzethez és az átiratverziókhoz? Hogyan védjük a
+    meglévő jegyzet tartalmát hiba vagy megszakítás esetén?
+-   Mely PC-s platformokon, milyen jogosultságokkal és technikai
+    korlátokkal működjön, különösen külső alkalmazások esetén?
 
 ### Keresés és rendszerezés
 

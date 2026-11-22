@@ -53,6 +53,9 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - Külső hangfájlok egyenként és tömegesen importálhatók, többek között drag and drop használatával.
 - Több fájl feldolgozható háttérsorban; egy fájl hibája nem állíthatja le a többit.
 - A teljes átiratállományban lehessen keresni, és a találat nyissa meg a megfelelő felvételt és szövegrészt.
+- Későbbi PC-s funkcióként billentyűkombinációval indítható diktálás
+  legyen egy adott jegyzetbe, a felhasználó által választott STT-motorral
+  és modellel. A céljegyzet köre és a működés részletei még nyitottak.
 
 ### Megjelenés
 
@@ -82,6 +85,8 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
   és platformonkénti hosszú távú működése.
 - Első modellkatalógus, modellformátumok és futtatókörnyezetek.
 - Átiratverziók kapcsolata az élő, utólagos és kézzel javított szöveg között.
+- A diktálás célja, gyorsbillentyűjének hatóköre, szövegbevitele,
+  hangjának megőrzése és platformonkénti lehetőségei.
 - Exportformátumok, mappák, címkék, jegyzetek és további keresési szűrők.
 - A téma alapértelmezése, rendszerbeállításhoz igazítása, megőrzése és
   szinkronizálása, valamint a későbbi egyéni témák létrehozásának módja.
