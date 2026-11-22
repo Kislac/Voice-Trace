@@ -17,6 +17,8 @@ Ez az útmutató az aktuálisan sikeresen ellenőrzött környezetet és egy új
 | VS Code Flutter extension | `Dart-Code.flutter` 3.146.0 |
 | VS Code Dart extension | `Dart-Code.dart-code` 3.146.0 |
 | Windows Developer Mode | Bekapcsolva; Flutter plugin symlinkekhez szükséges |
+| FFmpeg | 8.0.1 essentials build; helyi hangkonverzióhoz |
+| whisper.cpp | v1.9.5, saját fordítás, CPU-s `whisper-cli` |
 | Git for Windows | Már telepítve volt; ellenőrzés: `git --version` |
 
 Ezzel a környezettel a `flutter doctor -v` a Windows fejlesztési célt rendben találta, a Windows desktop eszköz felismerődött, és egy próbaalkalmazás release buildje sikeres lett. A Flutter telepítése felhasználói szintű volt; a Flutter bin könyvtára bekerült a felhasználói `PATH`-ba.
@@ -115,6 +117,22 @@ flutter devices
 ```
 
 A Windows buildhez a Flutter és a `Visual Studio - develop Windows apps` résznél ne legyen hiba. A Windows desktop eszköznek meg kell jelennie a `flutter devices` listájában. Az app mappájában ellenőrizd a függőségek feloldását is `flutter pub get` paranccsal. Az Android SDK-ra és Xcode-ra vonatkozó figyelmeztetések ezen a Windows-only setup lépésen kívül esnek.
+
+## Offline átírás előfeltételei
+
+Az átíráshoz FFmpeg szükséges a `PATH`-ban. Ellenőrzés: `ffmpeg -version`. Az ellenőrzött gépen a Gyan.dev 8.0.1 essentials buildje működött. Az FFmpeg kiadásának licence és használati feltételei a build konfigurációjától függenek; ezeket terjesztés előtt külön ellenőrizni kell.
+
+A CPU-s whisper.cpp futtató a meglévő C++ buildeszközökkel fordítható. A lenti példa friss célkönyvtárat feltételez, és a repositoryn kívül dolgozik. Az újabb Visual Studio kiadásokban a CMake útvonala eltérhet; a megfelelő `cmake.exe` útvonalát kell megadni.
+
+```powershell
+$whisperRoot = Join-Path $env:USERPROFILE 'develop\voice-archive-whisper-v1.9.5'
+$cmake = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2019\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
+git clone --branch v1.9.5 --depth 1 https://github.com/ggml-org/whisper.cpp.git $whisperRoot
+& $cmake -S $whisperRoot -B "$whisperRoot\build" -A x64 -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON
+& $cmake --build "$whisperRoot\build" --config Release --target whisper-cli -j 4
+```
+
+Az alkalmazás **Models > Choose runtime** gombjával válaszd ki a `$whisperRoot\build\bin\Release\whisper-cli.exe` fájlt. A mellette lévő DLL fájlokat a helyükön kell hagyni. A futtató nem része az alkalmazás buildjének; másik gépen is külön kell elkészíteni vagy telepíteni. A gépen ellenőrzött CPU-s build AVX2-t használ. Az appban kiválasztott modellek közvetlenül a whisper.cpp által ajánlott forrásból töltődnek le, majd az ott közzétett SHA-1 összeggel ellenőrződnek. Az eredeti hangfájl változatlan marad; a konverzióhoz ideiglenes tárhely szükséges.
 
 ## Opcionális próbabuild
 

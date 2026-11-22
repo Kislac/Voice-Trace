@@ -1,6 +1,15 @@
+import 'dart:async';
+import 'dart:io';
+
 import 'package:material_ui/material_ui.dart';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:path_provider/path_provider.dart';
+
+import 'folder_library.dart';
+import 'model_dialog.dart';
+import 'transcription.dart';
+import 'whisper_models.dart';
 
 void main() {
   runApp(const VoiceArchiveApp());
@@ -49,16 +58,295 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   ];
 
   final List<ImportedAudio> _recordings = [];
+  final List<ImportedAudio> _folderRecordings = [];
+  final List<String> _folders = [];
+  FolderLibrary? _folderLibrary;
+  Timer? _folderRefreshTimer;
+  bool _isRefreshingFolders = false;
+  String? _folderError;
+  Directory? _supportDirectory;
+  WhisperSelection? _whisperSelection;
+  String? _transcribingPath;
   String _searchQuery = '';
   bool _isImporting = false;
 
+  @override
+  void initState() {
+    super.initState();
+    _initializeFolders();
+  }
+
+  Future<void> _initializeFolders() async {
+    try {
+      final directory = await getApplicationSupportDirectory();
+      _supportDirectory = directory;
+      final library = FolderLibrary(File('${directory.path}/folders.json'));
+      final folders = await library.loadFolders();
+      if (!mounted) return;
+      _folderLibrary = library;
+      setState(() => _folders.addAll(folders));
+      await _refreshFolders();
+      if (!mounted) return;
+      _folderRefreshTimer = Timer.periodic(
+        const Duration(seconds: 5),
+        (_) => _refreshFolders(),
+      );
+    } catch (error) {
+      if (mounted) {
+        setState(() => _folderError = 'Could not load folders: $error');
+      }
+    }
+  }
+
+  Future<void> _refreshFolders() async {
+    final library = _folderLibrary;
+    if (library == null || _isRefreshingFolders) return;
+    _isRefreshingFolders = true;
+    final recordings = <ImportedAudio>[];
+    final unavailable = <String>[];
+    try {
+      for (final folder in List<String>.of(_folders)) {
+        try {
+          final files = await library.audioFiles(folder, _audioTypes.toSet());
+          for (final file in files) {
+            try {
+              final stat = await file.stat();
+              final name = file.uri.pathSegments.last;
+              recordings.add(
+                ImportedAudio(
+                  path: file.path,
+                  name: name,
+                  extension: _extensionOf(name),
+                  sizeBytes: stat.size,
+                  importedAt: stat.modified,
+                ),
+              );
+            } on FileSystemException {
+              continue;
+            }
+          }
+        } on FileSystemException {
+          unavailable.add(folder);
+        }
+      }
+      if (mounted) {
+        setState(() {
+          _folderRecordings
+            ..clear()
+            ..addAll(recordings);
+          _folderError = unavailable.isEmpty
+              ? null
+              : 'Unavailable folders: ${unavailable.join(', ')}';
+        });
+      }
+    } finally {
+      _isRefreshingFolders = false;
+    }
+  }
+
+  Future<void> _addFolder() async {
+    try {
+      final folder = await getDirectoryPath();
+      if (folder == null || !mounted || _folders.contains(folder)) return;
+      final library = _folderLibrary;
+      if (library == null) throw StateError('Folder storage is unavailable');
+      final updated = [..._folders, folder];
+      await library.saveFolders(updated);
+      if (!mounted) return;
+      setState(() => _folders.add(folder));
+      await _refreshFolders();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Could not add folder: $error')));
+      }
+    }
+  }
+
+  Future<void> _selectModel() async {
+    final directory = _supportDirectory;
+    if (directory == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Application storage is unavailable.')),
+      );
+      return;
+    }
+    final selection = await showDialog<WhisperSelection>(
+      context: context,
+      builder: (context) =>
+          ModelDialog(directory: directory, selection: _whisperSelection),
+    );
+    if (mounted && selection != null) {
+      setState(() => _whisperSelection = selection);
+    }
+  }
+
+  Future<void> _transcribe(ImportedAudio recording) async {
+    final selection = _whisperSelection;
+    final directory = _supportDirectory;
+    if (selection == null || directory == null) {
+      await _selectModel();
+      return;
+    }
+    setState(() => _transcribingPath = recording.path);
+    try {
+      final modelStore = WhisperModelStore(
+        Directory('${directory.path}/models'),
+      );
+      if (!await modelStore.isValid(selection.model)) {
+        throw StateError('The selected model is missing or corrupted.');
+      }
+      final engine = WhisperCppEngine(executable: selection.executable);
+      final text = await engine.transcribe(
+        audioPath: recording.path,
+        modelPath: modelStore.fileFor(selection.model).path,
+      );
+      final result =
+          await TranscriptStore(Directory('${directory.path}/transcripts'))
+              .save(
+                audioPath: recording.path,
+                engine: engine.id,
+                model: selection.model.id,
+                text: text,
+              );
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            recording.name,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          content: SizedBox(
+            width: 600,
+            child: SingleChildScrollView(child: SelectableText(text)),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Transcript saved: ${result.path}')),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(SnackBar(content: Text('Transcription failed: $error')));
+      }
+    } finally {
+      if (mounted) setState(() => _transcribingPath = null);
+    }
+  }
+
+  Future<void> _showTranscripts(ImportedAudio recording) async {
+    final directory = _supportDirectory;
+    if (directory == null) return;
+    try {
+      final transcripts = await TranscriptStore(
+        Directory('${directory.path}/transcripts'),
+      ).loadFor(recording.path);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            'Transcripts: ${recording.name}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+          content: SizedBox(
+            width: 600,
+            child: transcripts.isEmpty
+                ? const Text('No transcripts yet')
+                : SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        for (final transcript in transcripts)
+                          ExpansionTile(
+                            title: Text(
+                              '${transcript['engine']} / ${transcript['model']}',
+                            ),
+                            subtitle: Text('${transcript['createdAt']}'),
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.all(12),
+                                child: SelectableText(
+                                  transcript['text'] as String,
+                                ),
+                              ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not load transcripts: $error')),
+        );
+      }
+    }
+  }
+
+  Future<void> _removeFolder(String folder) async {
+    try {
+      final library = _folderLibrary;
+      if (library == null) throw StateError('Folder storage is unavailable');
+      final updated = _folders.where((item) => item != folder).toList();
+      await library.saveFolders(updated);
+      if (!mounted) return;
+      setState(() {
+        _folders
+          ..clear()
+          ..addAll(updated);
+      });
+      await _refreshFolders();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not remove folder: $error')),
+        );
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _folderRefreshTimer?.cancel();
+    super.dispose();
+  }
+
   List<ImportedAudio> get _visibleRecordings {
     final normalizedQuery = _searchQuery.trim().toLowerCase();
+    final recordingsByPath = <String, ImportedAudio>{
+      for (final recording in _folderRecordings) recording.path: recording,
+      for (final recording in _recordings) recording.path: recording,
+    };
+    final recordings = recordingsByPath.values.toList();
     if (normalizedQuery.isEmpty) {
-      return _recordings;
+      return recordings;
     }
 
-    return _recordings
+    return recordings
         .where(
           (recording) => recording.name.toLowerCase().contains(normalizedQuery),
         )
@@ -74,7 +362,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           XTypeGroup(label: 'Audio files', extensions: _audioTypes),
         ],
       );
-      final existingPaths = _recordings.map((item) => item.path).toSet();
+      final existingPaths = [
+        ..._recordings,
+        ..._folderRecordings,
+      ].map((item) => item.path).toSet();
       final importedFiles = <ImportedAudio>[];
       var failedFiles = 0;
 
@@ -145,19 +436,32 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     return Scaffold(
       body: Row(
         children: [
-          const _LibrarySidebar(),
+          _LibrarySidebar(folders: _folders, onRemoveFolder: _removeFolder),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                _TopBar(onImport: _importAudio, isImporting: _isImporting),
+                _TopBar(
+                  onImport: _importAudio,
+                  onAddFolder: _addFolder,
+                  onSelectModel: _selectModel,
+                  modelName: _whisperSelection?.model.id,
+                  isImporting: _isImporting,
+                ),
                 Expanded(
                   child: Padding(
                     padding: const EdgeInsets.fromLTRB(32, 28, 32, 20),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _LibraryHeader(recordingCount: _recordings.length),
+                        _LibraryHeader(
+                          recordingCount: _visibleRecordings.length,
+                        ),
+                        if (_folderError != null)
+                          Text(
+                            _folderError!,
+                            style: const TextStyle(color: Colors.red),
+                          ),
                         const SizedBox(height: 22),
                         _SearchField(
                           onChanged: (value) =>
@@ -167,12 +471,21 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                         Expanded(
                           child: visibleRecordings.isEmpty
                               ? _EmptyLibrary(
-                                  hasSearchQuery: _searchQuery.trim().isNotEmpty,
+                                  hasSearchQuery: _searchQuery
+                                      .trim()
+                                      .isNotEmpty,
                                   onImport: _importAudio,
                                 )
                               : _RecordingList(
                                   recordings: visibleRecordings,
                                   onRemove: _removeFromLibrary,
+                                  isFolderRecording: (recording) =>
+                                      _folderRecordings.any(
+                                        (item) => item.path == recording.path,
+                                      ),
+                                  onTranscribe: _transcribe,
+                                  onShowTranscripts: _showTranscripts,
+                                  transcribingPath: _transcribingPath,
                                 ),
                         ),
                         const _OriginalFilesNote(),
@@ -206,7 +519,10 @@ class ImportedAudio {
 }
 
 class _LibrarySidebar extends StatelessWidget {
-  const _LibrarySidebar();
+  const _LibrarySidebar({required this.folders, required this.onRemoveFolder});
+
+  final List<String> folders;
+  final ValueChanged<String> onRemoveFolder;
 
   @override
   Widget build(BuildContext context) {
@@ -231,7 +547,11 @@ class _LibrarySidebar extends StatelessWidget {
                   color: colors.primary,
                   borderRadius: BorderRadius.circular(9),
                 ),
-                child: const Icon(Icons.graphic_eq, color: Colors.white, size: 22),
+                child: const Icon(
+                  Icons.graphic_eq,
+                  color: Colors.white,
+                  size: 22,
+                ),
               ),
               const SizedBox(width: 11),
               const Expanded(
@@ -250,7 +570,36 @@ class _LibrarySidebar extends StatelessWidget {
             label: 'Audio library',
             selected: true,
           ),
-          const Spacer(),
+          const SizedBox(height: 20),
+          const Text(
+            'FOLDERS',
+            style: TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: 8),
+          Expanded(
+            child: ListView.builder(
+              itemCount: folders.length,
+              itemBuilder: (context, index) => Row(
+                children: [
+                  Expanded(
+                    child: Tooltip(
+                      message: folders[index],
+                      child: Text(
+                        folders[index],
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Remove folder',
+                    onPressed: () => onRemoveFolder(folders[index]),
+                    icon: const Icon(Icons.close, size: 16),
+                  ),
+                ],
+              ),
+            ),
+          ),
           const Divider(height: 1),
           const SizedBox(height: 14),
           const Row(
@@ -322,9 +671,18 @@ class _SidebarItem extends StatelessWidget {
 }
 
 class _TopBar extends StatelessWidget {
-  const _TopBar({required this.onImport, required this.isImporting});
+  const _TopBar({
+    required this.onImport,
+    required this.onAddFolder,
+    required this.onSelectModel,
+    required this.modelName,
+    required this.isImporting,
+  });
 
   final VoidCallback onImport;
+  final VoidCallback onAddFolder;
+  final VoidCallback onSelectModel;
+  final String? modelName;
   final bool isImporting;
 
   @override
@@ -336,20 +694,36 @@ class _TopBar extends StatelessWidget {
         color: Color(0xFFFAFBF8),
         border: Border(bottom: BorderSide(color: Color(0xFFE1E5DF))),
       ),
-      child: Row(
-        children: [
-          const Spacer(),
-          FilledButton.icon(
-            onPressed: isImporting ? null : onImport,
-            icon: isImporting
-                ? const SizedBox.square(
-                    dimension: 16,
-                    child: CircularProgressIndicator(strokeWidth: 2),
-                  )
-                : const Icon(Icons.file_upload_outlined, size: 18),
-            label: Text(isImporting ? 'Importing...' : 'Import audio'),
-          ),
-        ],
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        reverse: true,
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            OutlinedButton.icon(
+              onPressed: onSelectModel,
+              icon: const Icon(Icons.memory, size: 18),
+              label: Text(modelName == null ? 'Models' : 'Whisper $modelName'),
+            ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: onAddFolder,
+              icon: const Icon(Icons.create_new_folder_outlined, size: 18),
+              label: const Text('Add folder'),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: isImporting ? null : onImport,
+              icon: isImporting
+                  ? const SizedBox.square(
+                      dimension: 16,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.file_upload_outlined, size: 18),
+              label: Text(isImporting ? 'Importing...' : 'Import audio'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -417,7 +791,9 @@ class _SearchField extends StatelessWidget {
           ),
           focusedBorder: OutlineInputBorder(
             borderRadius: BorderRadius.circular(8),
-            borderSide: BorderSide(color: Theme.of(context).colorScheme.primary),
+            borderSide: BorderSide(
+              color: Theme.of(context).colorScheme.primary,
+            ),
           ),
         ),
       ),
@@ -478,10 +854,21 @@ class _EmptyLibrary extends StatelessWidget {
 }
 
 class _RecordingList extends StatelessWidget {
-  const _RecordingList({required this.recordings, required this.onRemove});
+  const _RecordingList({
+    required this.recordings,
+    required this.onRemove,
+    required this.isFolderRecording,
+    required this.onTranscribe,
+    required this.onShowTranscripts,
+    required this.transcribingPath,
+  });
 
   final List<ImportedAudio> recordings;
   final ValueChanged<ImportedAudio> onRemove;
+  final bool Function(ImportedAudio) isFolderRecording;
+  final ValueChanged<ImportedAudio> onTranscribe;
+  final ValueChanged<ImportedAudio> onShowTranscripts;
+  final String? transcribingPath;
 
   @override
   Widget build(BuildContext context) {
@@ -495,7 +882,14 @@ class _RecordingList extends StatelessWidget {
             separatorBuilder: (context, index) => const Divider(height: 1),
             itemBuilder: (context, index) => _RecordingRow(
               recording: recordings[index],
-              onRemove: () => onRemove(recordings[index]),
+              onRemove: isFolderRecording(recordings[index])
+                  ? null
+                  : () => onRemove(recordings[index]),
+              onTranscribe: transcribingPath == null
+                  ? () => onTranscribe(recordings[index])
+                  : null,
+              onShowTranscripts: () => onShowTranscripts(recordings[index]),
+              isTranscribing: transcribingPath == recordings[index].path,
             ),
           ),
         ),
@@ -518,6 +912,8 @@ class _RecordingListHeader extends StatelessWidget {
           Expanded(flex: 2, child: Text('Size', style: _tableHeaderStyle)),
           Expanded(flex: 2, child: Text('Added', style: _tableHeaderStyle)),
           SizedBox(width: 42),
+          SizedBox(width: 42),
+          SizedBox(width: 42),
         ],
       ),
     );
@@ -531,10 +927,19 @@ const _tableHeaderStyle = TextStyle(
 );
 
 class _RecordingRow extends StatelessWidget {
-  const _RecordingRow({required this.recording, required this.onRemove});
+  const _RecordingRow({
+    required this.recording,
+    required this.onRemove,
+    required this.onTranscribe,
+    required this.onShowTranscripts,
+    required this.isTranscribing,
+  });
 
   final ImportedAudio recording;
-  final VoidCallback onRemove;
+  final VoidCallback? onRemove;
+  final VoidCallback? onTranscribe;
+  final VoidCallback onShowTranscripts;
+  final bool isTranscribing;
 
   @override
   Widget build(BuildContext context) {
@@ -558,13 +963,19 @@ class _RecordingRow extends StatelessWidget {
                 recording.name,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w500),
+                style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
               ),
             ),
           ),
           Expanded(
             flex: 2,
-            child: Text(recording.extension, style: const TextStyle(fontSize: 12)),
+            child: Text(
+              recording.extension,
+              style: const TextStyle(fontSize: 12),
+            ),
           ),
           Expanded(
             flex: 2,
@@ -579,6 +990,32 @@ class _RecordingRow extends StatelessWidget {
               _formatDate(recording.importedAt),
               style: const TextStyle(fontSize: 12),
             ),
+          ),
+          SizedBox(
+            width: 42,
+            child: IconButton(
+              tooltip: 'View transcripts',
+              onPressed: onShowTranscripts,
+              icon: const Icon(Icons.description_outlined, size: 18),
+              visualDensity: VisualDensity.compact,
+            ),
+          ),
+          SizedBox(
+            width: 42,
+            child: isTranscribing
+                ? const Padding(
+                    padding: EdgeInsets.all(12),
+                    child: SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
+                  )
+                : IconButton(
+                    tooltip: 'Transcribe',
+                    onPressed: onTranscribe,
+                    icon: const Icon(Icons.transcribe_outlined, size: 18),
+                    visualDensity: VisualDensity.compact,
+                  ),
           ),
           SizedBox(
             width: 42,

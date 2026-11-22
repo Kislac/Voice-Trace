@@ -11,7 +11,26 @@ flutter pub get
 flutter run -d windows
 ```
 
-The current first slice lets you choose multiple audio files and inspect them in an in-memory list. It does not yet persist the list or transcribe audio. Removing an item only removes its in-app reference; it does not delete the source file.
+## Offline transcription
+
+Install FFmpeg and build the CPU-only whisper.cpp runtime as described in the [Windows setup guide](../../docs/development/windows-setup.hu.md). FFmpeg must be on `PATH`. The runtime is selected separately and is not bundled with the app.
+
+1. Select **Models**, download a multilingual Whisper model, and choose the built `whisper-cli.exe` with **Choose runtime**. Select the downloaded model and click **Use model**.
+2. Import an audio file or add a folder, then use the **Transcribe** action on the recording. The runtime converts audio to a temporary WAV and runs locally.
+3. Use **View transcripts** on a recording to reopen saved transcript versions. Each version records the engine and model.
+
+Models are downloaded from the source recommended by whisper.cpp and verified against its published SHA-1 checksums. The models and runtime are MIT licensed. Models, remembered folder paths, and transcript versions are stored in the user's application support directory, not in the repository. FFmpeg licensing depends on the selected build and configuration.
+
+Added folders are remembered and their immediate audio files are rescanned every five seconds; subfolders are not scanned. Individual file imports remain in memory only. Removing a folder or file from the library does not delete its source. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
+
+## VS Code tasks
+
+From the repository workspace, open **Terminal > Run Task...** and choose one of these:
+
+- `Voice Archive: Build Windows (Release)` creates the release executable.
+- `Voice Archive: Run Windows (Debug)` builds and launches the app for development.
+
+The build task is also the default build task, available with **Ctrl+Shift+B**. Both tasks expect `flutter` to be available on `PATH`.
 
 ## Verify
 
@@ -20,3 +39,5 @@ flutter analyze
 flutter test
 flutter build windows
 ```
+
+For an opt-in end-to-end test that downloads the tiny model and transcribes the public whisper.cpp sample, set `WHISPER_TEST_ROOT` to the built whisper.cpp source directory and run `flutter test test/transcription_test.dart`. This test requires internet for the model download, FFmpeg on `PATH`, and the compiled runtime.

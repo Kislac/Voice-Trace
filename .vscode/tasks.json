@@ -1,0 +1,36 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Voice Archive: Build Windows (Release)",
+      "type": "shell",
+      "command": "flutter",
+      "args": [
+        "build",
+        "windows"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/apps/desktop"
+      },
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Voice Archive: Run Windows (Debug)",
+      "type": "shell",
+      "command": "flutter",
+      "args": [
+        "run",
+        "-d",
+        "windows"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}/apps/desktop"
+      },
+      "problemMatcher": []
+    }
+  ]
+}
