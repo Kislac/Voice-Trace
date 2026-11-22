@@ -48,7 +48,11 @@ Select one or more files using the checkboxes, then choose **Transcribe selected
 
 Each saved transcript version has an **Export transcript** action. Select TXT, JSON, SRT or VTT and choose a destination. TXT contains the original full text; JSON contains the full text and stored segments. SRT and VTT require timed segments with nonempty text and positive duration; they are unavailable for older untimed versions. Export failures are reported. Subtitle text is normalized to avoid blank cue separators, and VTT markup characters are escaped.
 
-Existing destination files offer skip, save with a new name, or explicit overwrite. Exports cannot be saved inside the archive or application support directory, or to a symbolic-link target. Selected-file and folder export, preservation of folder hierarchy, and exporting all versions in one operation are not implemented yet.
+Existing destination files offer skip, save with a new name, or explicit overwrite. Exports cannot be saved inside the archive or application support directory, or to a symbolic-link target.
+
+Select a folder and use **Export folder** to export its direct files or include subfolders, independently of the display filter. This first folder-export version uses each file's latest transcript and preserves subfolders relative to the selected folder. Destination filenames are the original audio filename followed by `.v`, the transcript ID and the format extension. The confirmation shows the file count and numbers without transcripts or timing. Untimed transcripts are skipped for SRT/VTT; failures and skips are reported per file. Existing files are handled individually with skip, rename or explicit overwrite. Missing or inaccessible source folders are reported by the library; export covers the files currently discovered by it.
+
+Exporting selected files, all versions together, or a separately chosen version per file is not implemented yet.
 
 ### JSON export schema
 

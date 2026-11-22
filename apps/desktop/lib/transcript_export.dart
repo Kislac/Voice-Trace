@@ -20,6 +20,21 @@ class ExportTranscript {
     this.detectedLanguage,
   });
 
+  factory ExportTranscript.fromArchive(
+    String audioPath,
+    Map<String, dynamic> row,
+  ) => ExportTranscript(
+    id: row['id'] as int,
+    sourceName: p.basename(audioPath),
+    engine: row['engine'] as String,
+    model: row['model'] as String,
+    createdAt: row['createdAt'] as String,
+    text: row['text'] as String,
+    segments: row['segments'] as List<TranscriptSegment>,
+    selectedLanguage: row['selectedLanguage'] as String?,
+    detectedLanguage: row['detectedLanguage'] as String?,
+  );
+
   final int id;
   final String sourceName;
   final String engine;

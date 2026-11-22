@@ -16,6 +16,145 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('exports the latest folder transcripts recursively', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    late Directory temporary;
+    late Directory archiveDir;
+    late Directory supportDir;
+    late Directory destination;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp('folder_export_ui_');
+      final source = await Directory(p.join(temporary.path, 'recordings'))
+          .create();
+      final child = await Directory(p.join(source.path, 'child')).create();
+      archiveDir = Directory(p.join(temporary.path, 'archive'));
+      supportDir = await Directory(p.join(temporary.path, 'support')).create();
+      destination = await Directory(p.join(temporary.path, 'export')).create();
+      final first = File(p.join(source.path, 'first.wav'));
+      final second = File(p.join(child.path, 'second.wav'));
+      final missing = File(p.join(child.path, 'missing.wav'));
+      for (final file in [first, second, missing]) {
+        await file.writeAsString('audio');
+      }
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.saveFolders([source.path]);
+      await archive.saveTranscript(
+        audioPath: first.path,
+        engine: 'test',
+        model: 'model',
+        text: 'old',
+      );
+      await archive.saveTranscript(
+        audioPath: first.path,
+        engine: 'test',
+        model: 'model',
+        text: 'latest',
+      );
+      await archive.saveTranscript(
+        audioPath: second.path,
+        engine: 'test',
+        model: 'model',
+        text: 'second',
+      );
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(
+        archiveDirectory: archiveDir,
+        supportDirectory: supportDir,
+        exportFolderPicker: () async => destination.path,
+      ),
+    );
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 80 && finder.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await waitFor(find.text('recordings'));
+    await tester.tap(find.text('recordings'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Export folder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Direct files only'));
+    await waitFor(find.textContaining('Files without transcripts:'));
+    expect(
+      find.textContaining('Files without transcripts: 0.'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('1 file'), findsWidgets);
+    await tester.tap(find.text('Cancel').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Export folder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Include subfolders'));
+    await waitFor(find.textContaining('Files without transcripts: 1.'));
+    expect(
+      find.textContaining(
+        'Transcripts without timing (skipped for SRT/VTT): 2.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byType(DropdownButtonFormField<TranscriptExportFormat>),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SRT').last);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Nothing can be exported'), findsOneWidget);
+    final continueButton = tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Choose save location'),
+    );
+    expect(continueButton.onPressed, isNull);
+    await tester.tap(
+      find.byType(DropdownButtonFormField<TranscriptExportFormat>),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('JSON').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose save location'));
+    await waitFor(find.text('Folder export results'));
+    expect(find.text('2 transcripts exported.'), findsOneWidget);
+    expect(find.textContaining('Skipped: no transcript.'), findsOneWidget);
+    final files = await tester.runAsync(
+      () async => destination
+          .list(recursive: true)
+          .where((entity) => entity is File)
+          .toList(),
+    );
+    expect(files, hasLength(2));
+    final jsonFiles = await tester.runAsync(
+      () async => Future.wait(
+        files!.map(
+          (file) async =>
+              jsonDecode(await File(file.path).readAsString())
+                  as Map<String, dynamic>,
+        ),
+      ),
+    );
+    expect(
+      jsonFiles!.map((item) => item['text']),
+      containsAll(['latest', 'second']),
+    );
+    expect(
+      files!.any((file) => p.basename(p.dirname(file.path)) == 'child'),
+      isTrue,
+    );
+  });
+
   testWidgets('export formats respect timing in both languages and themes', (
     tester,
   ) async {
