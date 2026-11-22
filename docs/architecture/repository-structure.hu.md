@@ -6,7 +6,7 @@
 A könyvtárak a felelősségi határokat rögzítik. A közös alkalmazási felület és logika Flutter/Dart alapú; ezt a [0001-es ADR](../decisions/0001-flutter-dart-platform.hu.md) rögzíti. A helyi felhasználói archívum és SQLite-katalógus elhelyezéséről a [0002-es ADR](../decisions/0002-local-archive-storage.hu.md) rendelkezik. A natív platformintegrációk és STT runtime-ok külön adapterként maradnak kezelve.
 
 ```text
-Voice-Archive/
+Voice-Trace/
 ├── apps/
 │   ├── desktop/                 # Windows/Linux asztali alkalmazás, később macOS
 │   └── mobile/                  # Későbbi Android- és iOS-alkalmazás

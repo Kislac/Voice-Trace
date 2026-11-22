@@ -14,18 +14,18 @@ import 'transcription.dart';
 import 'whisper_models.dart';
 
 void main() {
-  runApp(const VoiceArchiveApp());
+  runApp(const VoiceTraceApp());
 }
 
-class VoiceArchiveApp extends StatelessWidget {
-  const VoiceArchiveApp({super.key, this.initializeStorage = true});
+class VoiceTraceApp extends StatelessWidget {
+  const VoiceTraceApp({super.key, this.initializeStorage = true});
 
   final bool initializeStorage;
 
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'Voice Archive',
+      title: 'Voice Trace',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: ColorScheme.fromSeed(
@@ -86,15 +86,15 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   Future<void> _initializeFolders() async {
     try {
-      final archive = await ArchiveLibrary.open(
-        ArchiveLibrary.defaultDirectory(),
-      );
+      final archive = await ArchiveLibrary.openDefault();
       if (!mounted) {
         await archive.close();
         return;
       }
       _archiveLibrary = archive;
-      final supportDirectory = await getApplicationSupportDirectory();
+      final supportDirectory = await ArchiveLibrary.migrateSupportDirectory(
+        await getApplicationSupportDirectory(),
+      );
       _supportDirectory = supportDirectory;
       _modelDirectory = WhisperModelStore.directoryForApplicationData(
         Platform.isWindows ? archive.directory : supportDirectory,
@@ -195,9 +195,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Could not open Voice Archive folder: $error'),
-          ),
+          SnackBar(content: Text('Could not open Voice Trace folder: $error')),
         );
       }
     }
@@ -214,12 +212,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
     final selection = await showDialog<WhisperSelection>(
       context: context,
-      builder: (context) =>
-          ModelDialog(
-            modelDirectory: modelDirectory,
-            settingsDirectory: supportDirectory,
-            selection: _whisperSelection,
-          ),
+      builder: (context) => ModelDialog(
+        modelDirectory: modelDirectory,
+        settingsDirectory: supportDirectory,
+        selection: _whisperSelection,
+      ),
     );
     if (mounted && selection != null) {
       setState(() => _whisperSelection = selection);
@@ -236,7 +233,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
     if (archive == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Voice Archive library is not ready.')),
+        const SnackBar(content: Text('Voice Trace library is not ready.')),
       );
       return;
     }
@@ -470,7 +467,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   Future<void> _showAboutDialog(BuildContext context) {
     return showDialog<void>(
       context: context,
-      builder: (context) => const _VoiceArchiveAboutDialog(),
+      builder: (context) => const _VoiceTraceAboutDialog(),
     );
   }
 
@@ -616,7 +613,7 @@ class _LibrarySidebar extends StatelessWidget {
               const SizedBox(width: 11),
               const Expanded(
                 child: Text(
-                  'VOICE ARCHIVE',
+                  'VOICE TRACE',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 13),
@@ -807,13 +804,13 @@ class _TopBar extends StatelessWidget {
   }
 }
 
-class _VoiceArchiveAboutDialog extends StatelessWidget {
-  const _VoiceArchiveAboutDialog();
+class _VoiceTraceAboutDialog extends StatelessWidget {
+  const _VoiceTraceAboutDialog();
 
   @override
   Widget build(BuildContext context) {
     return AlertDialog(
-      title: const Text('Voice Archive'),
+      title: const Text('Voice Trace'),
       content: const SingleChildScrollView(
         child: ListBody(
           children: [

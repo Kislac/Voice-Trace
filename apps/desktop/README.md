@@ -1,6 +1,6 @@
-# Voice Archive Desktop
+# Voice Trace Desktop
 
-The first Voice Archive application target is a Windows desktop app built with Flutter and Dart. Linux and macOS desktop project folders are included for future builds.
+The first Voice Trace application target is a Windows desktop app built with Flutter and Dart. Linux and macOS desktop project folders are included for future builds.
 
 ## Run on Windows
 
@@ -23,7 +23,9 @@ Install FFmpeg and build the CPU-only whisper.cpp runtime as described in the [W
 2. Import an audio file or add a folder, then use the **Transcribe** action on the recording. The runtime converts audio to a temporary WAV and runs locally.
 3. Use **View transcripts** on a recording to reopen saved transcript versions. Each version records the engine and model.
 
-Models are downloaded from the source recommended by whisper.cpp and verified against its published SHA-1 checksums. The models and runtime are MIT licensed. On Windows, the archive is created at `%USERPROFILE%\Voice Archive` on first app launch. It contains `catalog.sqlite` for folder references and transcript versions, and Whisper model files in `Models`; **Open library** opens this folder. The selected runtime path remains in the user's application support directory, and the selected `whisper-cli.exe` itself remains at its chosen location. On other platforms, models and the runtime selection remain in the application support directory. Application data is not stored in the repository. FFmpeg licensing depends on the selected build and configuration.
+Models are downloaded from the source recommended by whisper.cpp and verified against its published SHA-1 checksums. The models and runtime are MIT licensed. On Windows, the archive is created at `%USERPROFILE%\Voice Trace` on first app launch. It contains `VoiceTrace.sqlite` for folder references and transcript versions, and Whisper model files in `Models`; **Open library** opens this folder. The selected runtime path remains in the user's application support directory, and the selected `whisper-cli.exe` itself remains at its chosen location. On other platforms, models and the runtime selection remain in the application support directory. Application data is not stored in the repository. FFmpeg licensing depends on the selected build and configuration.
+
+Close older versions before starting Voice Trace. On first launch the old `Voice Archive` directory is renamed, and an SQLite snapshot of `catalog.sqlite` is saved as `VoiceTrace.sqlite`. The old database is retained as `catalog.sqlite.pre-voice-trace`. The old application support directory is also moved to the new location on Windows and Linux. If both old and new locations contain data, or a previous database migration was interrupted, startup reports a conflict rather than overwriting either copy; back up and resolve the conflict manually. The macOS bundle identifier remains unchanged to retain its existing application support directory.
 
 Added folders are remembered and their immediate audio files are rescanned every five seconds; subfolders are not scanned. Individual file imports remain in memory only. Removing a folder or file from the library does not delete its source. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
 
@@ -31,8 +33,8 @@ Added folders are remembered and their immediate audio files are rescanned every
 
 From the repository workspace, open **Terminal > Run Task...** and choose one of these:
 
-- `Voice Archive: Build Windows (Release)` creates the release executable.
-- `Voice Archive: Run Windows (Debug)` builds and launches the app for development.
+- `Voice Trace: Build Windows (Release)` creates the release executable.
+- `Voice Trace: Run Windows (Debug)` builds and launches the app for development.
 
 The build task is also the default build task, available with **Ctrl+Shift+B**. Both tasks expect `flutter` to be available on `PATH`.
 

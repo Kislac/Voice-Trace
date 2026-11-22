@@ -1,6 +1,6 @@
 # Követelmények
 
-Ez a mappa a Voice Archive jóváhagyott és még nyitott követelményeinek központi helye. A magyar nyelvű dokumentumok fájlneve `.hu.md` végződésű; az angol változatok külön fájlban szerepelnek majd.
+Ez a mappa a Voice Trace jóváhagyott és még nyitott követelményeinek központi helye. A magyar nyelvű dokumentumok fájlneve `.hu.md` végződésű; az angol változatok külön fájlban szerepelnek majd.
 
 ## Aktuális alapdokumentum
 

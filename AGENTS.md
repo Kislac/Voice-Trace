@@ -10,7 +10,7 @@
 
 - Treat `requirements/requirements-v0.7.hu.md` as the current requirements baseline.
 - Do not turn proposals or open questions in the requirements into approved decisions. Ask for clarification when an unresolved decision is necessary to proceed.
-- Do not introduce a mandatory Voice Archive server or backend. The initial project direction is serverless.
+- Do not introduce a mandatory Voice Trace server or backend. The initial project direction is serverless.
 - Preserve original recordings. Transcription failures or reprocessing must not overwrite or endanger them.
 - Keep speech-to-text integrations provider- and model-independent; declare engine capabilities rather than assuming every engine supports every feature.
 - Never commit recordings, personal data, API keys, or access tokens.

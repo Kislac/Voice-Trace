@@ -1,4 +1,4 @@
-# Voice Archive -- Projektkövetelmények és technikai koncepció
+# Voice Trace -- Projektkövetelmények és technikai koncepció
 
 **Dokumentumverzió:** 0.7\
 **Állapot:** követelményfeltárás / technikai tervezés\
@@ -15,7 +15,7 @@ Copilot munkájához.
 
 ## 1. A projekt célja
 
-A **Voice Archive** többplatformos hangrögzítő, hangarchiváló és
+A **Voice Trace** többplatformos hangrögzítő, hangarchiváló és
 beszédátíró alkalmazás.
 
 Fő céljai:
@@ -27,7 +27,7 @@ Fő céljai:
 -   Átiratok javítása, verziózása, keresése és exportálása.
 -   Opcionális AI-alapú összefoglalók és további feldolgozások.
 -   A felhasználó saját tárhelyének használata; az első ütemben saját
-    Voice Archive szerver nélkül.
+    Voice Trace szerver nélkül.
 
 ## 2. Platformok
 
@@ -85,7 +85,7 @@ A rendelkezésre álló teszteszközök:
 
 Az első ütemben mindent saját szerver nélkül kell megoldani.
 
--   Nem készül saját Voice Archive backend vagy központi
+-   Nem készül saját Voice Trace backend vagy központi
     alkalmazásszerver.
 -   Nem készül saját fájltároló szolgáltatás.
 -   A forráskód, dokumentáció és kiadások GitHubon lehetnek.
@@ -243,7 +243,7 @@ A felhasználó:
 
 1.  Az alkalmazás hivatalos modellkatalógusából választhasson.
 2.  A kiválasztott modellt közvetlenül a modell hivatalos vagy
-    megbízható forrásából tölthesse le; ne a Voice Archive saját
+    megbízható forrásából tölthesse le; ne a Voice Trace saját
     szerveréről.
 3.  Saját modellfájlt is hozzáadhasson, ha az támogatott
     futtatókörnyezethez és formátumhoz tartozik.
@@ -365,7 +365,7 @@ telepíthető PC-s alkalmazás az elsődleges PC-s cél.
 
 ## 9. Egységes STT Engine interfész -- architekturális javaslat
 
-Javasolt elv: a Voice Archive közös STT-rétege ne függjön egyetlen
+Javasolt elv: a Voice Trace közös STT-rétege ne függjön egyetlen
 modell vagy szolgáltató API-jától.
 
 A motorok egységes interfészen keresztül legyenek elérhetők. Az
@@ -609,7 +609,7 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 
 ### Diktálás
 
--   A céljegyzet a Voice Archive saját jegyzete legyen, vagy más
+-   A céljegyzet a Voice Trace saját jegyzete legyen, vagy más
     alkalmazás aktív szövegmezőjébe is lehessen diktálni?
 -   A billentyűkombináció csak az alkalmazáson belül vagy globálisan is
     működjön? Módosítható legyen-e, és hogyan kezeljük a rendszerrel

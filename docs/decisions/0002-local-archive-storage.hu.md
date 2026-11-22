@@ -9,12 +9,12 @@ A hangfájlok mellett több, egymástól független átiratverzió, összefoglal
 
 ## Döntés
 
-- A Voice Archive saját, helyi könyvtára Windows alatt a felhasználói profilban, `%USERPROFILE%\Voice Archive` útvonalon legyen.
-- Az alkalmazás induláskor hozza létre a könyvtárat és benne a `catalog.sqlite` adatbázist, mielőtt archívumadatot ír.
+- A Voice Trace saját, helyi könyvtára Windows alatt a felhasználói profilban, `%USERPROFILE%\Voice Trace` útvonalon legyen.
+- Az alkalmazás induláskor hozza létre a könyvtárat és benne a `VoiceTrace.sqlite` adatbázist, mielőtt archívumadatot ír.
 - Az importált hangfájlok maradjanak az eredeti helyükön; a katalógus útvonalhivatkozásokat tároljon.
 - A mappahivatkozások, átiratverziók és a későbbi feldolgozási rekordok a SQLite-katalógusba kerüljenek.
 - Az alkalmazásból egy művelettel megnyitható legyen az archívumkönyvtár.
-- Windows alatt a letöltött modellfájlok a `%USERPROFILE%\Voice Archive\Models` könyvtárba kerüljenek.
+- Windows alatt a letöltött modellfájlok a `%USERPROFILE%\Voice Trace\Models` könyvtárba kerüljenek.
 - A runtime kiválasztott elérési útja maradjon az operációs rendszer alkalmazásadat-könyvtárában; maga a kiválasztott runtime maradjon a saját helyén.
 - Nem Windows platformokon a letöltött modellfájlok is az operációs rendszer alkalmazásadat-könyvtárába kerüljenek.
 - A modellfájlok és a helyi beállítások ne kerüljenek a repositoryba.
@@ -25,7 +25,7 @@ Az adatbázis lehetővé teszi, hogy egy hanghoz sok verziózott feldolgozási e
 
 ## Következmények
 
-- Windows alatt a könyvtár tartalmazza a `catalog.sqlite` adatbázist és a `Models` modellkönyvtárat; mentéskor ezeket és a kívánt eredeti hangmappákat együtt kell kezelni.
+- Windows alatt a könyvtár tartalmazza a `VoiceTrace.sqlite` adatbázist és a `Models` modellkönyvtárat; mentéskor ezeket és a kívánt eredeti hangmappákat együtt kell kezelni.
 - A hivatkozás érvénytelenné válik, ha a felhasználó egy hangfájlt külsőleg áthelyez vagy töröl; ennek kezelése külön felhasználói munkafolyamatot igényel.
 - A runtime beállítása az archívum könyvtárától függetlenül kezelhető. A kiválasztott runtime futtatható fájlja nem másolódik az archívumba.
 - A felhasználói adatokat és az adatbázist nem szabad a Git-repositoryba menteni.
