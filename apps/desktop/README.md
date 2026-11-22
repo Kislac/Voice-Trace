@@ -15,6 +15,13 @@ The Windows development script passes the current Git branch and commit to the
 application. They are shown in the **About** dialog together with the version,
 build identifier, and channel.
 
+Use **Settings** to choose a light or dark theme and an English or Hungarian
+interface. Both choices apply immediately and last until the app closes. The
+interface language is independent of the language detected in recordings.
+Translations are maintained in `lib/l10n/app_*.arb`; Flutter generates the
+localization API during the build.
+Run `flutter gen-l10n` after editing translation files before running tests.
+
 ## Offline transcription
 
 Install FFmpeg and build the CPU-only whisper.cpp runtime as described in the [Windows setup guide](../../docs/development/windows-setup.hu.md). FFmpeg must be on `PATH`. The runtime is selected separately and is not bundled with the app.
