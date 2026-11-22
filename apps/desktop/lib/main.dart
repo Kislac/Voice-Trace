@@ -11,9 +11,11 @@ import 'app_build_info.dart';
 import 'archive_library.dart';
 import 'folder_library.dart';
 import 'l10n/app_localizations.dart';
+import 'language_dropdown.dart';
 import 'model_dialog.dart';
 import 'runtime_manager.dart';
 import 'transcription.dart';
+import 'whisper_languages.dart';
 import 'whisper_models.dart';
 
 void main() {
@@ -326,6 +328,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
   }
 
+  Future<String?> _chooseSpeechLanguage(WhisperModel model) async {
+    return showDialog<String>(
+      context: context,
+      builder: (context) => SpeechLanguageDialog(model: model),
+    );
+  }
+
   Future<void> _transcribe(ImportedAudio recording) async {
     final selection = _whisperSelection;
     final modelDirectory = _modelDirectory;
@@ -340,6 +349,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       );
       return;
     }
+    final selectedLanguage = await _chooseSpeechLanguage(selection.model);
+    if (selectedLanguage == null || !mounted) return;
     setState(() {
       _transcribingPath = recording.path;
       _activeModelId = selection.model.id;
@@ -360,9 +371,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         executable: runtimePaths.whisper,
         ffmpeg: runtimePaths.ffmpeg,
       );
+      String? detectedLanguage;
       final text = await engine.transcribe(
         audioPath: recording.path,
         modelPath: modelStore.fileFor(selection.model).path,
+        language: selectedLanguage,
+        onDetectedLanguage: (language) => detectedLanguage = language,
         onProgress: (progress) {
           if (mounted) setState(() => _transcriptionProgress = progress);
         },
@@ -372,6 +386,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         engine: engine.id,
         model: selection.model.id,
         text: text,
+        selectedLanguage: selectedLanguage,
+        detectedLanguage: detectedLanguage,
       );
       if (!mounted) return;
       setState(() => _transcriptPaths.add(recording.path));
@@ -385,7 +401,23 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           ),
           content: SizedBox(
             width: 600,
-            child: SingleChildScrollView(child: SelectableText(text)),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    transcriptLanguageLabel(
+                      AppLocalizations.of(context)!,
+                      selectedLanguage,
+                      detectedLanguage,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SelectableText(text),
+                ],
+              ),
+            ),
           ),
           actions: [
             TextButton(
@@ -455,12 +487,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                               '${transcript['engine']} / ${transcript['model']}',
                             ),
                             subtitle: Text(
-                              _formatDate(
-                                context,
-                                DateTime.parse(
-                                  transcript['createdAt'] as String,
-                                ),
-                              ),
+                              '${_formatDate(context, DateTime.parse(transcript['createdAt'] as String))}\n${transcriptLanguageLabel(AppLocalizations.of(context)!, transcript['selectedLanguage'] as String?, transcript['detectedLanguage'] as String?)}',
                             ),
                             children: [
                               Padding(
@@ -768,6 +795,93 @@ class ImportedAudio {
   final String extension;
   final int sizeBytes;
   final DateTime importedAt;
+}
+
+String transcriptLanguageLabel(
+  AppLocalizations strings,
+  String? selected,
+  String? detected,
+) {
+  if (selected == null) return strings.transcriptLanguageUnknown;
+  if (selected == 'auto') {
+    if (detected == null) return strings.transcriptLanguageAutoUnknown;
+    return strings.transcriptLanguageAuto(
+      whisperLanguageByCode(detected)?.label ?? detected,
+    );
+  }
+  return strings.transcriptLanguageManual(
+    whisperLanguageByCode(selected)?.label ?? selected,
+  );
+}
+
+class SpeechLanguageDialog extends StatefulWidget {
+  const SpeechLanguageDialog({super.key, required this.model});
+
+  final WhisperModel model;
+
+  @override
+  State<SpeechLanguageDialog> createState() => _SpeechLanguageDialogState();
+}
+
+class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
+  final _controller = TextEditingController();
+  String _selected = 'auto';
+  bool _initialized = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _controller.text = AppLocalizations.of(context)!.automaticDetection;
+      _initialized = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(strings.speechLanguage),
+      content: SizedBox(
+        width: 400,
+        child: LanguageDropdown(
+          languages: widget.model.languages,
+          label: strings.speechLanguage,
+          specialValue: 'auto',
+          specialLabel: strings.automaticDetection,
+          selected: _selected,
+          controller: _controller,
+          onSelected: (value) => setState(() => _selected = value),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(strings.cancel),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, child) {
+            final selectedLabel = _selected == 'auto'
+                ? strings.automaticDetection
+                : whisperLanguageByCode(_selected)?.label;
+            return FilledButton(
+              onPressed: value.text == selectedLabel
+                  ? () => Navigator.pop(context, _selected)
+                  : null,
+              child: Text(strings.transcribe),
+            );
+          },
+        ),
+      ],
+    );
+  }
 }
 
 class _SettingsDialog extends StatefulWidget {

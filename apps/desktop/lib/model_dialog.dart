@@ -4,7 +4,9 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'l10n/app_localizations.dart';
+import 'language_dropdown.dart';
 import 'runtime_manager.dart';
+import 'whisper_languages.dart';
 import 'whisper_models.dart';
 
 class WhisperSelection {
@@ -46,6 +48,8 @@ class _ModelDialogState extends State<ModelDialog> {
   Object? _error;
   double? _progress;
   bool _loading = true;
+  bool _removing = false;
+  String _languageFilter = 'all';
 
   @override
   void initState() {
@@ -173,6 +177,7 @@ class _ModelDialogState extends State<ModelDialog> {
     setState(() {
       _busy = model.id;
       _error = null;
+      _removing = true;
     });
     try {
       await _store.delete(model);
@@ -189,7 +194,12 @@ class _ModelDialogState extends State<ModelDialog> {
     } catch (error) {
       if (mounted) setState(() => _error = error);
     } finally {
-      if (mounted) setState(() => _busy = null);
+      if (mounted) {
+        setState(() {
+          _busy = null;
+          _removing = false;
+        });
+      }
     }
   }
 
@@ -215,6 +225,35 @@ class _ModelDialogState extends State<ModelDialog> {
     }
   }
 
+  Future<void> _showLanguages(WhisperModel model) async {
+    final strings = AppLocalizations.of(context)!;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          '${strings.whisperModel(model.id)} - ${strings.supportedLanguages}',
+        ),
+        content: SizedBox(
+          width: 380,
+          height: 360,
+          child: ListView.builder(
+            itemCount: model.languages.length,
+            itemBuilder: (context, index) => ListTile(
+              dense: true,
+              title: Text(model.languages[index].label),
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(strings.close),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
@@ -227,6 +266,15 @@ class _ModelDialogState extends State<ModelDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              LanguageDropdown(
+                languages: whisperLanguages,
+                label: strings.filterLanguage,
+                specialValue: 'all',
+                specialLabel: strings.allLanguages,
+                selected: _languageFilter,
+                enabled: _busy == null,
+                onSelected: (value) => setState(() => _languageFilter = value),
+              ),
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
@@ -244,10 +292,24 @@ class _ModelDialogState extends State<ModelDialog> {
                 Text(strings.preparingRuntime),
                 LinearProgressIndicator(value: _progress),
               ],
-              for (final model in whisperModels)
+              for (final model in whisperModels.where(
+                (model) =>
+                    _languageFilter == 'all' ||
+                    model.supportsLanguage(_languageFilter),
+              ))
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  title: Text(strings.whisperModel(model.id)),
+                  onTap: () => _showLanguages(model),
+                  title: Row(
+                    children: [
+                      Expanded(child: Text(strings.whisperModel(model.id))),
+                      IconButton(
+                        tooltip: strings.supportedLanguages,
+                        onPressed: () => _showLanguages(model),
+                        icon: const Icon(Icons.info_outline),
+                      ),
+                    ],
+                  ),
                   subtitle: Text(
                     strings.modelDetails(model.size, model.memory),
                   ),
@@ -263,10 +325,14 @@ class _ModelDialogState extends State<ModelDialog> {
                     ),
                   ),
                   trailing: _busy == model.id
-                      ? SizedBox(
-                          width: 80,
-                          child: LinearProgressIndicator(value: _progress),
-                        )
+                      ? _removing
+                            ? SizedBox(
+                                width: 80,
+                                child: LinearProgressIndicator(
+                                  semanticsLabel: strings.removeModel,
+                                ),
+                              )
+                            : ModelDownloadProgress(progress: _progress)
                       : Row(
                           mainAxisSize: MainAxisSize.min,
                           children: [
@@ -315,6 +381,37 @@ class _ModelDialogState extends State<ModelDialog> {
           child: Text(strings.useModel),
         ),
       ],
+    );
+  }
+}
+
+class ModelDownloadProgress extends StatelessWidget {
+  const ModelDownloadProgress({super.key, required this.progress});
+
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final value = progress?.clamp(0.0, 1.0);
+    final percent = value == null
+        ? null
+        : NumberFormat.percentPattern(strings.localeName).format(value);
+    return SizedBox(
+      width: 130,
+      child: Row(
+        children: [
+          Expanded(
+            child: LinearProgressIndicator(
+              value: value,
+              semanticsLabel: strings.downloadModel,
+              semanticsValue: percent,
+            ),
+          ),
+          if (percent != null)
+            SizedBox(width: 48, child: Text(percent, textAlign: TextAlign.end)),
+        ],
+      ),
     );
   }
 }

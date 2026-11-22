@@ -26,9 +26,9 @@ Run `flutter gen-l10n` after editing translation files before running tests.
 
 On Windows x64, the app automatically downloads the pinned CPU-only whisper.cpp runtime and FFmpeg when a Whisper model is first downloaded or selected. Internet access is needed for the initial downloads; subsequent transcription is offline. The tools are installed in the application support directory and their downloaded archives are verified with pinned SHA-256 checksums. The FFmpeg download is approximately 109 MiB, in addition to the model and temporary disk space.
 
-1. Select **Models**, download a multilingual Whisper model, select it, and click **Use model**. **Download all** downloads missing models sequentially after confirmation. Downloaded models can be removed individually.
-2. Import an audio file or add a folder, then use the **Transcribe** action on the recording. The runtime converts audio to a temporary WAV and runs locally.
-3. Use **View transcripts** on a recording to reopen saved transcript versions. Each version records the engine and model.
+1. Select **Models**, optionally filter by language, and select a model to inspect its supported languages. Download a model and click **Use model**. **Download all** downloads missing models sequentially after confirmation. Downloaded models can be removed individually.
+2. Import an audio file or add a folder, then use **Transcribe**. Choose automatic language detection or search for the spoken language by its English or native name. The runtime converts audio to a temporary WAV and runs locally.
+3. Use **View transcripts** on a recording to reopen saved transcript versions. Each version records the engine, model and language selection. With automatic detection, the detected language is saved when the runtime reports it; otherwise it is shown as unavailable. Older transcripts without language information are shown as unknown.
 
 Models are downloaded from the source recommended by whisper.cpp and verified against its published SHA-1 checksums. The selected model is remembered. Recordings with saved transcripts have a checked document icon; Whisper reports percentage progress during transcription, while audio conversion has an indeterminate indicator.
 
@@ -38,7 +38,7 @@ The managed Whisper package is [whisper.cpp b5454](https://github.com/ggml-org/w
 
 On Windows, the archive is created at `%USERPROFILE%\Voice Trace` on first app launch. It contains `VoiceTrace.sqlite` for folder references and transcript versions, and Whisper model files in `Models`; **Open library** opens this folder. Application data is not stored in the repository.
 
-Voice Trace starts with its own database and application support directory. Data from earlier versions is not imported.
+Voice Trace uses its own database and application support directory. Existing transcripts in this database are preserved when its schema is upgraded.
 
 Added folders are remembered and their immediate audio files are rescanned every five seconds; subfolders are not scanned. Individual file imports remain in memory only. Removing a folder or file from the library does not delete its source. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
 

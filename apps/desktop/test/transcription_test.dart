@@ -7,6 +7,24 @@ import 'package:voice_trace/transcription.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  test('reads the detected Whisper language without inventing a fallback', () {
+    expect(
+      WhisperCppEngine.detectedLanguageFromLog(
+        'whisper_full_with_state: auto-detected language: hu (p = 0.900000)',
+      ),
+      'hu',
+    );
+    expect(
+      WhisperCppEngine.detectedLanguageFromLog(
+        'auto-detected language: yue (p = 0.3)',
+      ),
+      'yue',
+    );
+    expect(
+      WhisperCppEngine.detectedLanguageFromLog('no language information'),
+      isNull,
+    );
+  });
   test(
     'stores separate transcript versions and preserves the source',
     () async {
@@ -60,11 +78,20 @@ void main() {
       final engine = WhisperCppEngine(
         executable: '$runtimeRoot/build/bin/Release/whisper-cli.exe',
       );
+      String? detected;
       final text = await engine.transcribe(
         audioPath: '$runtimeRoot/samples/jfk.wav',
         modelPath: store.fileFor(model).path,
+        onDetectedLanguage: (language) => detected = language,
       );
       expect(text.trim(), isNotEmpty);
+      expect(detected, 'en');
+      final manual = await engine.transcribe(
+        audioPath: '$runtimeRoot/samples/jfk.wav',
+        modelPath: store.fileFor(model).path,
+        language: 'en',
+      );
+      expect(manual.trim(), isNotEmpty);
     },
     skip: Platform.environment['WHISPER_TEST_ROOT'] == null,
     timeout: const Timeout(Duration(minutes: 10)),

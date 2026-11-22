@@ -5,9 +5,25 @@ import 'package:archive/archive.dart';
 import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voice_trace/runtime_manager.dart';
+import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  test('catalog declares the model-specific supported languages', () {
+    expect(whisperLanguages, hasLength(100));
+    expect(
+      whisperLanguages.map((language) => language.code).toSet(),
+      hasLength(100),
+    );
+    expect(whisperLanguageByCode('hu')?.label, 'Hungarian - Magyar');
+    expect(whisperLanguageByCode('hu')?.matches('magyar'), isTrue);
+    for (final model in whisperModels) {
+      expect(model.supportsLanguage('hu'), isTrue);
+      expect(model.supportsLanguage('en'), isTrue);
+      expect(model.supportsLanguage('yue'), model.id == 'large-v3');
+      expect(model.languages, hasLength(model.id == 'large-v3' ? 100 : 99));
+    }
+  });
   test('uses the platform model directory name', () {
     final appDataDirectory = Directory.systemTemp;
     final modelDirectory = WhisperModelStore.directoryForApplicationData(

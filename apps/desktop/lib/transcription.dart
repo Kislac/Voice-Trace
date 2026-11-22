@@ -6,6 +6,8 @@ abstract class TranscriptionEngine {
   Future<String> transcribe({
     required String audioPath,
     required String modelPath,
+    String language = 'auto',
+    void Function(String)? onDetectedLanguage,
     void Function(double)? onProgress,
   });
 }
@@ -19,10 +21,17 @@ class WhisperCppEngine implements TranscriptionEngine {
   @override
   String get id => 'whisper.cpp';
 
+  static String? detectedLanguageFromLog(String line) =>
+      RegExp(r'auto-detected language:\s*([a-z]{2,3})\b')
+          .firstMatch(line)
+          ?.group(1);
+
   @override
   Future<String> transcribe({
     required String audioPath,
     required String modelPath,
+    String language = 'auto',
+    void Function(String)? onDetectedLanguage,
     void Function(double)? onProgress,
   }) async {
     final temporary = await Directory.systemTemp.createTemp(
@@ -54,7 +63,7 @@ class WhisperCppEngine implements TranscriptionEngine {
         '-f',
         wav,
         '-l',
-        'auto',
+        language,
         '-otxt',
         '-of',
         output,
@@ -65,6 +74,10 @@ class WhisperCppEngine implements TranscriptionEngine {
           .transform(utf8.decoder)
           .transform(const LineSplitter())
           .forEach((line) {
+            final detectedLanguage = detectedLanguageFromLog(line);
+            if (language == 'auto' && detectedLanguage != null) {
+              onDetectedLanguage?.call(detectedLanguage);
+            }
             final match = RegExp(r'progress\s*=\s*(\d{1,3})%').firstMatch(line);
             if (match != null) {
               onProgress?.call((int.parse(match.group(1)!) / 100).clamp(0, 1));

@@ -2,6 +2,8 @@ import 'dart:io';
 
 import 'package:crypto/crypto.dart';
 
+import 'whisper_languages.dart';
+
 class WhisperModel {
   const WhisperModel(
     this.id,
@@ -9,6 +11,7 @@ class WhisperModel {
     this.memory,
     this.sha1, {
     this.sizeBytes = 0,
+    this.supportsCantonese = false,
   });
 
   final String id;
@@ -16,6 +19,14 @@ class WhisperModel {
   final String memory;
   final String sha1;
   final int sizeBytes;
+  final bool supportsCantonese;
+
+  List<WhisperLanguage> get languages => whisperLanguages
+      .where((language) => language.code != 'yue' || supportsCantonese)
+      .toList(growable: false);
+
+  bool supportsLanguage(String code) =>
+      languages.any((language) => language.code == code);
 
   String get filename => 'ggml-$id.bin';
   Uri get url => Uri.parse(
@@ -58,6 +69,7 @@ const whisperModels = [
     '~3.9 GB',
     'ad82bf6a9043ceed055076d0fd39f5f186ff8062',
     sizeBytes: 3113851289,
+    supportsCantonese: true,
   ),
 ];
 

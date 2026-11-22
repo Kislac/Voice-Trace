@@ -8,6 +8,156 @@ import 'package:voice_trace/model_dialog.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  test('labels legacy, manual and detected transcript languages', () {
+    for (final locale in [const Locale('en'), const Locale('hu')]) {
+      final strings = lookupAppLocalizations(locale);
+      expect(
+        transcriptLanguageLabel(strings, null, null),
+        strings.transcriptLanguageUnknown,
+      );
+      expect(
+        transcriptLanguageLabel(strings, 'auto', null),
+        strings.transcriptLanguageAutoUnknown,
+      );
+      expect(
+        transcriptLanguageLabel(strings, 'auto', 'hu'),
+        strings.transcriptLanguageAuto('Hungarian - Magyar'),
+      );
+      expect(
+        transcriptLanguageLabel(strings, 'en', null),
+        strings.transcriptLanguageManual('English - English'),
+      );
+    }
+  });
+
+  testWidgets('speech language search requires a selection', (tester) async {
+    String? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => result = await showDialog<String>(
+                context: context,
+                builder: (context) =>
+                    SpeechLanguageDialog(model: whisperModels.first),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Automatic detection'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
+    await tester.pumpAndSettle();
+    expect(result, 'auto');
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), 'hunga');
+    await tester.pumpAndSettle();
+    expect(find.text('Hungarian - Magyar'), findsOneWidget);
+    await tester.enterText(find.byType(TextField), 'magyar');
+    await tester.pumpAndSettle();
+    expect(find.text('Hungarian - Magyar'), findsOneWidget);
+    expect(find.text('English - English'), findsNothing);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Transcribe'))
+          .onPressed,
+      isNull,
+    );
+    await tester.tap(find.text('Hungarian - Magyar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
+    await tester.pumpAndSettle();
+    expect(result, 'hu');
+  });
+
+  testWidgets('filters models and opens their language list', (tester) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'voice_trace_language_ui_',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ModelDialog(
+              modelDirectory: directory,
+              settingsDirectory: directory,
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Whisper tiny'), findsOneWidget);
+    await tester.tap(find.byType(TextField));
+    await tester.enterText(find.byType(TextField), '粵語');
+    await tester.pumpAndSettle();
+    expect(find.text('Cantonese - 粵語'), findsOneWidget);
+    await tester.tap(find.text('Cantonese - 粵語'));
+    await tester.pumpAndSettle();
+    expect(find.text('Whisper tiny'), findsNothing);
+    expect(find.text('Whisper large-v3'), findsOneWidget);
+    await tester.tap(find.text('Whisper large-v3'));
+    await tester.pumpAndSettle();
+    expect(find.text('Whisper large-v3 - Supported languages'), findsOneWidget);
+    expect(find.text('Afrikaans - Afrikaans'), findsOneWidget);
+  });
+
+  testWidgets('shows model download percentage when known', (tester) async {
+    for (final locale in [const Locale('en'), const Locale('hu')]) {
+      Future<void> showProgress(double? progress) => tester.pumpWidget(
+        MaterialApp(
+          locale: locale,
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(body: ModelDownloadProgress(progress: progress)),
+        ),
+      );
+
+      await showProgress(0.42);
+      expect(find.text('42%'), findsOneWidget);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        0.42,
+      );
+      await showProgress(null);
+      expect(find.text('42%'), findsNothing);
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        isNull,
+      );
+    }
+  });
+
   testWidgets('shows determinate and indeterminate transcription progress', (
     tester,
   ) async {
