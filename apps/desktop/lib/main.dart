@@ -889,51 +889,77 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   Future<void> _exportFolder(String folder, bool recursive) async {
     final strings = AppLocalizations.of(context)!;
-    final archive = _archiveLibrary;
-    if (archive == null) {
-      await _showExportMessage(strings.libraryNotReady);
-      return;
-    }
     final recordings = _allRecordings.where((recording) {
       final parent = p.dirname(recording.path);
       return recursive
           ? libraryPathWithin(folder, parent)
           : libraryPathKey(folder) == libraryPathKey(parent);
     }).toList();
+    await _exportBatch(
+      recordings,
+      recursive
+          ? strings.folderRecursiveScope(folder)
+          : strings.folderDirectScope(folder),
+      sourceFolder: folder,
+    );
+  }
+
+  Future<void> _exportBatch(
+    List<ImportedAudio> recordings,
+    String scope, {
+    String? sourceFolder,
+  }) async {
+    if (_isExportingFolder) return;
+    final strings = AppLocalizations.of(context)!;
+    final archive = _archiveLibrary;
+    if (archive == null) {
+      await _showExportMessage(strings.libraryNotReady);
+      return;
+    }
     setState(() => _isExportingFolder = true);
     try {
-      final items = <FolderExportItem>[];
+      final sources = <BatchExportSource>[];
       for (final recording in recordings) {
-        final versions = await archive.loadTranscriptsFor(recording.path);
-        final row = versions.isEmpty ? null : versions.first;
-        items.add(
-          FolderExportItem(
-            audioPath: recording.path,
-            transcript: row == null
-                ? null
-                : ExportTranscript.fromArchive(recording.path, row),
-          ),
-        );
+        try {
+          final versions = await archive.loadTranscriptsFor(recording.path);
+          sources.add(
+            BatchExportSource(
+              audioPath: recording.path,
+              versions: versions
+                  .map(
+                    (row) => ExportTranscript.fromArchive(recording.path, row),
+                  )
+                  .toList(),
+            ),
+          );
+        } catch (error) {
+          sources.add(
+            BatchExportSource(
+              audioPath: recording.path,
+              versions: const [],
+              error: error,
+            ),
+          );
+        }
       }
       if (!mounted) return;
-      final format = await showDialog<TranscriptExportFormat>(
+      final selection = await showDialog<BatchExportSelection>(
         context: context,
         builder: (context) => FolderExportDialog(
-          scope: recursive
-              ? strings.folderRecursiveScope(folder)
-              : strings.folderDirectScope(folder),
-          items: items,
+          scope: scope,
+          sources: sources,
+          selectedFiles: sourceFolder == null,
         ),
       );
-      if (format == null || !mounted) return;
+      if (selection == null || !mounted) return;
       final destination =
           await (widget.exportFolderPicker ?? () => getDirectoryPath())();
       if (destination == null || !mounted) return;
       final results = await exportFolderTranscripts(
-        sourceFolder: folder,
+        sourceFolder: sourceFolder,
         destinationFolder: destination,
-        items: items,
-        format: format,
+        items: selection.items,
+        format: selection.format,
         protectedDirectories: [archive.directory, ?_supportDirectory],
         resolveConflict: (path) async {
           if (!mounted) return null;
@@ -970,7 +996,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
-          title: Text(strings.folderExportResultTitle),
+          title: Text(
+            sourceFolder == null
+                ? strings.batchExportResultTitle
+                : strings.folderExportResultTitle,
+          ),
           content: SizedBox(
             width: 600,
             child: SingleChildScrollView(
@@ -985,7 +1015,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                   ),
                   for (final result in results)
                     SelectableText(
-                      '${result.audioPath}: ${switch (result.status) {
+                      '${result.audioPath}${result.transcriptId == null ? '' : ' (v${result.transcriptId})'}: ${switch (result.status) {
                         FolderExportStatus.saved => strings.folderExportSaved(result.path!),
                         FolderExportStatus.noTranscript => strings.folderExportNoTranscript,
                         FolderExportStatus.noTiming => strings.folderExportNoTiming,
@@ -1595,6 +1625,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                                 ),
                               ),
                             ),
+                            OutlinedButton.icon(
+                              onPressed:
+                                  selectedRecordings.isEmpty ||
+                                      _isExportingFolder
+                                  ? null
+                                  : () => _exportBatch(
+                                      selectedRecordings,
+                                      strings.selectedFiles,
+                                    ),
+                              icon: const Icon(Icons.file_download_outlined),
+                              label: Text(
+                                strings.exportSelected(
+                                  selectedRecordings.length,
+                                ),
+                              ),
+                            ),
                             PopupMenuButton<bool>(
                               enabled:
                                   _selectedFolder != null &&
@@ -1772,11 +1818,13 @@ class FolderExportDialog extends StatefulWidget {
   const FolderExportDialog({
     super.key,
     required this.scope,
-    required this.items,
+    required this.sources,
+    required this.selectedFiles,
   });
 
   final String scope;
-  final List<FolderExportItem> items;
+  final List<BatchExportSource> sources;
+  final bool selectedFiles;
 
   @override
   State<FolderExportDialog> createState() => _FolderExportDialogState();
@@ -1784,48 +1832,144 @@ class FolderExportDialog extends StatefulWidget {
 
 class _FolderExportDialogState extends State<FolderExportDialog> {
   TranscriptExportFormat _format = TranscriptExportFormat.json;
+  BatchVersionMode _mode = BatchVersionMode.latest;
+  final Map<String, int> _chosen = {};
+
+  List<FolderExportItem> get _items {
+    final relative = widget.selectedFiles
+        ? selectedExportRelativeParents(
+            widget.sources.map((source) => source.audioPath).toList(),
+          )
+        : <String, String>{};
+    return [
+      for (final source in widget.sources)
+        if (source.versions.isEmpty)
+          FolderExportItem(
+            audioPath: source.audioPath,
+            transcript: null,
+            loadError: source.error,
+          )
+        else
+          for (final transcript
+              in _mode == BatchVersionMode.all
+                  ? source.versions
+                  : [
+                      source.versions[_mode == BatchVersionMode.individual
+                          ? (_chosen[source.audioPath] ?? 0)
+                          : 0],
+                    ])
+            FolderExportItem(
+              audioPath: source.audioPath,
+              transcript: transcript,
+              relativeParent: relative[libraryPathKey(source.audioPath)],
+            ),
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
-    final noTranscript = widget.items
-        .where((item) => item.transcript == null)
+    final items = _items;
+    final noTranscript = items
+        .where((item) => item.transcript == null && item.loadError == null)
         .length;
-    final noTiming = widget.items
+    final noTiming = items
         .where(
           (item) =>
               item.transcript != null && item.transcript!.segments.isEmpty,
         )
         .length;
+    final loadFailures = items.where((item) => item.loadError != null).length;
     final eligible =
-        widget.items.length -
+        items.length -
         noTranscript -
+        loadFailures -
         (exportRequiresTiming(_format) ? noTiming : 0);
     return AlertDialog(
-      title: Text(strings.exportFolder),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(strings.batchScope(widget.scope, widget.items.length)),
-          Text(strings.folderExportLatest),
-          DropdownButtonFormField<TranscriptExportFormat>(
-            initialValue: _format,
-            decoration: InputDecoration(labelText: strings.exportFormat),
-            items: [
-              for (final format in TranscriptExportFormat.values)
-                DropdownMenuItem(
-                  value: format,
-                  child: Text(format.name.toUpperCase()),
+      title: Text(
+        widget.selectedFiles ? strings.batchExportTitle : strings.exportFolder,
+      ),
+      content: SizedBox(
+        width: 650,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(strings.batchScope(widget.scope, widget.sources.length)),
+              if (widget.selectedFiles) Text(strings.batchExportLayout),
+              DropdownButtonFormField<BatchVersionMode>(
+                initialValue: _mode,
+                decoration: InputDecoration(
+                  labelText: strings.batchVersionMode,
                 ),
+                items: [
+                  DropdownMenuItem(
+                    value: BatchVersionMode.latest,
+                    child: Text(strings.batchVersionLatest),
+                  ),
+                  DropdownMenuItem(
+                    value: BatchVersionMode.all,
+                    child: Text(strings.batchVersionAll),
+                  ),
+                  DropdownMenuItem(
+                    value: BatchVersionMode.individual,
+                    child: Text(strings.batchVersionIndividual),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _mode = value);
+                },
+              ),
+              if (_mode == BatchVersionMode.individual)
+                for (final source in widget.sources)
+                  if (source.versions.isNotEmpty)
+                    DropdownButtonFormField<int>(
+                      key: ValueKey(source.audioPath),
+                      initialValue: _chosen[source.audioPath] ?? 0,
+                      isExpanded: true,
+                      decoration: InputDecoration(labelText: source.audioPath),
+                      items: [
+                        for (var i = 0; i < source.versions.length; i++)
+                          DropdownMenuItem(
+                            value: i,
+                            child: Text(
+                              'v${source.versions[i].id} — ${source.versions[i].engine} / ${source.versions[i].model} — ${source.versions[i].createdAt}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() => _chosen[source.audioPath] = value);
+                        }
+                      },
+                    ),
+              DropdownButtonFormField<TranscriptExportFormat>(
+                initialValue: _format,
+                decoration: InputDecoration(labelText: strings.exportFormat),
+                items: [
+                  for (final format in TranscriptExportFormat.values)
+                    DropdownMenuItem(
+                      value: format,
+                      child: Text(format.name.toUpperCase()),
+                    ),
+                ],
+                onChanged: (format) {
+                  if (format != null) setState(() => _format = format);
+                },
+              ),
+              Text(strings.folderExportPreflight(noTranscript, noTiming)),
+              if (loadFailures > 0)
+                Text(strings.batchExportLoadFailures(loadFailures)),
+              for (final item in items.where((item) => item.loadError != null))
+                SelectableText(
+                  '${item.audioPath}: ${strings.folderExportError('${item.loadError}')}',
+                ),
+              if (eligible == 0) Text(strings.folderExportNoEligible),
             ],
-            onChanged: (format) {
-              if (format != null) setState(() => _format = format);
-            },
           ),
-          Text(strings.folderExportPreflight(noTranscript, noTiming)),
-          if (eligible == 0) Text(strings.folderExportNoEligible),
-        ],
+        ),
       ),
       actions: [
         TextButton(
@@ -1835,7 +1979,10 @@ class _FolderExportDialogState extends State<FolderExportDialog> {
         FilledButton(
           onPressed: eligible == 0
               ? null
-              : () => Navigator.pop(context, _format),
+              : () => Navigator.pop(
+                  context,
+                  BatchExportSelection(format: _format, items: items),
+                ),
           child: Text(strings.exportChooseLocation),
         ),
       ],

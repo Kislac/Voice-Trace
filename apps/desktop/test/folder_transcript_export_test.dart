@@ -27,6 +27,78 @@ void main() {
   );
 
   test(
+    'selected paths preserve common hierarchy and isolate different volumes',
+    () {
+      if (!Platform.isWindows) return;
+      final paths = [
+        r'C:\audio\one\a.wav',
+        r'C:\audio\two\b.wav',
+        r'D:\other\c.wav',
+      ];
+      final mapped = selectedExportRelativeParents(paths);
+      final first = mapped.values.toList();
+      expect(p.basename(first[0]), 'one');
+      expect(p.basename(first[1]), 'two');
+      expect(p.dirname(first[0]), p.dirname(first[1]));
+      expect(first[2], isNot(p.dirname(first[0])));
+      expect(
+        first.every(
+          (path) => !p.isAbsolute(path) && !p.split(path).contains('..'),
+        ),
+        isTrue,
+      );
+      final oneVolume = selectedExportRelativeParents(paths.take(2).toList());
+      expect(oneVolume.values, ['one', 'two']);
+    },
+  );
+
+  test(
+    'selected export refuses unsafe paths and reports load errors per file',
+    () async {
+      final temporary = await Directory.systemTemp.createTemp(
+        'selected_export_',
+      );
+      addTearDown(() => temporary.delete(recursive: true));
+      final destination = await Directory(p.join(temporary.path, 'dest'))
+          .create();
+      final results = await exportFolderTranscripts(
+        destinationFolder: destination.path,
+        items: [
+          FolderExportItem(
+            audioPath: 'failed.wav',
+            transcript: null,
+            loadError: StateError('database error'),
+          ),
+          FolderExportItem(
+            audioPath: 'unsafe.wav',
+            transcript: timed,
+            relativeParent: p.join('..', 'escape'),
+          ),
+          FolderExportItem(
+            audioPath: 'good.wav',
+            transcript: timed,
+            relativeParent: 'nested',
+          ),
+        ],
+        format: TranscriptExportFormat.txt,
+        protectedDirectories: [],
+        resolveConflict: (_) async => ExportConflictAction.skip,
+      );
+      expect(results.map((result) => result.status), [
+        FolderExportStatus.failed,
+        FolderExportStatus.failed,
+        FolderExportStatus.saved,
+      ]);
+      expect(results.first.error.toString(), contains('database error'));
+      expect(results.last.transcriptId, timed.id);
+      expect(
+        await File(p.join(temporary.path, 'escape', 'a.wav.v2.txt')).exists(),
+        isFalse,
+      );
+    },
+  );
+
+  test(
     'preserves hierarchy, reports skips and continues after errors',
     () async {
       final temporary = await Directory.systemTemp.createTemp('folder_export_');
@@ -125,6 +197,47 @@ void main() {
         resolveConflict: (_) async => ExportConflictAction.overwrite,
       ),
       throwsA(isA<FileSystemException>()),
+    );
+  });
+
+  test('version-specific collision leaves other versions exportable', () async {
+    final temporary = await Directory.systemTemp.createTemp('multi_version_');
+    addTearDown(() => temporary.delete(recursive: true));
+    final source = await Directory(p.join(temporary.path, 'source')).create();
+    final destination = await Directory(p.join(temporary.path, 'dest'))
+        .create();
+    final existing = File(p.join(destination.path, 'a.wav.v2.txt'));
+    await existing.writeAsString('keep');
+    const secondVersion = ExportTranscript(
+      id: 8,
+      sourceName: 'a.wav',
+      engine: 'test',
+      model: 'test',
+      createdAt: 'date',
+      text: 'older version',
+      segments: [],
+    );
+    final audio = p.join(source.path, 'a.wav');
+    final results = await exportFolderTranscripts(
+      sourceFolder: source.path,
+      destinationFolder: destination.path,
+      items: [
+        FolderExportItem(audioPath: audio, transcript: timed),
+        FolderExportItem(audioPath: audio, transcript: secondVersion),
+      ],
+      format: TranscriptExportFormat.txt,
+      protectedDirectories: [],
+      resolveConflict: (_) async => ExportConflictAction.skip,
+    );
+    expect(results.map((result) => result.status), [
+      FolderExportStatus.skipped,
+      FolderExportStatus.saved,
+    ]);
+    expect(results.map((result) => result.transcriptId), [2, 8]);
+    expect(await existing.readAsString(), 'keep');
+    expect(
+      await File(p.join(destination.path, 'a.wav.v8.txt')).readAsString(),
+      'older version',
     );
   });
 

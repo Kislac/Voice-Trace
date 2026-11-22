@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:voice_trace/archive_library.dart';
+import 'package:voice_trace/folder_transcript_export.dart';
 import 'package:voice_trace/l10n/app_localizations.dart';
 import 'package:voice_trace/language_dropdown.dart';
 import 'package:voice_trace/main.dart';
@@ -16,6 +17,244 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('batch version choices are localized in both themes', (
+    tester,
+  ) async {
+    const timed = ExportTranscript(
+      id: 2,
+      sourceName: 'a.wav',
+      engine: 'test',
+      model: 'new',
+      createdAt: '2026-01-02',
+      text: 'new',
+      segments: [TranscriptSegment(startMs: 1, endMs: 2, text: 'word')],
+    );
+    const old = ExportTranscript(
+      id: 1,
+      sourceName: 'a.wav',
+      engine: 'test',
+      model: 'old',
+      createdAt: '2026-01-01',
+      text: 'old',
+      segments: [],
+    );
+    for (final locale in [const Locale('en'), const Locale('hu')]) {
+      for (final brightness in [Brightness.light, Brightness.dark]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            theme: ThemeData(brightness: brightness),
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: FolderExportDialog(
+                key: ValueKey('$locale-$brightness'),
+                scope: 'scope',
+                selectedFiles: false,
+                sources: const [
+                  BatchExportSource(
+                    audioPath: r'C:\audio\a.wav',
+                    versions: [timed, old],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final all = locale.languageCode == 'hu'
+            ? 'Összes verzió'
+            : 'All versions';
+        final individual = locale.languageCode == 'hu'
+            ? 'Választás fájlonként'
+            : 'Choose per file';
+        await tester.tap(
+          find.byType(DropdownButtonFormField<BatchVersionMode>),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(all).last);
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining(
+            locale.languageCode == 'hu'
+                ? 'Időzítés nélküli átiratok'
+                : 'Transcripts without timing',
+          ),
+          findsOneWidget,
+        );
+        await tester.tap(
+          find.byType(DropdownButtonFormField<BatchVersionMode>),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(individual).last);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('test / new'), findsOneWidget);
+      }
+    }
+  });
+
+  testWidgets('selected export supports all versions and per-file selection', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1400, 1000);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    late Directory temporary;
+    late Directory archiveDir;
+    late Directory support;
+    late Directory target;
+    late String first;
+    late String second;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp('selected_export_ui_');
+      archiveDir = Directory(p.join(temporary.path, 'archive'));
+      support = await Directory(p.join(temporary.path, 'support')).create();
+      target = await Directory(p.join(temporary.path, 'dest')).create();
+      final root = await Directory(p.join(temporary.path, 'recordings'))
+          .create();
+      final sub = await Directory(p.join(root.path, 'sub')).create();
+      first = p.join(root.path, 'a.wav');
+      second = p.join(sub.path, 'b.wav');
+      await File(first).writeAsString('audio a');
+      await File(second).writeAsString('audio b');
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.saveFolders([root.path]);
+      await archive.saveTranscript(
+        audioPath: first,
+        engine: 'test',
+        model: 'a-old',
+        text: 'a old',
+      );
+      await archive.saveTranscript(
+        audioPath: first,
+        engine: 'test',
+        model: 'a-new',
+        text: 'a new',
+        segments: const [
+          TranscriptSegment(startMs: 100, endMs: 300, text: 'a timed'),
+        ],
+      );
+      await archive.saveTranscript(
+        audioPath: second,
+        engine: 'test',
+        model: 'b-old',
+        text: 'b old',
+        segments: const [
+          TranscriptSegment(startMs: 100, endMs: 300, text: 'b timed'),
+        ],
+      );
+      await archive.saveTranscript(
+        audioPath: second,
+        engine: 'test',
+        model: 'b-new',
+        text: 'b new',
+      );
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(
+        archiveDirectory: archiveDir,
+        supportDirectory: support,
+        exportFolderPicker: () async => target.path,
+      ),
+    );
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 80 && finder.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await waitFor(find.text('a.wav'));
+    for (final name in ['a.wav', 'b.wav']) {
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Checkbox && widget.semanticLabel == 'Select $name',
+        ),
+      );
+      await tester.pump();
+    }
+    await tester.tap(find.text('Export selected (2)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Latest version'), findsOneWidget);
+    await tester.tap(find.byType(DropdownButtonFormField<BatchVersionMode>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All versions').last);
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining(
+        'Transcripts without timing (skipped for SRT/VTT): 2.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(
+      find.byType(DropdownButtonFormField<TranscriptExportFormat>),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('SRT').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose save location'));
+    await waitFor(find.text('Selected-file export results'));
+    expect(find.text('2 transcripts exported.'), findsOneWidget);
+    expect(find.textContaining('Skipped: no timing.'), findsNWidgets(2));
+    final firstFiles = await tester.runAsync(
+      () => target
+          .list(recursive: true)
+          .where((entity) => entity is File)
+          .toList(),
+    );
+    expect(firstFiles, hasLength(2));
+    expect(
+      firstFiles!.any((file) => p.basename(p.dirname(file.path)) == 'sub'),
+      isTrue,
+    );
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Export selected (2)'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<BatchVersionMode>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose per file').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(ValueKey(first)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('test / a-old').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose save location'));
+    await waitFor(find.text('Selected-file export results'));
+    expect(find.text('2 transcripts exported.'), findsOneWidget);
+    final jsonFiles = await tester.runAsync(() async {
+      final files = await target
+          .list(recursive: true)
+          .where((entity) => entity is File && entity.path.endsWith('.json'))
+          .toList();
+      return Future.wait(
+        files.map(
+          (file) async =>
+              jsonDecode(await File(file.path).readAsString())
+                  as Map<String, dynamic>,
+        ),
+      );
+    });
+    expect(
+      jsonFiles!.map((item) => item['text']),
+      containsAll(['a old', 'b new']),
+    );
+    expect(await tester.runAsync(() => File(first).readAsString()), 'audio a');
+  });
+
   testWidgets('exports the latest folder transcripts recursively', (
     tester,
   ) async {
