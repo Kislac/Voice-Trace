@@ -16,6 +16,14 @@
 - Never commit recordings, personal data, API keys, or access tokens.
 - Do not create a development schedule unless explicitly requested.
 
+## Platform Scope and Architecture
+
+- Windows desktop is the only platform currently under active development. Treat Android, iOS, Linux, macOS, and web as not started until the project explicitly begins work on them.
+- Do not add platform-specific app code, generated scaffolding, configuration, or duplicate assets for platforms that have not started. Existing Flutter template folders do not mean those platforms are active.
+- Use the approved reusable branding in `apps/desktop/assets/branding`. When another platform is officially started, use its existing `app-icons/<platform>` assets and shared brand sources rather than creating replacement artwork or duplicate copies.
+- Implement current Windows features so shared domain and application behavior remains platform-independent. Keep operating-system-specific behavior behind platform adapters or capability contracts, and avoid Windows APIs or assumptions in shared packages.
+- Before adding a cross-platform abstraction, base it on a current Windows need and keep it extensible for the other planned platforms; do not generate speculative implementations for platforms that have not started.
+
 ## UI Theming
 
 - Support light and dark themes across the user interface, and keep the theme system extensible for additional themes.
