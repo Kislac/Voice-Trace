@@ -120,6 +120,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   Directory? _supportDirectory;
   Directory? _modelDirectory;
   WhisperSelection? _whisperSelection;
+  String _defaultLanguage = 'auto';
+  Future<void> _languageSave = Future<void>.value();
   String? _transcribingPath;
   String? _activeModelId;
   double? _transcriptionProgress;
@@ -160,6 +162,17 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             break;
           }
         }
+      }
+      final languagePreference = SpeechLanguagePreference(supportDirectory);
+      final savedLanguage = await languagePreference.load();
+      _defaultLanguage =
+          _whisperSelection == null ||
+              savedLanguage == 'auto' ||
+              _whisperSelection!.model.supportsLanguage(savedLanguage)
+          ? savedLanguage
+          : 'auto';
+      if (_defaultLanguage != savedLanguage) {
+        await languagePreference.save(_defaultLanguage);
       }
       final folders = await archive.loadFolders();
       final transcriptPaths = await archive.transcriptPaths();
@@ -311,6 +324,19 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     );
     if (mounted && selection != null) {
       setState(() => _whisperSelection = selection);
+      if (_defaultLanguage != 'auto' &&
+          !selection.model.supportsLanguage(_defaultLanguage)) {
+        await _setDefaultLanguage('auto');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.languageResetForModel,
+              ),
+            ),
+          );
+        }
+      }
       try {
         await supportDirectory.create(recursive: true);
         await File('${supportDirectory.path}/selected-whisper-model.txt')
@@ -329,36 +355,80 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
   }
 
-  Future<String?> _chooseSpeechLanguage(WhisperModel model) async {
-    return showDialog<String>(
+  Future<void> _setDefaultLanguage(String language) async {
+    final directory = _supportDirectory;
+    if (directory == null) return;
+    setState(() => _defaultLanguage = language);
+    final save = _languageSave
+        .catchError((Object _) {})
+        .then((_) => SpeechLanguagePreference(directory).save(language));
+    _languageSave = save;
+    try {
+      await save;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.modelSetupFailed('$error'),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<TranscriptionSelection?> _chooseSpeechLanguage(
+    WhisperModel model,
+    List<WhisperModel> models,
+    String recordingName,
+  ) async {
+    return showDialog<TranscriptionSelection>(
       context: context,
-      builder: (context) => SpeechLanguageDialog(model: model),
+      builder: (context) => SpeechLanguageDialog(
+        model: model,
+        models: models,
+        initialLanguage: _defaultLanguage,
+        recordingName: recordingName,
+      ),
     );
   }
 
   Future<void> _transcribe(ImportedAudio recording) async {
-    final selection = _whisperSelection;
     final modelDirectory = _modelDirectory;
     final archive = _archiveLibrary;
-    if (selection == null || modelDirectory == null) {
-      await _selectModel();
-      return;
-    }
-    if (archive == null) {
+    if (archive == null || modelDirectory == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.libraryNotReady)),
       );
       return;
     }
-    final selectedLanguage = await _chooseSpeechLanguage(selection.model);
-    if (selectedLanguage == null || !mounted) return;
+    final modelStore = WhisperModelStore(modelDirectory);
+    final available = <WhisperModel>[];
+    for (final model in whisperModels) {
+      if (await modelStore.fileFor(model).exists()) available.add(model);
+    }
+    if (!mounted) return;
+    if (available.isEmpty) {
+      await _selectModel();
+      if (mounted && _whisperSelection != null) await _transcribe(recording);
+      return;
+    }
+    final defaultModel = _whisperSelection?.model;
+    final selected = await _chooseSpeechLanguage(
+      available.contains(defaultModel) ? defaultModel! : available.first,
+      available,
+      recording.name,
+    );
+    if (selected == null || !mounted) return;
+    final model = selected.model;
+    final selectedLanguage = selected.language;
     setState(() {
       _transcribingPath = recording.path;
-      _activeModelId = selection.model.id;
+      _activeModelId = model.id;
     });
     try {
-      final modelStore = WhisperModelStore(modelDirectory);
-      if (!await modelStore.isValid(selection.model)) {
+      if (!await modelStore.isValid(model)) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(AppLocalizations.of(context)!.modelMissing)),
@@ -375,7 +445,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       String? detectedLanguage;
       final text = await engine.transcribe(
         audioPath: recording.path,
-        modelPath: modelStore.fileFor(selection.model).path,
+        modelPath: modelStore.fileFor(model).path,
         language: selectedLanguage,
         onDetectedLanguage: (language) => detectedLanguage = language,
         onProgress: (progress) {
@@ -385,7 +455,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       await TranscriptStore(archive).save(
         audioPath: recording.path,
         engine: engine.id,
-        model: selection.model.id,
+        model: model.id,
         text: text,
         selectedLanguage: selectedLanguage,
         detectedLanguage: detectedLanguage,
@@ -712,6 +782,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                   onOpenLibrary: _openLibrary,
                   onAbout: () => _showAboutDialog(context),
                   modelName: _whisperSelection?.model.id,
+                  defaultLanguage: _defaultLanguage,
+                  availableLanguages:
+                      _whisperSelection?.model.languages ?? whisperLanguages,
+                  onDefaultLanguageChanged: _setDefaultLanguage,
                   isImporting: _isImporting,
                   libraryReady: _archiveLibrary != null,
                 ),
@@ -815,10 +889,26 @@ String transcriptLanguageLabel(
   );
 }
 
-class SpeechLanguageDialog extends StatefulWidget {
-  const SpeechLanguageDialog({super.key, required this.model});
+class TranscriptionSelection {
+  const TranscriptionSelection(this.model, this.language);
 
   final WhisperModel model;
+  final String language;
+}
+
+class SpeechLanguageDialog extends StatefulWidget {
+  const SpeechLanguageDialog({
+    super.key,
+    required this.model,
+    this.models,
+    this.initialLanguage = 'auto',
+    this.recordingName,
+  });
+
+  final WhisperModel model;
+  final List<WhisperModel>? models;
+  final String initialLanguage;
+  final String? recordingName;
 
   @override
   State<SpeechLanguageDialog> createState() => _SpeechLanguageDialogState();
@@ -826,14 +916,22 @@ class SpeechLanguageDialog extends StatefulWidget {
 
 class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
   final _controller = TextEditingController();
-  String _selected = 'auto';
+  late WhisperModel _model = widget.model;
+  late String _selected =
+      widget.initialLanguage == 'auto' ||
+          widget.model.supportsLanguage(widget.initialLanguage)
+      ? widget.initialLanguage
+      : 'auto';
   bool _initialized = false;
+  bool _languageReset = false;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     if (!_initialized) {
-      _controller.text = AppLocalizations.of(context)!.automaticDetection;
+      _controller.text = _selected == 'auto'
+          ? AppLocalizations.of(context)!.automaticDetection
+          : whisperLanguageByCode(_selected)!.label;
       _initialized = true;
     }
   }
@@ -848,17 +946,59 @@ class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
     return AlertDialog(
-      title: Text(strings.speechLanguage),
+      title: Text(
+        widget.recordingName ?? strings.transcribe,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
       content: SizedBox(
         width: 400,
-        child: LanguageDropdown(
-          languages: widget.model.languages,
-          label: strings.speechLanguage,
-          specialValue: 'auto',
-          specialLabel: strings.automaticDetection,
-          selected: _selected,
-          controller: _controller,
-          onSelected: (value) => setState(() => _selected = value),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: _model.id,
+              decoration: InputDecoration(
+                labelText: strings.transcriptionModel,
+              ),
+              items: [
+                for (final model in widget.models ?? [widget.model])
+                  DropdownMenuItem(
+                    value: model.id,
+                    child: Text(strings.whisperModel(model.id)),
+                  ),
+              ],
+              onChanged: (value) {
+                if (value == null) return;
+                final model = (widget.models ?? [widget.model]).firstWhere(
+                  (item) => item.id == value,
+                );
+                setState(() {
+                  _model = model;
+                  _languageReset =
+                      _selected != 'auto' && !model.supportsLanguage(_selected);
+                  if (_languageReset) {
+                    _selected = 'auto';
+                    _controller.text = strings.automaticDetection;
+                  }
+                });
+              },
+            ),
+            const SizedBox(height: 16),
+            LanguageDropdown(
+              languages: _model.languages,
+              label: strings.speechLanguage,
+              specialValue: 'auto',
+              specialLabel: strings.automaticDetection,
+              selected: _selected,
+              controller: _controller,
+              onSelected: (value) => setState(() {
+                _selected = value;
+                _languageReset = false;
+              }),
+            ),
+            if (_languageReset) Text(strings.languageResetForModel),
+          ],
         ),
       ),
       actions: [
@@ -874,7 +1014,10 @@ class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
                 : whisperLanguageByCode(_selected)?.label;
             return FilledButton(
               onPressed: value.text == selectedLabel
-                  ? () => Navigator.pop(context, _selected)
+                  ? () => Navigator.pop(
+                      context,
+                      TranscriptionSelection(_model, _selected),
+                    )
                   : null,
               child: Text(strings.transcribe),
             );
@@ -1277,6 +1420,9 @@ class _TopBar extends StatelessWidget {
     required this.onOpenLibrary,
     required this.onAbout,
     required this.modelName,
+    required this.defaultLanguage,
+    required this.availableLanguages,
+    required this.onDefaultLanguageChanged,
     required this.isImporting,
     required this.libraryReady,
   });
@@ -1287,6 +1433,9 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onOpenLibrary;
   final VoidCallback onAbout;
   final String? modelName;
+  final String defaultLanguage;
+  final List<WhisperLanguage> availableLanguages;
+  final ValueChanged<String> onDefaultLanguageChanged;
   final bool isImporting;
   final bool libraryReady;
 
@@ -1320,6 +1469,19 @@ class _TopBar extends StatelessWidget {
                 modelName == null
                     ? strings.models
                     : strings.whisperModel(modelName!),
+              ),
+            ),
+            const SizedBox(width: 8),
+            SizedBox(
+              width: 200,
+              child: LanguageDropdown(
+                languages: availableLanguages,
+                label: strings.defaultSpeechLanguage,
+                specialValue: 'auto',
+                specialLabel: strings.automaticDetection,
+                selected: defaultLanguage,
+                enabled: libraryReady,
+                onSelected: onDefaultLanguageChanged,
               ),
             ),
             const SizedBox(width: 8),

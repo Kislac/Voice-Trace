@@ -73,6 +73,30 @@ const whisperModels = [
   ),
 ];
 
+class SpeechLanguagePreference {
+  SpeechLanguagePreference(this.directory);
+
+  final Directory directory;
+
+  File get _file => File('${directory.path}/selected-speech-language.txt');
+
+  Future<String> load() async {
+    if (!await _file.exists()) return 'auto';
+    final value = (await _file.readAsString()).trim();
+    return value == 'auto' || whisperLanguageByCode(value) != null
+        ? value
+        : 'auto';
+  }
+
+  Future<void> save(String language) async {
+    if (language != 'auto' && whisperLanguageByCode(language) == null) {
+      throw ArgumentError.value(language, 'language');
+    }
+    await directory.create(recursive: true);
+    await _file.writeAsString(language, flush: true);
+  }
+}
+
 class WhisperModelStore {
   WhisperModelStore(this.directory);
 

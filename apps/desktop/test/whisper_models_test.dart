@@ -9,6 +9,22 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  test('persists and validates the default speech language', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_language_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final preference = SpeechLanguagePreference(directory);
+    expect(await preference.load(), 'auto');
+    await preference.save('hu');
+    expect(await SpeechLanguagePreference(directory).load(), 'hu');
+    await preference.save('auto');
+    expect(await preference.load(), 'auto');
+    await expectLater(preference.save('invalid'), throwsArgumentError);
+    await File('${directory.path}/selected-speech-language.txt')
+        .writeAsString('invalid');
+    expect(await preference.load(), 'auto');
+  });
   test('catalog declares the model-specific supported languages', () {
     expect(whisperLanguages, hasLength(100));
     expect(

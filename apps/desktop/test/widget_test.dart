@@ -4,11 +4,64 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:voice_trace/l10n/app_localizations.dart';
+import 'package:voice_trace/language_dropdown.dart';
 import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
+import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('language search restores the selected value when abandoned', (
+    tester,
+  ) async {
+    Widget picker(
+      String selected, {
+      String autoLabel = 'Automatic detection',
+    }) => MaterialApp(
+      home: Scaffold(
+        body: LanguageDropdown(
+          languages: whisperLanguages,
+          label: 'Language',
+          specialValue: 'auto',
+          specialLabel: autoLabel,
+          selected: selected,
+          onSelected: (_) {},
+        ),
+      ),
+    );
+    await tester.pumpWidget(picker('hu'));
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Hungarian - Magyar',
+    );
+    await tester.tap(find.byType(TextField));
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
+    await tester.enterText(find.byType(TextField), 'unmatched');
+    FocusManager.instance.primaryFocus?.unfocus();
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Hungarian - Magyar',
+    );
+    await tester.pumpWidget(picker('auto'));
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Automatic detection',
+    );
+    await tester.pumpWidget(
+      picker('auto', autoLabel: 'Automatikus felismerés'),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      'Automatikus felismerés',
+    );
+    expect(tester.takeException(), isNull);
+  });
   test('labels legacy, manual and detected transcript languages', () {
     for (final locale in [const Locale('en'), const Locale('hu')]) {
       final strings = lookupAppLocalizations(locale);
@@ -32,7 +85,7 @@ void main() {
   });
 
   testWidgets('speech language search requires a selection', (tester) async {
-    String? result;
+    TranscriptionSelection? result;
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: const [
@@ -43,11 +96,12 @@ void main() {
         home: Scaffold(
           body: Builder(
             builder: (context) => TextButton(
-              onPressed: () async => result = await showDialog<String>(
-                context: context,
-                builder: (context) =>
-                    SpeechLanguageDialog(model: whisperModels.first),
-              ),
+              onPressed: () async =>
+                  result = await showDialog<TranscriptionSelection>(
+                    context: context,
+                    builder: (context) =>
+                        SpeechLanguageDialog(model: whisperModels.first),
+                  ),
               child: const Text('Open'),
             ),
           ),
@@ -59,10 +113,15 @@ void main() {
     expect(find.text('Automatic detection'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
     await tester.pumpAndSettle();
-    expect(result, 'auto');
+    expect(result?.language, 'auto');
+    expect(result?.model.id, 'tiny');
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextField));
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
     await tester.enterText(find.byType(TextField), 'hunga');
     await tester.pumpAndSettle();
     expect(find.text('Hungarian - Magyar'), findsOneWidget);
@@ -80,8 +139,122 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
     await tester.pumpAndSettle();
-    expect(result, 'hu');
+    expect(result?.language, 'hu');
   });
+
+  testWidgets(
+    'per-file settings start with defaults and allow model and language overrides',
+    (tester) async {
+      TranscriptionSelection? result;
+      final tiny = whisperModels.first;
+      final large = whisperModels.last;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async =>
+                    result = await showDialog<TranscriptionSelection>(
+                      context: context,
+                      builder: (context) => SpeechLanguageDialog(
+                        model: tiny,
+                        models: [tiny, large],
+                        initialLanguage: 'hu',
+                      ),
+                    ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Whisper tiny'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Hungarian - Magyar',
+      );
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Whisper large-v3').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Hungarian - Magyar',
+      );
+      await tester.tap(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'cantonese');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cantonese - 粵語'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
+      await tester.pumpAndSettle();
+      expect(result?.model.id, 'large-v3');
+      expect(result?.language, 'yue');
+
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      expect(find.text('Whisper tiny'), findsOneWidget);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Hungarian - Magyar',
+      );
+    },
+  );
+
+  testWidgets(
+    'switching to an incompatible model selects automatic detection',
+    (tester) async {
+      final tiny = whisperModels.first;
+      final large = whisperModels.last;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: SpeechLanguageDialog(
+              model: large,
+              models: [tiny, large],
+              initialLanguage: 'yue',
+            ),
+          ),
+        ),
+      );
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Cantonese - 粵語',
+      );
+      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Whisper tiny').last);
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        'Automatic detection',
+      );
+      expect(
+        find.textContaining('does not support the previous language'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Transcribe'),
+            )
+            .onPressed,
+        isNotNull,
+      );
+    },
+  );
 
   testWidgets('filters models and opens their language list', (tester) async {
     final directory = Directory.systemTemp.createTempSync(
@@ -109,6 +282,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Whisper tiny'), findsOneWidget);
     await tester.tap(find.byType(TextField));
+    expect(
+      tester.widget<TextField>(find.byType(TextField)).controller!.text,
+      isEmpty,
+    );
     await tester.enterText(find.byType(TextField), '粵語');
     await tester.pumpAndSettle();
     expect(find.text('Cantonese - 粵語'), findsOneWidget);
@@ -287,7 +464,7 @@ void main() {
     tester,
   ) async {
     await tester.pumpWidget(const VoiceTraceApp(initializeStorage: false));
-    await tester.enterText(find.byType(EditableText), 'example');
+    await tester.enterText(find.byType(EditableText).last, 'example');
     await tester.pump();
     expect(find.text('No matching files'), findsOneWidget);
 
