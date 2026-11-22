@@ -46,7 +46,15 @@ Select one or more files using the checkboxes, then choose **Transcribe selected
 
 **Processing queue** shows per-file state, progress when available, and errors. A failed file does not prevent later files from running. **Pause after current file** leaves remaining jobs waiting. The queue survives an app restart, but does not resume automatically; select **Resume queue** to continue. An interrupted file starts again, while completed jobs are not repeated. Resume an existing unfinished queue before starting another batch. Originals and prior transcript versions are preserved.
 
-Audio playback and waveform, playback synchronization, sentence-level alignment, and transcript export are not yet implemented. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
+Each saved transcript version has an **Export transcript** action. Select TXT, JSON, SRT or VTT and choose a destination. TXT contains the original full text; JSON contains the full text and stored segments. SRT and VTT require timed segments with nonempty text and positive duration; they are unavailable for older untimed versions. Export failures are reported. Subtitle text is normalized to avoid blank cue separators, and VTT markup characters are escaped.
+
+Existing destination files offer skip, save with a new name, or explicit overwrite. Exports cannot be saved inside the archive or application support directory, or to a symbolic-link target. Selected-file and folder export, preservation of folder hierarchy, and exporting all versions in one operation are not implemented yet.
+
+### JSON export schema
+
+The UTF-8 JSON object has `schema_version` (integer, currently `1`), `transcript_id` (integer), `source_name` (audio filename only, without its absolute path), `engine`, `model`, `created_at`, `selected_language`, `detected_language`, `text`, and `segments`. Language values are strings or `null` when unavailable. The creation time is the stored timestamp string, not a playback offset. `segments` is an array of objects with integer `start_ms` and `end_ms` offsets relative to the audio and a `text` string; it is empty for untimed transcripts. Speaker identifiers are not currently stored or exported.
+
+Audio playback and waveform, playback synchronization, and verified sentence-level alignment are not yet implemented. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
 
 ## VS Code tasks
 

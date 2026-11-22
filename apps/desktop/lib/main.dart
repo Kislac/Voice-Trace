@@ -20,11 +20,30 @@ import 'runtime_manager.dart';
 import 'transcription.dart';
 import 'transcription_queue.dart';
 import 'transcript_segment.dart';
+import 'transcript_export.dart';
 import 'whisper_languages.dart';
 import 'whisper_models.dart';
 
 void main() {
   runApp(const VoiceTraceApp());
+}
+
+typedef ExportDestinationPicker = Future<String?> Function(
+  TranscriptExportFormat format,
+  String suggestedName,
+);
+
+Future<String?> _defaultExportDestination(
+  TranscriptExportFormat format,
+  String suggestedName,
+) async {
+  final location = await getSaveLocation(
+    suggestedName: suggestedName,
+    acceptedTypeGroups: [
+      XTypeGroup(label: format.name.toUpperCase(), extensions: [format.name]),
+    ],
+  );
+  return location?.path;
 }
 
 ThemeData _appTheme(Brightness brightness) {
@@ -46,11 +65,13 @@ class VoiceTraceApp extends StatefulWidget {
     this.initializeStorage = true,
     this.archiveDirectory,
     this.supportDirectory,
+    this.exportDestinationPicker,
   });
 
   final bool initializeStorage;
   final Directory? archiveDirectory;
   final Directory? supportDirectory;
+  final ExportDestinationPicker? exportDestinationPicker;
 
   @override
   State<VoiceTraceApp> createState() => _VoiceTraceAppState();
@@ -78,6 +99,7 @@ class _VoiceTraceAppState extends State<VoiceTraceApp> {
         initializeStorage: widget.initializeStorage,
         archiveDirectory: widget.archiveDirectory,
         supportDirectory: widget.supportDirectory,
+        exportDestinationPicker: widget.exportDestinationPicker,
         themeMode: _themeMode,
         locale: _locale,
         onThemeChanged: (value) => setState(() => _themeMode = value),
@@ -93,6 +115,7 @@ class AudioLibraryPage extends StatefulWidget {
     this.initializeStorage = true,
     this.archiveDirectory,
     this.supportDirectory,
+    this.exportDestinationPicker,
     required this.themeMode,
     required this.locale,
     required this.onThemeChanged,
@@ -102,6 +125,7 @@ class AudioLibraryPage extends StatefulWidget {
   final bool initializeStorage;
   final Directory? archiveDirectory;
   final Directory? supportDirectory;
+  final ExportDestinationPicker? exportDestinationPicker;
   final ThemeMode themeMode;
   final Locale locale;
   final ValueChanged<ThemeMode> onThemeChanged;
@@ -659,11 +683,30 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                             children: [
                               Padding(
                                 padding: const EdgeInsets.all(12),
-                                child: _TranscriptContent(
-                                  text: transcript['text'] as String,
-                                  segments:
-                                      transcript['segments']
-                                          as List<TranscriptSegment>,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _TranscriptContent(
+                                      text: transcript['text'] as String,
+                                      segments:
+                                          transcript['segments']
+                                              as List<TranscriptSegment>,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    OutlinedButton.icon(
+                                      onPressed: () => _exportTranscript(
+                                        recording,
+                                        transcript,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.file_download_outlined,
+                                      ),
+                                      label: Text(
+                                        AppLocalizations.of(context)!
+                                            .exportTranscript,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
@@ -692,6 +735,122 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       }
     }
   }
+
+  Future<void> _exportTranscript(
+    ImportedAudio recording,
+    Map<String, dynamic> transcript,
+  ) async {
+    final strings = AppLocalizations.of(context)!;
+    final segments = transcript['segments'] as List<TranscriptSegment>;
+    final format = await showDialog<TranscriptExportFormat>(
+      context: context,
+      builder: (context) =>
+          TranscriptExportDialog(hasTiming: segments.isNotEmpty),
+    );
+    if (format == null || !mounted) return;
+    try {
+      final export = ExportTranscript(
+        id: transcript['id'] as int,
+        sourceName: p.basename(recording.path),
+        engine: transcript['engine'] as String,
+        model: transcript['model'] as String,
+        createdAt: transcript['createdAt'] as String,
+        text: transcript['text'] as String,
+        segments: segments,
+        selectedLanguage: transcript['selectedLanguage'] as String?,
+        detectedLanguage: transcript['detectedLanguage'] as String?,
+      );
+      final content = renderTranscript(export, format);
+      final selectedPath =
+          await (widget.exportDestinationPicker ?? _defaultExportDestination)(
+            format,
+            '${recording.name}.v${export.id}.${format.name}',
+          );
+      if (selectedPath == null || !mounted) return;
+      var path = selectedPath;
+      if (p.extension(path).toLowerCase() != '.${format.name}') {
+        path = '$path.${format.name}';
+      }
+      final parentPath = await Directory(p.dirname(path))
+          .resolveSymbolicLinks();
+      for (final protected in [_archiveLibrary?.directory, _supportDirectory]) {
+        if (protected != null && await protected.exists()) {
+          final protectedPath = await protected.resolveSymbolicLinks();
+          if (libraryPathWithin(protectedPath, parentPath)) {
+            throw StateError(strings.exportProtectedLocation);
+          }
+        }
+      }
+      final target = File(path);
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type == FileSystemEntityType.link) {
+        throw StateError(strings.exportLinkNotAllowed);
+      }
+      if (type != FileSystemEntityType.notFound) {
+        if (type != FileSystemEntityType.file) {
+          throw FileSystemException('Target is not a regular file', path);
+        }
+        if (!mounted) return;
+        final action = await showDialog<_ExportConflictAction>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(strings.exportConflictTitle),
+            content: Text(strings.exportConflictMessage(path)),
+            actions: [
+              TextButton(
+                onPressed: () =>
+                    Navigator.pop(context, _ExportConflictAction.skip),
+                child: Text(strings.exportSkip),
+              ),
+              TextButton(
+                onPressed: () =>
+                    Navigator.pop(context, _ExportConflictAction.rename),
+                child: Text(strings.exportRename),
+              ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.pop(context, _ExportConflictAction.overwrite),
+                child: Text(strings.exportOverwrite),
+              ),
+            ],
+          ),
+        );
+        if (action == null || action == _ExportConflictAction.skip) return;
+        if (action == _ExportConflictAction.rename) {
+          var suffix = 1;
+          final extension = p.extension(path);
+          final base = path.substring(0, path.length - extension.length);
+          do {
+            path = '$base ($suffix)$extension';
+            suffix++;
+          } while (await FileSystemEntity.type(path, followLinks: false) !=
+              FileSystemEntityType.notFound);
+          await writeNewTranscriptFile(path, content);
+        } else {
+          await replaceTranscriptFile(target.path, content);
+        }
+      } else {
+        await writeNewTranscriptFile(path, content);
+      }
+      if (mounted) await _showExportMessage(strings.exportSaved(path));
+    } catch (error) {
+      if (mounted) await _showExportMessage(strings.exportFailed('$error'));
+    }
+  }
+
+  Future<void> _showExportMessage(String message) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(AppLocalizations.of(context)!.exportTranscript),
+      content: SelectableText(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(AppLocalizations.of(context)!.close),
+        ),
+      ],
+    ),
+  );
 
   Future<void> _removeFolder(String folder) async {
     try {
@@ -1423,6 +1582,64 @@ class ImportedAudio {
   final String extension;
   final int sizeBytes;
   final DateTime importedAt;
+}
+
+enum _ExportConflictAction { skip, rename, overwrite }
+
+class TranscriptExportDialog extends StatefulWidget {
+  const TranscriptExportDialog({super.key, required this.hasTiming});
+
+  final bool hasTiming;
+
+  @override
+  State<TranscriptExportDialog> createState() => _TranscriptExportDialogState();
+}
+
+class _TranscriptExportDialogState extends State<TranscriptExportDialog> {
+  TranscriptExportFormat _format = TranscriptExportFormat.json;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(strings.exportTranscript),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          DropdownButtonFormField<TranscriptExportFormat>(
+            initialValue: _format,
+            decoration: InputDecoration(labelText: strings.exportFormat),
+            items: [
+              for (final format in TranscriptExportFormat.values)
+                DropdownMenuItem(
+                  value: format,
+                  enabled: widget.hasTiming || !exportRequiresTiming(format),
+                  child: Text(format.name.toUpperCase()),
+                ),
+            ],
+            onChanged: (format) {
+              if (format != null) setState(() => _format = format);
+            },
+          ),
+          if (!widget.hasTiming) ...[
+            const SizedBox(height: 12),
+            Text(strings.exportTimingRequired),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(strings.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _format),
+          child: Text(strings.exportChooseLocation),
+        ),
+      ],
+    );
+  }
 }
 
 String _segmentTime(int milliseconds) {

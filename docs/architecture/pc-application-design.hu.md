@@ -89,7 +89,8 @@ A platformkötött kód a capability-adapterek platformváltozataiba kerüljön.
 
 - A SQLite-katalógus mappa- és egyedi fájlhivatkozásokat, átiratverziókat és kötegelt átírási feladatokat tartalmaz. Az alkalmazás a teljes mappákat rekurzívan és időszakosan újraolvassa, az egyedi fájlok szülőmappáinak más fájljait nem veszi fel automatikusan.
 - A Whisper-adapter az egyszerű szöveg mellett a modell JSON-kimenetéből szegmensenkénti kezdő- és végidőt ment. Ezek a hanghoz viszonyított ezredmásodpercek; a régi, időzítés nélküli átiratok megmaradnak. A létrehozási idő továbbra sem lejátszási időbélyeg.
-- A fájlböngésző, a többes kijelölés, a tartós soros kötegelt átírás és a szegmensidők tárolásának első változata elkészült. A lejátszó és hullámforma, a lejátszással szinkronizált szöveg és az átiratexport még megvalósítandó. A mondatszintű követelmény teljesülése nem igazolt. A modellfüggetlen STT-szerződés képességleírása még kidolgozandó.
+- A fájlböngésző, a többes kijelölés, a tartós soros kötegelt átírás, a szegmensidők tárolása és a kiválasztott átiratverzió egyedi exportja elkészült. Az egyedi export TXT/JSON formátumot, megfelelő szegmensidők esetén SRT/VTT formátumot és ütközéskezelést támogat. A kijelölt fájlok és mappák kötegelt exportja, a lejátszó és hullámforma, valamint a lejátszással szinkronizált szöveg még megvalósítandó. A mondatszintű követelmény teljesülése nem igazolt. A modellfüggetlen STT-szerződés képességleírása még kidolgozandó.
+- Az egyedi JSON-export UTF-8 és `schema_version: 1` verziójú; pontos mezőit az [asztali alkalmazás leírása](../../apps/desktop/README.md#json-export-schema) tartalmazza. A beszélőazonosítók jelenleg nem tároltak. A kötegelt export sémája és elnevezése további tervezést igényel.
 - A mappa- és egyedifájl-hivatkozásokat, a sor állapotait és az átiratverzióhoz tartozó opcionális szegmenseket a helyi katalógus tartósan kezelje. A séma migrációja őrizze meg a régi szöveges verziókat; az időzítés nélküli állapot maradjon megkülönböztethető.
 - A sor feladatának sikeres lezárása és az új átirat mentése összehangoltan történjen, hogy megszakítás után se vesszen el az eredmény, és a folytatás ne készítsen belőle újabb, nem kért verziót.
 - Az átfedő gyökerek és egyedi fájlok ugyanarra a felvételre mutathatnak; a tagságot és az azonosságot külön kell kezelni. A platformfüggő útvonal-azonosság, linkek és csatolási pontok szabályait ellenőrizni kell; ciklusos bejárás nem megengedett.
@@ -128,7 +129,7 @@ A külső helyre mutató hivatkozásról és a helyi SQLite-katalógusról az [e
 - Windows/Linux csomagolás és frissítési mód.
 - Natív audio- és fájlhozzáférési adapterek, illetve a Windows/Linux/macOS pluginképességek megosztása.
 - Az időzített Whisper-kimenet tényleges pontossága, a mondatszintű követelmény és a szükséges illesztés; az adapterek időzítési képességeinek leírása.
-- A JSON pontos sémája és verziókezelése, az exportfájlok elnevezése, az útvonal-azonosság és az átfedő mappák kezelése.
+- A kötegelt JSON és exportfájlok elnevezése, az útvonal-azonosság és az átfedő mappák kezelése.
 - A támogatott importformátumok végleges listája és a dekódolási/normalizálási réteg.
 - Fizetős OpenAI STT későbbi bekapcsolásának költség- és adatküldési jóváhagyása.
 - PC-s mikrofonos felvétel az importközpontú első használható verzió része legyen-e, vagy külön vertikális lépés.

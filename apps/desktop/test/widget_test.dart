@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
@@ -9,11 +10,234 @@ import 'package:voice_trace/l10n/app_localizations.dart';
 import 'package:voice_trace/language_dropdown.dart';
 import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
+import 'package:voice_trace/transcript_export.dart';
 import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('export formats respect timing in both languages and themes', (
+    tester,
+  ) async {
+    for (final locale in [const Locale('en'), const Locale('hu')]) {
+      for (final brightness in [Brightness.light, Brightness.dark]) {
+        for (final hasTiming in [false, true]) {
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              theme: ThemeData(brightness: brightness),
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: TranscriptExportDialog(
+                  key: ValueKey('$locale-$brightness-$hasTiming'),
+                  hasTiming: hasTiming,
+                ),
+              ),
+            ),
+          );
+          expect(find.text('JSON'), findsOneWidget);
+          expect(
+            find.text(
+              locale.languageCode == 'hu'
+                  ? 'Az SRT és VTT szegmensidőzítést igényel. Ehhez a verzióhoz TXT vagy JSON használható.'
+                  : 'SRT and VTT require segment timing. Use TXT or JSON for this version.',
+            ),
+            hasTiming ? findsNothing : findsOneWidget,
+          );
+          await tester.tap(
+            find.byType(DropdownButtonFormField<TranscriptExportFormat>),
+          );
+          await tester.pumpAndSettle();
+          final items = tester
+              .widgetList<DropdownMenuItem<TranscriptExportFormat>>(
+                find.byType(DropdownMenuItem<TranscriptExportFormat>),
+              );
+          for (final format in TranscriptExportFormat.values) {
+            expect(
+              items.where((item) => item.value == format).last.enabled,
+              hasTiming || !exportRequiresTiming(format),
+            );
+          }
+          await tester.tapAt(const Offset(5, 5));
+          await tester.pumpAndSettle();
+        }
+      }
+    }
+  });
+
+  testWidgets('exports a chosen transcript version and handles conflicts', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    late Directory temporary;
+    late Directory archiveDir;
+    late Directory supportDir;
+    late String audioPath;
+    late String destination;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp(
+        'voice_trace_export_ui_',
+      );
+      archiveDir = Directory(p.join(temporary.path, 'archive'));
+      supportDir = Directory(p.join(temporary.path, 'support'));
+      await supportDir.create();
+      audioPath = p.join(temporary.path, 'source.wav');
+      await File(audioPath).writeAsString('original audio');
+      destination = p.join(temporary.path, 'output.json');
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.addIndividualFiles([audioPath]);
+      await archive.saveTranscript(
+        audioPath: audioPath,
+        engine: 'legacy',
+        model: 'old',
+        text: 'older text',
+      );
+      await archive.saveTranscript(
+        audioPath: audioPath,
+        engine: 'test',
+        model: 'model',
+        text: 'full text',
+        segments: const [
+          TranscriptSegment(startMs: 200, endMs: 1500, text: 'hello'),
+        ],
+      );
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(
+        archiveDirectory: archiveDir,
+        supportDirectory: supportDir,
+        exportDestinationPicker: (format, suggestedName) async => destination,
+      ),
+    );
+    Future<void> waitFor(Finder finder) async {
+      for (var i = 0; i < 80 && finder.evaluate().isEmpty; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+    }
+
+    await waitFor(find.byTooltip('Transcript available'));
+    await tester.tap(find.byTooltip('Transcript available'));
+    await waitFor(find.text('test / model'));
+    await tester.tap(find.text('test / model'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Export transcript'));
+    await tester.pumpAndSettle();
+    expect(find.text('JSON'), findsOneWidget);
+    await tester.tap(find.text('Choose save location'));
+    await waitFor(find.textContaining('Transcript exported to'));
+    expect(find.textContaining('Transcript exported to'), findsOneWidget);
+    final first = await tester.runAsync(
+      () async =>
+          jsonDecode(await File(destination).readAsString())
+              as Map<String, dynamic>,
+    );
+    expect(first!['source_name'], 'source.wav');
+    expect(first['segments'], hasLength(1));
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('legacy / old'));
+    await tester.pumpAndSettle();
+    expect(find.text('Export transcript'), findsNWidgets(2));
+    destination = p.join(temporary.path, 'legacy.json');
+    final legacyTile = find.ancestor(
+      of: find.text('legacy / old'),
+      matching: find.byType(ExpansionTile),
+    );
+    await tester.tap(
+      find.descendant(of: legacyTile, matching: find.text('Export transcript')),
+    );
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('SRT and VTT require segment timing'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Choose save location'));
+    await waitFor(find.textContaining('Transcript exported to'));
+    final oldVersion = await tester.runAsync(
+      () async =>
+          jsonDecode(await File(destination).readAsString())
+              as Map<String, dynamic>,
+    );
+    expect(oldVersion!['text'], 'older text');
+    expect(oldVersion['segments'], isEmpty);
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('legacy / old'));
+    await tester.pumpAndSettle();
+    destination = p.join(temporary.path, 'output.json');
+
+    await tester.runAsync(() => File(destination).writeAsString('existing'));
+    await tester.tap(find.text('Export transcript'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose save location'));
+    await waitFor(find.text('File already exists'));
+    await tester.tap(find.text('Skip'));
+    await tester.pumpAndSettle();
+    expect(
+      await tester.runAsync(() => File(destination).readAsString()),
+      'existing',
+    );
+
+    await tester.tap(find.text('Export transcript'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose save location'));
+    await waitFor(find.text('File already exists'));
+    await tester.tap(find.text('Overwrite'));
+    await waitFor(find.textContaining('Transcript exported to'));
+    final overwritten = await tester.runAsync(
+      () async =>
+          jsonDecode(await File(destination).readAsString())
+              as Map<String, dynamic>,
+    );
+    expect(overwritten!['text'], 'full text');
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Export transcript'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose save location'));
+    await waitFor(find.text('File already exists'));
+    expect(find.text('File already exists'), findsOneWidget);
+    await tester.tap(find.text('Save with a new name'));
+    await waitFor(find.textContaining('Transcript exported to'));
+    expect(
+      await tester.runAsync(
+        () => File(p.join(temporary.path, 'output (1).json')).exists(),
+      ),
+      isTrue,
+    );
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+
+    destination = p.join(archiveDir.path, 'protected.json');
+    await tester.tap(find.text('Export transcript'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Choose save location'));
+    await waitFor(find.textContaining('Could not export transcript'));
+    expect(find.textContaining('application archive'), findsOneWidget);
+    expect(
+      await tester.runAsync(() => File(audioPath).readAsString()),
+      'original audio',
+    );
+  });
+
   testWidgets('shows legacy text and timed segments in transcript versions', (
     tester,
   ) async {
