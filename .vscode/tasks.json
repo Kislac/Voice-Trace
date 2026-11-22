@@ -4,10 +4,14 @@
     {
       "label": "Voice Archive: Build Windows (Release)",
       "type": "shell",
-      "command": "flutter",
+      "command": "powershell",
       "args": [
-        "build",
-        "windows"
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/scripts/windows-build.ps1",
+        "-Release"
       ],
       "options": {
         "cwd": "${workspaceFolder}/apps/desktop"
@@ -21,11 +25,13 @@
     {
       "label": "Voice Archive: Run Windows (Debug)",
       "type": "shell",
-      "command": "flutter",
+      "command": "powershell",
       "args": [
-        "run",
-        "-d",
-        "windows"
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/scripts/windows-build.ps1"
       ],
       "options": {
         "cwd": "${workspaceFolder}/apps/desktop"

@@ -26,6 +26,10 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - A hangot rögzítés közben rendszeresen, biztonságosan menteni kell; váratlan leállás után a lehető legtöbb adat legyen helyreállítható.
 - A lezárt képernyő melletti rögzítés opcionális, és platformonként ellenőrizendő.
 - A formátumválasztás nyitott. Az importformátumok és a saját rögzítési formátum külön kezelendők.
+- Hosszú távú igény a hanggal aktivált rögzítés állítható küszöbbel,
+  2--3 másodperces előpufferrel és csendidő szerinti lezárással; a
+  szakaszok külön fájlokba kerülnek, offline és online átírásuk is
+  elérhető. A működés részletei továbbra is nyitottak.
 
 ### Átírás és feldolgozás
 
@@ -61,6 +65,9 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - Adatvédelem: helyi és felhős titkosítás, törlés és visszaállítás, diagnosztikai naplózás.
 - Fizetős online STT: automatikus indításhoz szükséges jóváhagyás, költségbecslés vagy felhasználói keret.
 - Pontos hangformátumok, sérült felvételek helyreállítása és szüneteltetés/folytatás.
+- A hanggal aktivált rögzítés érzékelési és csendkezelési szabályai,
+  előpufferének adatvédelme, szakaszainak rendszerezése, feldolgozása
+  és platformonkénti hosszú távú működése.
 - Első modellkatalógus, modellformátumok és futtatókörnyezetek.
 - Átiratverziók kapcsolata az élő, utólagos és kézzel javított szöveg között.
 - Exportformátumok, mappák, címkék, jegyzetek és további keresési szűrők.

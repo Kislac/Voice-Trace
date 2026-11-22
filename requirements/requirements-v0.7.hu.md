@@ -2,7 +2,7 @@
 
 **Dokumentumverzió:** 0.7\
 **Állapot:** követelményfeltárás / technikai tervezés\
-**Dátum:** 2026-11-21\
+**Dátum:** 2026-11-22\
 **Cél:** Kiinduló projektbrief a GitHub repositoryhoz és a GitHub
 Copilot munkájához.
 
@@ -134,6 +134,31 @@ szolgáltatók, szinkronizálási szabályok, konfliktuskezelés, titkosítás
     figyelembevételével.
 -   Váratlan alkalmazásleállás esetén a lehető legtöbb rögzített
     hanganyag legyen visszaállítható.
+
+### Hanggal aktivált rögzítés -- hosszú távú funkció
+
+A hagyományos rögzítés mellett hosszú távon legyen hanggal aktivált
+rögzítési lehetőség, különösen több órás vagy akár több napos
+megfigyelési időszakokra.
+
+-   Az aktiválást állítható hangküszöb vezérelje: az alkalmazás ne
+    rögzítse folyamatosan az egész megfigyelési időszakot.
+-   Az aktiválás előtti hangból egy 2--3 másodperces előpuffer kerüljön a
+    felvételbe, hogy a hang eleje lehetőség szerint ne vesszen el.
+-   A rögzítés végét egy csendidő határozza meg; az egyes rögzített
+    szakaszok külön hangfájlokba kerüljenek.
+-   A szakaszokhoz a meglévő offline és online átírási lehetőségek is
+    legyenek elérhetők, az adott motor és platform képességeinek,
+    valamint az online feldolgozásra vonatkozó engedélyeknek megfelelően.
+-   A létrejött eredeti hangfájlokat ugyanúgy meg kell őrizni; az
+    átírás hibája vagy újrafeldolgozása nem veszélyeztetheti őket.
+    Az aktív szakaszra a rögzítés közbeni biztonságos mentés és a
+    lehető legnagyobb mértékű helyreállíthatóság követelménye is érvényes.
+
+Az aktiválás és a csend pontos szabályai, az előpuffer kezelése, a
+szakaszok rendszerezése és a platformkorlátok még tisztázandók; lásd a
+12. fejezetet. A funkció hosszú távú igény, nem meghatározott kiadási
+vagy fejlesztési ütem.
 
 ### Hangformátumok
 
@@ -497,6 +522,39 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 -   Hang normalizálása, csatornák, mintavételi frekvencia.
 -   Felvétel szüneteltetése és folytatása.
 -   Sérült vagy részleges felvételek helyreállítása.
+
+### Hanggal aktivált rögzítés
+
+-   A küszöb bármilyen hangra vagy kifejezetten beszédre aktiváljon?
+    Hogyan legyen megadva, beállítva és a környezeti zajhoz igazítva?
+-   Az előpuffer pontos hossza a 2--3 másodperces tartományban
+    állítható legyen-e? Hogyan kezeljük a megfigyelés indítását, amikor
+    még nem áll rendelkezésre a teljes előzmény?
+-   A csendidő állítható legyen-e, mikor induljon és mi indítsa újra?
+    A lezárást megelőző csend maradjon-e a fájlban? Hogyan kezeljük az
+    újabb aktiválást közvetlenül egy szakasz lezárása után, illetve az
+    előpuffer esetleges átfedését?
+-   Szükséges-e minimális aktiválási idő, minimális vagy maximális
+    szakaszhossz, illetve külön indítási és leállítási küszöb a rövid
+    zajok és a gyakori ki-be kapcsolás kezelésére?
+-   A külön fájlokat hogyan csoportosítsuk egy megfigyelési
+    munkamenethez? Milyen időbélyegek, megszakítások és kimaradt
+    időközök legyenek láthatók, és hogyan kapcsolódjanak ezek a
+    szakaszok átirataihoz és a kereséshez?
+-   Az átírás aktív szakasz közben vagy a lezárás után induljon, illetve
+    a hosszú munkamenetben keletkező sok fájl feldolgozási sora hogyan
+    működjön? Milyen online feltöltési és költségjóváhagyási szabályok
+    vonatkozzanak rá?
+-   Hol és meddig tárolható az aktiválás előtti puffer, beleértve a
+    soha nem aktiválódó hangot? Milyen adatvédelmi tájékoztatás és
+    törlési viselkedés szükséges?
+-   Mely platformokon és milyen feltételekkel működjön több órán vagy
+    napon át, például háttérben vagy lezárt képernyővel? Hogyan legyen
+    látható az aktív mikrofonfigyelés?
+-   Mi történjen tárhelyhiány, akkumulátor-lemerülés, mikrofon- vagy
+    jogosultságvesztés, operációs rendszer általi leállítás, illetve
+    alkalmazáshiba esetén? Hogyan jelezzük a hibát, az esetleges
+    kimaradást és a visszaállítható adatokat?
 
 ### Keresés és rendszerezés
 

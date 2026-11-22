@@ -8,8 +8,12 @@ Install the prerequisites in [the Windows development setup guide](../../docs/de
 
 ```powershell
 flutter pub get
-flutter run -d windows
+powershell -ExecutionPolicy Bypass -File ..\..\scripts\windows-build.ps1
 ```
+
+The Windows development script passes the current Git branch and commit to the
+application. They are shown in the **About** dialog together with the version,
+build identifier, and channel.
 
 ## Offline transcription
 

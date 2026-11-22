@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:path_provider/path_provider.dart';
 
+import 'app_build_info.dart';
 import 'archive_library.dart';
 import 'folder_library.dart';
 import 'model_dialog.dart';
@@ -459,6 +460,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
   }
 
+  Future<void> _showAboutDialog(BuildContext context) {
+    return showDialog<void>(
+      context: context,
+      builder: (context) => const _VoiceArchiveAboutDialog(),
+    );
+  }
+
   String _extensionOf(String fileName) {
     final separator = fileName.lastIndexOf('.');
     if (separator < 0 || separator == fileName.length - 1) {
@@ -488,6 +496,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                   onAddFolder: _addFolder,
                   onSelectModel: _selectModel,
                   onOpenLibrary: _openLibrary,
+                  onAbout: () => _showAboutDialog(context),
                   modelName: _whisperSelection?.model.id,
                   isImporting: _isImporting,
                   libraryReady: _archiveLibrary != null,
@@ -720,6 +729,7 @@ class _TopBar extends StatelessWidget {
     required this.onAddFolder,
     required this.onSelectModel,
     required this.onOpenLibrary,
+    required this.onAbout,
     required this.modelName,
     required this.isImporting,
     required this.libraryReady,
@@ -729,6 +739,7 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onAddFolder;
   final VoidCallback onSelectModel;
   final VoidCallback onOpenLibrary;
+  final VoidCallback onAbout;
   final String? modelName;
   final bool isImporting;
   final bool libraryReady;
@@ -776,8 +787,70 @@ class _TopBar extends StatelessWidget {
                   : const Icon(Icons.file_upload_outlined, size: 18),
               label: Text(isImporting ? 'Importing...' : 'Import audio'),
             ),
+            const SizedBox(width: 8),
+            OutlinedButton.icon(
+              onPressed: onAbout,
+              icon: const Icon(Icons.info_outline, size: 18),
+              label: const Text('About'),
+            ),
           ],
         ),
+      ),
+    );
+  }
+}
+
+class _VoiceArchiveAboutDialog extends StatelessWidget {
+  const _VoiceArchiveAboutDialog();
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Voice Archive'),
+      content: const SingleChildScrollView(
+        child: ListBody(
+          children: [
+            _AboutValue(label: 'Version', value: appVersion),
+            _AboutValue(label: 'Channel', value: appChannel),
+            _AboutValue(label: 'Build', value: appBuild),
+            _AboutValue(label: 'Branch', value: appGitBranch),
+            _AboutValue(label: 'Commit', value: appGitCommit),
+            _AboutValue(label: 'Platform', value: 'Windows desktop'),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: Navigator.of(context).pop,
+          child: const Text('Close'),
+        ),
+      ],
+    );
+  }
+}
+
+class _AboutValue extends StatelessWidget {
+  const _AboutValue({required this.label, required this.value});
+
+  final String label;
+  final String value;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 82,
+            child: Text(
+              label,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
+          ),
+          Expanded(child: SelectableText(value)),
+        ],
       ),
     );
   }
