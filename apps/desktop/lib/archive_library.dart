@@ -2,6 +2,26 @@ import 'dart:io';
 
 import 'package:sqlite3/sqlite3.dart';
 
+enum TranscriptionJobStatus { waiting, running, completed, failed }
+
+class TranscriptionJob {
+  const TranscriptionJob({
+    required this.id,
+    required this.audioPath,
+    required this.model,
+    required this.language,
+    required this.status,
+    this.error,
+  });
+
+  final int id;
+  final String audioPath;
+  final String model;
+  final String language;
+  final TranscriptionJobStatus status;
+  final String? error;
+}
+
 class ArchiveLibrary {
   ArchiveLibrary._(this.directory, this._database);
 
@@ -39,7 +59,7 @@ class ArchiveLibrary {
     try {
       final version =
           database.select('PRAGMA user_version').first.values.first as int;
-      if (version > 3) {
+      if (version > 4) {
         throw StateError('Unsupported archive database version: $version');
       }
       database.execute('PRAGMA foreign_keys = ON');
@@ -69,6 +89,16 @@ class ArchiveLibrary {
             path TEXT PRIMARY KEY NOT NULL
           )
         ''');
+        database.execute('''
+          CREATE TABLE IF NOT EXISTS transcription_jobs (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            audio_path TEXT NOT NULL,
+            model TEXT NOT NULL,
+            language TEXT NOT NULL,
+            status TEXT NOT NULL CHECK (status IN ('waiting', 'running', 'completed', 'failed')),
+            error TEXT
+          )
+        ''');
         if (!columns.contains('selected_language')) {
           database.execute(
             'ALTER TABLE transcripts ADD COLUMN selected_language TEXT',
@@ -79,7 +109,7 @@ class ArchiveLibrary {
             'ALTER TABLE transcripts ADD COLUMN detected_language TEXT',
           );
         }
-        database.execute('PRAGMA user_version = 3');
+        database.execute('PRAGMA user_version = 4');
         database.execute('COMMIT');
       } catch (_) {
         database.execute('ROLLBACK');
@@ -138,6 +168,104 @@ class ArchiveLibrary {
 
   Future<void> removeIndividualFile(String path) async {
     _database.execute('DELETE FROM individual_files WHERE path = ?', [path]);
+  }
+
+  Future<void> enqueueTranscriptions({
+    required List<String> audioPaths,
+    required String model,
+    required String language,
+  }) async {
+    if (audioPaths.isEmpty) throw ArgumentError('No audio files selected');
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      for (final path in audioPaths) {
+        _database.execute(
+          "INSERT INTO transcription_jobs (audio_path, model, language, status) VALUES (?, ?, ?, 'waiting')",
+          [path, model, language],
+        );
+      }
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  Future<List<TranscriptionJob>> loadTranscriptionJobs() async => _database
+      .select('SELECT * FROM transcription_jobs ORDER BY id')
+      .map(
+        (row) => TranscriptionJob(
+          id: row['id'] as int,
+          audioPath: row['audio_path'] as String,
+          model: row['model'] as String,
+          language: row['language'] as String,
+          status: TranscriptionJobStatus.values.byName(row['status'] as String),
+          error: row['error'] as String?,
+        ),
+      )
+      .toList();
+
+  Future<void> recoverInterruptedJobs() async {
+    _database.execute(
+      "UPDATE transcription_jobs SET status = 'waiting' WHERE status = 'running'",
+    );
+  }
+
+  Future<void> startTranscriptionJob(int id) async {
+    _database.execute(
+      "UPDATE transcription_jobs SET status = 'running', error = NULL WHERE id = ? AND status = 'waiting'",
+      [id],
+    );
+    if (_database.updatedRows != 1) {
+      throw StateError('Job $id is not waiting');
+    }
+  }
+
+  Future<void> failTranscriptionJob(int id, String error) async {
+    _database.execute(
+      "UPDATE transcription_jobs SET status = 'failed', error = ? WHERE id = ? AND status = 'running'",
+      [error, id],
+    );
+    if (_database.updatedRows != 1) {
+      throw StateError('Job $id is not running');
+    }
+  }
+
+  Future<void> completeTranscriptionJob({
+    required int id,
+    required String engine,
+    required String text,
+    String? detectedLanguage,
+  }) async {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      final rows = _database.select(
+        "SELECT audio_path, model, language FROM transcription_jobs WHERE id = ? AND status = 'running'",
+        [id],
+      );
+      if (rows.isEmpty) throw StateError('Job $id is not running');
+      final job = rows.single;
+      _database.execute(
+        'INSERT INTO transcripts (audio_path, engine, model, created_at, text, selected_language, detected_language) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        [
+          job['audio_path'],
+          engine,
+          job['model'],
+          DateTime.now().toUtc().toIso8601String(),
+          text,
+          job['language'],
+          detectedLanguage,
+        ],
+      );
+      _database.execute(
+        "UPDATE transcription_jobs SET status = 'completed', error = NULL WHERE id = ?",
+        [id],
+      );
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
   }
 
   Future<void> saveTranscript({

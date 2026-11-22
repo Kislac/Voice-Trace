@@ -42,7 +42,11 @@ Voice Trace uses its own database and application support directory. Existing tr
 
 Added folders and individual files are remembered. Added folders are scanned recursively, without following symbolic links, and refreshed every five seconds. Select a folder in the tree to view its files; **Show files in subfolders** includes descendants and shows their relative folder. Individually added files appear under their parent folder without adding other files in that folder. Drag the divider to resize the folder pane. Overlapping sources are shown once. Removing an added folder or individual file from the library does not delete its source or transcript versions. Inaccessible paths are reported.
 
-This is the first file-management increment: batch transcription and its persistent queue, audio playback and waveform, timed transcripts, and transcript export are not yet implemented. Existing transcripts contain plain text, not playback timestamps. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
+Select one or more files using the checkboxes, then choose **Transcribe selected**. To transcribe a folder, select it in the tree and choose either direct files or files including subfolders under **Transcribe folder**. The folder command is independent of the display checkbox and search filter. The confirmation shows the scope and file count; choose one model and language for the batch. Files are processed sequentially, and each successful transcription creates a new version.
+
+**Processing queue** shows per-file state, progress when available, and errors. A failed file does not prevent later files from running. **Pause after current file** leaves remaining jobs waiting. The queue survives an app restart, but does not resume automatically; select **Resume queue** to continue. An interrupted file starts again, while completed jobs are not repeated. Resume an existing unfinished queue before starting another batch. Originals and prior transcript versions are preserved.
+
+Audio playback and waveform, timed transcripts, and transcript export are not yet implemented. Existing transcripts contain plain text, not playback timestamps. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
 
 ## VS Code tasks
 

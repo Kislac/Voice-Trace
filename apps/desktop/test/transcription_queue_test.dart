@@ -1,0 +1,188 @@
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
+import 'package:voice_trace/archive_library.dart';
+import 'package:voice_trace/transcription_queue.dart';
+
+void main() {
+  test('continues after errors and persists completed versions', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_queue_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final archive = await ArchiveLibrary.open(directory);
+    try {
+      await archive.saveTranscript(
+        audioPath: 'one.wav',
+        engine: 'old',
+        model: 'old',
+        text: 'old',
+      );
+      await archive.enqueueTranscriptions(
+        audioPaths: ['one.wav', 'missing.wav', 'two.wav'],
+        model: 'tiny',
+        language: 'hu',
+      );
+      final visited = <String>[];
+      await TranscriptionQueue(
+        archive: archive,
+        shouldContinue: () => true,
+        onChanged: () async {},
+        transcribe: (job) async {
+          visited.add(job.audioPath);
+          if (job.audioPath == 'missing.wav') {
+            throw StateError('missing source');
+          }
+          return QueueTranscriptionResult(
+            engine: 'fake',
+            text: job.audioPath,
+            detectedLanguage: 'hu',
+          );
+        },
+      ).run();
+      expect(visited, ['one.wav', 'missing.wav', 'two.wav']);
+      final jobs = await archive.loadTranscriptionJobs();
+      expect(jobs.map((job) => job.status), [
+        TranscriptionJobStatus.completed,
+        TranscriptionJobStatus.failed,
+        TranscriptionJobStatus.completed,
+      ]);
+      expect(jobs[1].error, contains('missing source'));
+      expect(await archive.loadTranscriptsFor('one.wav'), hasLength(2));
+      expect(
+        (await archive.loadTranscriptsFor('two.wav'))
+            .single['detectedLanguage'],
+        'hu',
+      );
+    } finally {
+      await archive.close();
+    }
+  });
+
+  test(
+    'recovery requires explicit run and never repeats completed work',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_resume_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      var archive = await ArchiveLibrary.open(directory);
+      await archive.enqueueTranscriptions(
+        audioPaths: ['done.wav', 'interrupted.wav', 'pending.wav'],
+        model: 'tiny',
+        language: 'auto',
+      );
+      var jobs = await archive.loadTranscriptionJobs();
+      await archive.startTranscriptionJob(jobs[0].id);
+      await archive.completeTranscriptionJob(
+        id: jobs[0].id,
+        engine: 'fake',
+        text: 'done',
+      );
+      await archive.startTranscriptionJob(jobs[1].id);
+      await archive.close();
+      archive = await ArchiveLibrary.open(directory);
+      try {
+        jobs = await archive.loadTranscriptionJobs();
+        expect(jobs[1].status, TranscriptionJobStatus.running);
+        final visited = <String>[];
+        await TranscriptionQueue(
+          archive: archive,
+          shouldContinue: () => true,
+          onChanged: () async {},
+          transcribe: (job) async {
+            visited.add(job.audioPath);
+            return const QueueTranscriptionResult(engine: 'fake', text: 'new');
+          },
+        ).run();
+        expect(visited, ['interrupted.wav', 'pending.wav']);
+        expect(await archive.loadTranscriptsFor('done.wav'), hasLength(1));
+        expect(
+          (await archive.loadTranscriptionJobs()).every(
+            (job) => job.status == TranscriptionJobStatus.completed,
+          ),
+          isTrue,
+        );
+      } finally {
+        await archive.close();
+      }
+    },
+  );
+
+  test('transcript and completed status are committed atomically', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_atomic_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final archive = await ArchiveLibrary.open(directory);
+    try {
+      await archive.enqueueTranscriptions(
+        audioPaths: ['one.wav'],
+        model: 'tiny',
+        language: 'auto',
+      );
+      final job = (await archive.loadTranscriptionJobs()).single;
+      await archive.startTranscriptionJob(job.id);
+      final db = sqlite3.open(archive.databasePath);
+      db.execute(
+        "CREATE TRIGGER reject_complete BEFORE UPDATE OF status ON transcription_jobs WHEN NEW.status = 'completed' BEGIN SELECT RAISE(ABORT, 'test failure'); END",
+      );
+      db.close();
+      await expectLater(
+        archive.completeTranscriptionJob(
+          id: job.id,
+          engine: 'fake',
+          text: 'result',
+        ),
+        throwsA(isA<SqliteException>()),
+      );
+      expect(await archive.loadTranscriptsFor('one.wav'), isEmpty);
+      expect(
+        (await archive.loadTranscriptionJobs()).single.status,
+        TranscriptionJobStatus.running,
+      );
+    } finally {
+      await archive.close();
+    }
+  });
+
+  test(
+    'pause stops after the active file and leaves later files waiting',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_pause_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final archive = await ArchiveLibrary.open(directory);
+      try {
+        await archive.enqueueTranscriptions(
+          audioPaths: ['one.wav', 'two.wav'],
+          model: 'tiny',
+          language: 'auto',
+        );
+        var continueRunning = true;
+        final visited = <String>[];
+        await TranscriptionQueue(
+          archive: archive,
+          shouldContinue: () => continueRunning,
+          onChanged: () async {},
+          transcribe: (job) async {
+            visited.add(job.audioPath);
+            continueRunning = false;
+            return const QueueTranscriptionResult(
+              engine: 'fake',
+              text: 'result',
+            );
+          },
+        ).run();
+        expect(visited, ['one.wav']);
+        final jobs = await archive.loadTranscriptionJobs();
+        expect(jobs[0].status, TranscriptionJobStatus.completed);
+        expect(jobs[1].status, TranscriptionJobStatus.waiting);
+      } finally {
+        await archive.close();
+      }
+    },
+  );
+}

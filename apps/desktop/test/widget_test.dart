@@ -13,9 +13,59 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('restores an interrupted queue without starting it', (
+    tester,
+  ) async {
+    late Directory temporary;
+    late Directory archiveDir;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp(
+        'voice_trace_queue_ui_',
+      );
+      archiveDir = Directory(p.join(temporary.path, 'archive'));
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.enqueueTranscriptions(
+        audioPaths: ['interrupted.wav', 'pending.wav'],
+        model: 'tiny',
+        language: 'auto',
+      );
+      final job = (await archive.loadTranscriptionJobs()).first;
+      await archive.startTranscriptionJob(job.id);
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(archiveDirectory: archiveDir, supportDirectory: temporary),
+    );
+    for (
+      var i = 0;
+      i < 50 && find.text('Resume queue').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(find.text('Resume queue'), findsOneWidget);
+    expect(find.text('Pause after current file'), findsNothing);
+    await tester.tap(find.text('Processing queue'));
+    await tester.pumpAndSettle();
+    expect(find.text('interrupted.wav'), findsOneWidget);
+    expect(find.text('pending.wav'), findsOneWidget);
+    expect(find.textContaining('Waiting'), findsNWidgets(2));
+  });
+
   testWidgets(
     'browses persisted folders and individual files without duplicates',
     (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
       late Directory temporary;
       late Directory archiveDir;
       await tester.runAsync(() async {
@@ -40,11 +90,21 @@ void main() {
         }
         archiveDir = Directory(p.join(temporary.path, 'archive'));
         final archive = await ArchiveLibrary.open(archiveDir);
+        final modelDirectory = WhisperModelStore.directoryForApplicationData(
+          Platform.isWindows ? archiveDir : temporary,
+        );
+        await modelDirectory.create(recursive: true);
+        await WhisperModelStore(modelDirectory)
+            .fileFor(whisperModels.first)
+            .writeAsString('test');
         await archive.saveFolders([root.path, child.path]);
         await archive.addIndividualFiles([rootAudio.path, singleAudio.path]);
         await archive.close();
       });
-      addTearDown(() => temporary.delete(recursive: true));
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => temporary.delete(recursive: true));
+      });
 
       await tester.pumpWidget(
         VoiceTraceApp(
@@ -67,11 +127,105 @@ void main() {
       expect(find.text('nested.wav'), findsOneWidget);
       expect(find.text('chosen.wav'), findsOneWidget);
       expect(find.text('excluded.wav'), findsNothing);
+      await tester.tap(
+        find.byWidgetPredicate(
+          (widget) =>
+              widget is Checkbox && widget.semanticLabel == 'Select root.wav',
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Transcribe selected (1)'), findsOneWidget);
       await tester.tap(find.text('recordings'));
       await tester.pump();
       expect(find.text('root.wav'), findsOneWidget);
       expect(find.text('nested.wav'), findsNothing);
       expect(find.text('chosen.wav'), findsNothing);
+      await tester.tap(find.text('Transcribe folder'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Direct files only'));
+      for (
+        var i = 0;
+        i < 20 && find.textContaining('Folder (direct):').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Folder (direct):'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.textContaining('Folder (direct):')).data,
+        contains('1 file'),
+      );
+      await tester.tap(find.text('Cancel').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transcribe folder'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Include subfolders'));
+      for (
+        var i = 0;
+        i < 20 && find.textContaining('Folder (recursive):').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Folder (recursive):'), findsOneWidget);
+      expect(
+        tester.widget<Text>(find.textContaining('Folder (recursive):')).data,
+        contains('2 files'),
+      );
+      await tester.tap(find.text('Cancel').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Transcribe selected (1)'));
+      for (
+        var i = 0;
+        i < 20 && find.textContaining('Selected files').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(
+        tester.widget<Text>(find.textContaining('Selected files')).data,
+        contains('1 file'),
+      );
+      await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
+      for (
+        var i = 0;
+        i < 50 && find.text('Processing queue').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(find.text('Processing queue'));
+      for (
+        var i = 0;
+        i < 50 && find.textContaining('Failed').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump();
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Failed'), findsOneWidget);
+      expect(find.textContaining('missing or corrupted'), findsOneWidget);
+      await tester.tap(find.text('Close').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Show files in subfolders'));
       await tester.pump();
       expect(find.text('nested.wav'), findsOneWidget);
