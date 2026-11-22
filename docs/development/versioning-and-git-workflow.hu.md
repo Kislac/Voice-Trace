@@ -18,6 +18,9 @@ több célplatform esetén bővíthető.
 - A branch neve nem verziószám és nem helyettesíti a build azonosítását.
 - Az alkalmazásverzió, a build azonosító és a helyi adatmodell verziója
   külön fogalom.
+- Egy közös funkció forráskód-szinten minden célplatformra érvényes legyen,
+  vagy legyen egyértelműen dokumentálva, ha valamelyik platformon még nem
+  támogatott.
 - Hangfelvétel, személyes adat, API-kulcs, token és modellbináris nem kerülhet
   a repositoryba.
 
@@ -145,6 +148,109 @@ A tényleges egyediséget a CI buildszáma és a commit SHA adja. A Flutter
 `pubspec.yaml` `version` mezője és a build során megadott `--build-name`,
 illetve `--build-number` értékek legyenek összehangolva, de ne legyen szükség
 kézi verziómódosításra minden commit után.
+
+## Többplatformos fejlesztés
+
+Az első célplatform a Windows, de a projekt célja a Windows, Linux, Android,
+iOS és később a macOS támogatása. Ezért egy új funkciót nem pusztán
+„Windows-funkcióként” kell megtervezni, hanem funkcionális és platformrétegre
+bontva.
+
+### Közös kód és platformkód
+
+Egy funkció alapértelmezés szerint a közös rétegekbe kerüljön:
+
+- domain- és alkalmazási logika a közös Dart package-ekbe;
+- adatmodellek és szerződések közös package-ekbe;
+- platformfüggetlen UI- és állapotkezelési logika a közös alkalmazási
+  rétegbe;
+- Windows, Linux, Android, iOS és macOS specifikus műveletek külön
+  adapterekbe vagy platformimplementációkba.
+
+Például egy rögzítési funkciónál a közös réteg tartalmazza a felvétel
+életciklusát és állapotait, míg a mikrofon és a háttérben futó feladat
+platformspecifikus adapteren keresztül működik.
+
+Egy platform eltérő UI-ja vagy technikai korlátozása nem indokolja a közös
+üzleti logika lemásolását. Ha egy képesség az adott platformon nem lehetséges,
+azt a capability-kben és a felhasználói felületen láthatóan kell kezelni.
+
+### Feature- és Pull Request-szabály
+
+Minden olyan feature-nél, amelynek több platformon is működnie kell, a
+feladatnak tartalmaznia kell egy platformmátrixot:
+
+```text
+Windows  - implementálva és ellenőrizve
+Linux    - implementálva / későbbi platformmunka
+Android  - implementálva / későbbi platformmunka
+iOS      - implementálva / későbbi platformmunka
+macOS    - implementálva / későbbi platformmunka
+```
+
+A PR leírása jelezze:
+
+- melyik közös réteg változott;
+- mely platformadapterek változtak;
+- mely platformokon teszteltük a funkciót;
+- mely platformokon maradt még munka;
+- van-e dokumentált, elfogadott platformkorlátozás.
+
+Egy Windows-only PR merge-elhető, ha a feature eredetileg Windowsra készül,
+de ekkor a PR és a kapcsolódó feladat ne állítsa azt, hogy a funkció már
+minden platformon kész. A későbbi platformmunka külön PR-ekben végezhető el,
+ugyanahhoz a funkcióhoz és követelményhez kapcsolódva.
+
+Ez csak fejlesztési köztes állapot. Amikor egy új platformot hivatalosan
+bevonunk, a már meglévő közös funkciókhoz is készíteni kell az adott platform
+adapterét, tesztjét és szükség esetén UI-illesztését. Egy funkció csak akkor
+tekinthető többplatformos kiadási funkciónak, ha az aktuálisan támogatott
+platformokon elkészült és ellenőrzött, vagy a kivétel dokumentált és tudatosan
+elfogadott.
+
+### CI és platformellenőrzés
+
+A CI fokozatosan bővüljön:
+
+1. Kezdetben minden PR-en formázás, elemzés, teszt és Windows build.
+2. Linux és Android bevonásakor ezek buildjei és célzott tesztjei is
+   kerüljenek a PR-ellenőrzésbe.
+3. iOS és macOS esetén a szükséges Apple környezet rendelkezésre állásakor
+   platform-specifikus build- és tesztellenőrzés készüljön.
+
+Azok a közös csomagok és tesztek, amelyek nem igényelnek operációs rendszer
+integrációt, minden PR-ben fussanak. A platformfüggő ellenőrzés csak az érintett
+platformokon legyen kötelező, amíg az adott platform még nincs a projekt
+tesztelt célplatformjai között.
+
+### Közös kiadás, külön artefaktumok
+
+Ha egy funkció minden szükséges platformon elkészült és a kiadásra került,
+ugyanaz a Git commit és Git tag legyen a forrásalap:
+
+```text
+v0.5.0
+ ├── Windows installer
+ ├── Linux package
+ ├── Android APK
+ ├── iOS build
+ └── macOS package
+```
+
+Az alkalmazásverzió azonos legyen a platformokon. A telepítő vagy bináris
+platformspecifikus lehet, de ne kapjon eltérő funkcionális verziót csak azért,
+mert más operációs rendszeren készült.
+
+Ha egy platform technikai vagy kiadási okból később készül el, két elfogadott
+megoldás van:
+
+- ugyanahhoz a release taghez később feltöltjük a hiányzó artefaktumot;
+- külön platform-előzetes build készül, amely nem állítja magáról, hogy a
+  teljes többplatformos kiadás.
+
+Az első megoldás legyen az alapértelmezett. Külön platformverzió csak akkor
+indokolt, ha a platform funkciókészlete vagy kiadási állapota ténylegesen
+eltér.
 
 ## Git tag és GitHub Release
 
