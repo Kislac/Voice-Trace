@@ -12,6 +12,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'app_build_info.dart';
 import 'archive_library.dart';
+import 'audio_player_dialog.dart';
 import 'folder_library.dart';
 import 'folder_transcript_export.dart';
 import 'l10n/app_localizations.dart';
@@ -26,6 +27,7 @@ import 'whisper_languages.dart';
 import 'whisper_models.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const VoiceTraceApp());
 }
 
@@ -654,6 +656,42 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         });
       }
     }
+  }
+
+  Future<void> _showPlayer(ImportedAudio recording) async {
+    final archive = _archiveLibrary;
+    List<Map<String, dynamic>> transcripts = [];
+    if (archive != null) {
+      try {
+        transcripts = await archive.loadTranscriptsFor(recording.path);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.loadTranscriptsFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AudioPlayerDialog(
+        path: recording.path,
+        name: recording.name,
+        transcripts: transcripts,
+        ffmpeg: () async {
+          final support = _supportDirectory;
+          if (support == null) {
+            throw StateError('Application storage unavailable');
+          }
+          return RuntimeManager(support).existingFfmpeg();
+        },
+      ),
+    );
   }
 
   Future<void> _showTranscripts(ImportedAudio recording) async {
@@ -1677,6 +1715,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                                       ? _selectedFolder
                                       : null,
                                   onTranscribe: _transcribe,
+                                  onPlay: _showPlayer,
                                   selectedPaths: _selectedPaths,
                                   onSelectionChanged: (recording, selected) =>
                                       setState(() {
@@ -3046,6 +3085,7 @@ class _RecordingList extends StatelessWidget {
     required this.isFolderRecording,
     required this.selectedFolder,
     required this.onTranscribe,
+    required this.onPlay,
     required this.selectedPaths,
     required this.onSelectionChanged,
     required this.onShowTranscripts,
@@ -3060,6 +3100,7 @@ class _RecordingList extends StatelessWidget {
   final bool Function(ImportedAudio) isFolderRecording;
   final String? selectedFolder;
   final ValueChanged<ImportedAudio> onTranscribe;
+  final ValueChanged<ImportedAudio> onPlay;
   final Set<String> selectedPaths;
   final void Function(ImportedAudio, bool) onSelectionChanged;
   final ValueChanged<ImportedAudio> onShowTranscripts;
@@ -3097,6 +3138,7 @@ class _RecordingList extends StatelessWidget {
               onTranscribe: transcribingPath == null && !batchBusy
                   ? () => onTranscribe(recordings[index])
                   : null,
+              onPlay: () => onPlay(recordings[index]),
               onShowTranscripts: () => onShowTranscripts(recordings[index]),
               isTranscribing: transcribingPath == recordings[index].path,
               progress: transcriptionProgress,
@@ -3125,6 +3167,7 @@ class _RecordingListHeader extends StatelessWidget {
       child: Row(
         children: [
           const SizedBox(width: 42),
+          const SizedBox(width: 42),
           Expanded(flex: 5, child: Text(strings.name, style: style)),
           Expanded(flex: 2, child: Text(strings.format, style: style)),
           Expanded(flex: 2, child: Text(strings.size, style: style)),
@@ -3146,6 +3189,7 @@ class _RecordingRow extends StatelessWidget {
     required this.relativeFolder,
     required this.onRemove,
     required this.onTranscribe,
+    required this.onPlay,
     required this.onShowTranscripts,
     required this.isTranscribing,
     required this.progress,
@@ -3158,6 +3202,7 @@ class _RecordingRow extends StatelessWidget {
   final String? relativeFolder;
   final VoidCallback? onRemove;
   final VoidCallback? onTranscribe;
+  final VoidCallback onPlay;
   final VoidCallback onShowTranscripts;
   final bool isTranscribing;
   final double? progress;
@@ -3229,6 +3274,15 @@ class _RecordingRow extends StatelessWidget {
             child: Text(
               _formatDate(context, recording.importedAt),
               style: const TextStyle(fontSize: 12),
+            ),
+          ),
+          SizedBox(
+            width: 42,
+            child: IconButton(
+              tooltip: strings.playAudio,
+              onPressed: onPlay,
+              icon: const Icon(Icons.play_circle_outline, size: 20),
+              visualDensity: VisualDensity.compact,
             ),
           ),
           SizedBox(

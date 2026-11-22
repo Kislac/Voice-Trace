@@ -98,6 +98,20 @@ class RuntimeManager {
     return RuntimePaths(whisper: whisper, ffmpeg: ffmpeg);
   }
 
+  Future<String?> existingFfmpeg() async {
+    final override = (await loadOverrides()).ffmpeg;
+    if (override != null && override.isNotEmpty) {
+      if (!await File(override).exists()) {
+        throw FileSystemException('Configured executable not found', override);
+      }
+      return override;
+    }
+    return _findExecutable(
+      Directory('${directory.path}/runtimes/${ffmpegRuntimePackage.id}'),
+      ffmpegRuntimePackage.executable,
+    );
+  }
+
   Future<String> _resolve(
     String? override,
     RuntimePackage package,

@@ -58,7 +58,13 @@ Exporting selected files, all versions together, or a separately chosen version 
 
 The UTF-8 JSON object has `schema_version` (integer, currently `1`), `transcript_id` (integer), `source_name` (audio filename only, without its absolute path), `engine`, `model`, `created_at`, `selected_language`, `detected_language`, `text`, and `segments`. Language values are strings or `null` when unavailable. The creation time is the stored timestamp string, not a playback offset. `segments` is an array of objects with integer `start_ms` and `end_ms` offsets relative to the audio and a `text` string; it is empty for untimed transcripts. Speaker identifiers are not currently stored or exported.
 
-Audio playback and waveform, playback synchronization, and verified sentence-level alignment are not yet implemented. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
+### Playback
+
+Use the play button on a recording to open its player. Play or pause, seek with the timeline or by clicking the waveform, and choose a transcript version. Timed segments are highlighted during playback and can be clicked to seek. Older untimed versions remain readable without invented timing; model segments are not necessarily sentences. Closing the player stops playback and waveform generation.
+
+Playback uses the Windows audio-only `media_kit`/libmpv backend. Waveform generation separately uses the configured or already installed FFmpeg, streams decoded mono audio and keeps a bounded number of peaks; it does not modify the source. It does not automatically download offline tools: install a model to install the managed tools, or configure FFmpeg under **Settings > Offline tools**. A waveform failure is shown without disabling playback. Waveforms are regenerated when the player opens. Codec support depends on the bundled playback backend and FFmpeg; decoding errors are reported.
+
+The Windows plugin downloads a pinned 2023 libmpv audio binary during its first build and verifies it with the plugin's MD5 check. Building on a fresh machine therefore requires network access. Binary redistribution and the bundled libmpv/FFmpeg components' license obligations require review before release. Verified sentence-level alignment remains unimplemented. FFmpeg transcription requires temporary disk space for the converted WAV; larger models can require substantial CPU, memory and disk.
 
 ## VS Code tasks
 
@@ -80,3 +86,5 @@ flutter build windows
 For an opt-in end-to-end test that downloads the tiny model and transcribes the public whisper.cpp sample, set `WHISPER_TEST_ROOT` to the built whisper.cpp source directory and run `flutter test test/transcription_test.dart`. This test requires internet for the model download, FFmpeg on `PATH`, and the compiled runtime.
 
 To run the timestamp integration test with existing local tools and a sample, set `VOICE_TRACE_TEST_WHISPER`, `VOICE_TRACE_TEST_FFMPEG`, `VOICE_TRACE_TEST_MODEL`, and `VOICE_TRACE_TEST_SAMPLE` to the respective executable, model, and audio file paths, then run `flutter test test/transcription_test.dart`. This test does not download tools or models.
+
+For the local waveform test, set `VOICE_TRACE_TEST_FFMPEG` to an FFmpeg executable and run `flutter test test/waveform_test.dart`. To also verify native playback, first build Windows, set `LIBMPV_LIBRARY_PATH` to the built `libmpv-2.dll`, then run `flutter test test/native_audio_playback_test.dart`. These tests generate temporary synthetic audio and do not use personal recordings.

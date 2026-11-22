@@ -118,6 +118,8 @@ flutter devices
 
 A Windows buildhez a Flutter és a `Visual Studio - develop Windows apps` résznél ne legyen hiba. A Windows desktop eszköznek meg kell jelennie a `flutter devices` listájában. Az app mappájában ellenőrizd a függőségek feloldását is `flutter pub get` paranccsal. Az Android SDK-ra és Xcode-ra vonatkozó figyelmeztetések ezen a Windows-only setup lépésen kívül esnek.
 
+A Windows audio plugin az első build során egy előre fordított libmpv csomagot tölt le, ezért tiszta környezetben a buildhez internetkapcsolat szükséges; a plugin a letöltést MD5-tel ellenőrzi. Az eredményül kapott libmpv és függőségei terjesztési licencfeltételeit kiadás előtt külön ellenőrizni kell. A hullámforma elkészítéséhez az alkalmazásban beállított vagy a kezelt offline eszközökkel telepített FFmpeg szükséges; a lejátszás ettől független.
+
 ## Offline átírás előfeltételei
 
 Windows x64 alatt az első modell letöltésekor vagy kiválasztásakor az alkalmazás letölti és az alkalmazásadat-könyvtárba telepíti a whisper.cpp b5454 és a Gyan.dev FFmpeg 9.0.2 essentials csomagot. Internet csak az első letöltéshez szükséges. A futtatócsomagok SHA-256, a modellfájlok a whisper.cpp által közzétett SHA-1 összeg alapján ellenőrzöttek. A csomagok verziója az alkalmazásban rögzített, és alkalmazásfrissítéssel változik. A modellekhez, a futtatókhoz és az átmeneti hangkonverzióhoz elegendő szabad hely szükséges.
