@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 
@@ -114,8 +115,11 @@ class WhisperModelStore {
   Future<bool> isValid(WhisperModel model) async {
     final file = fileFor(model);
     if (!await file.exists()) return false;
-    return (await sha1.bind(file.openRead()).first).toString() == model.sha1;
+    return await _fileSha1(file.path) == model.sha1;
   }
+
+  static Future<String> _fileSha1(String path) =>
+      Isolate.run(() async => (await sha1.bind(File(path).openRead()).first).toString());
 
   Future<void> delete(WhisperModel model) async {
     final file = fileFor(model);
@@ -155,7 +159,7 @@ class WhisperModelStore {
       } finally {
         await output.close();
       }
-      final digest = (await sha1.bind(partial.openRead()).first).toString();
+      final digest = await _fileSha1(partial.path);
       if (digest != model.sha1) {
         throw const FormatException('Model checksum mismatch');
       }

@@ -1297,10 +1297,76 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Whisper tiny'), findsNothing);
     expect(find.text('Whisper large-v3'), findsOneWidget);
-    await tester.tap(find.text('Whisper large-v3'));
+    await tester.tap(find.byTooltip('Supported languages'));
     await tester.pumpAndSettle();
     expect(find.text('Whisper large-v3 - Supported languages'), findsOneWidget);
     expect(find.text('Afrikaans - Afrikaans'), findsOneWidget);
+  });
+
+  testWidgets('model row selects and invalid files are checked on use', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'voice_trace_models_select_',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    WhisperModelStore(directory)
+        .fileFor(whisperModels.first)
+        .writeAsStringSync('invalid');
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ModelDialog(
+              modelDirectory: directory,
+              settingsDirectory: directory,
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Installed model files are verified when selected for use.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Whisper tiny'));
+    await tester.pumpAndSettle();
+    expect(find.text('Whisper tiny - Supported languages'), findsNothing);
+    expect(find.byIcon(Icons.radio_button_checked), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Use model'))
+          .onPressed,
+      isNotNull,
+    );
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Use model'));
+      for (
+        var i = 0;
+        i < 50 &&
+            find.textContaining('missing or corrupted').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(find.textContaining('missing or corrupted'), findsOneWidget);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Use model'))
+          .onPressed,
+      isNull,
+    );
+    expect(find.byTooltip('Download model'), findsNWidgets(5));
   });
 
   testWidgets('shows model download percentage when known', (tester) async {

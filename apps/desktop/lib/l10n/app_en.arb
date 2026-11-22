@@ -161,6 +161,8 @@
   "@filesFailed": {"placeholders": {"count": {"type": "int", "format": "decimalPattern"}}},
   "importFailed": "Could not import audio files: {error}",
   "offlineModels": "Offline Whisper models",
+  "modelVerificationNote": "Installed model files are verified when selected for use.",
+  "verifyingModel": "Verifying model…",
   "modelDetails": "{size} download · {memory} RAM · CPU",
   "selectModel": "Select {model}",
   "downloadModel": "Download model",
