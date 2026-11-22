@@ -24,7 +24,7 @@ class WhisperCppEngine implements TranscriptionEngine {
     required String modelPath,
   }) async {
     final temporary = await Directory.systemTemp.createTemp(
-      'voice_archive_transcription_',
+      'voice_trace_transcription_',
     );
     try {
       final wav = '${temporary.path}/input.wav';

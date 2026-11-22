@@ -1,15 +1,15 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:voice_archive/archive_library.dart';
-import 'package:voice_archive/folder_library.dart';
+import 'package:voice_trace/archive_library.dart';
+import 'package:voice_trace/folder_library.dart';
 
 void main() {
   test(
     'persists folders and discovers audio without changing originals',
     () async {
       final directory = await Directory.systemTemp.createTemp(
-        'voice_archive_test_',
+        'voice_trace_test_',
       );
       addTearDown(() => directory.delete(recursive: true));
       final recordings = await Directory('${directory.path}/recordings')
@@ -19,7 +19,7 @@ void main() {
       await File('${recordings.path}/notes.txt').writeAsString('notes');
       final library = FolderLibrary();
       final archive = await ArchiveLibrary.open(
-        Directory('${directory.path}/data/Voice Archive'),
+        Directory('${directory.path}/data/Voice Trace'),
       );
       try {
         expect(await archive.loadFolders(), isEmpty);

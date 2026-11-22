@@ -7,14 +7,14 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 
 ## Megerősített projektirány
 
-- A Voice Archive többplatformos hangrögzítő, hangarchívum és átíró alkalmazás.
+- A Voice Trace többplatformos hangrögzítő, hangarchívum és átíró alkalmazás.
 - A felhasználó által rögzített eredeti hangfájl elsődleges adat, azt átírás vagy újrafeldolgozás nem írhatja felül.
 - Internet nélkül is lehessen rögzíteni és a helyi archívumot használni; offline átírás letöltött, kompatibilis modell esetén is legyen elérhető.
 - A kezdeti PC-s alkalmazás telepíthető asztali alkalmazás legyen Windows és Linux alatt. A macOS-t már az architektúrában figyelembe kell venni.
 - Android és iOS teljes értékű célplatformok; a mobilos megvalósítás később következhet.
 - Az első fejlesztési cél a PC-s alkalmazás. Ez fejlesztési prioritás, nem a többi platform elhagyása.
 - A közös app/UI réteg Flutter/Dart alapú lesz; Windows az első futtatási cél, a desktop projekt Linux/macOS platformmappákat is tartalmaz.
-- Nem készül saját Voice Archive backend, központi fiók vagy saját fájltároló szolgáltatás.
+- Nem készül saját Voice Trace backend, központi fiók vagy saját fájltároló szolgáltatás.
 - A nyilvános GitHub-repository forráskódot és dokumentációt tartalmazhat, felhasználói hanganyagot, személyes adatot vagy titkot nem.
 - A kötelező havi előfizetés kerülendő. Ingyenes és nyílt forrású megoldások, illetve egyszeri díjak előnyösek; online STT használatalapú díja elfogadható lehet.
 
@@ -41,7 +41,7 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 
 ### STT-motorok és modellek
 
-- Legyen hivatalos modellkatalógus; a modellfájlok közvetlenül a hivatalos vagy megbízható forrásból tölthetők le, nem a Voice Archive szerveréről.
+- Legyen hivatalos modellkatalógus; a modellfájlok közvetlenül a hivatalos vagy megbízható forrásból tölthetők le, nem a Voice Trace szerveréről.
 - A modellméret nincs korlátozva; a katalógus lehetőség szerint jelezze a méretet, licencet, nyelveket, platformokat, futtatókörnyezetet és erőforrásigényt.
 - A felhasználó támogatott futtatókörnyezethez tartozó saját modellfájlt is hozzáadhasson. Tetszőleges modell automatikus kompatibilitása nem elvárás; később fejlesztői adapterekkel bővíthető legyen.
 - A felhasználó választja ki az alapértelmezett motort. Az alkalmazás ne váltson át észrevétlenül másik motorra.

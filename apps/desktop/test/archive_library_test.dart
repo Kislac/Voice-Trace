@@ -1,18 +1,29 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:voice_archive/archive_library.dart';
+import 'package:voice_trace/archive_library.dart';
 
 void main() {
+  test('uses the Voice Trace directory in the user home', () {
+    final home = Platform.isWindows
+        ? Platform.environment['USERPROFILE']
+        : Platform.environment['HOME'];
+    expect(home, isNotNull);
+    expect(
+      ArchiveLibrary.defaultDirectory().path,
+      '$home${Platform.pathSeparator}Voice Trace',
+    );
+  });
+
   test(
     'creates the archive directory and database before saving data',
     () async {
       final temporaryDirectory = await Directory.systemTemp.createTemp(
-        'voice_archive_test_',
+        'voice_trace_test_',
       );
       addTearDown(() => temporaryDirectory.delete(recursive: true));
       final archiveDirectory = Directory(
-        '${temporaryDirectory.path}/Voice Archive',
+        '${temporaryDirectory.path}/Voice Trace',
       );
 
       expect(await archiveDirectory.exists(), isFalse);
@@ -49,4 +60,25 @@ void main() {
       }
     },
   );
+
+  test('opens a new empty database in the default directory', () async {
+    final home = await Directory.systemTemp.createTemp('voice_trace_home_');
+    addTearDown(() => home.delete(recursive: true));
+    final library = await ArchiveLibrary.openDefault(homeDirectory: home);
+    try {
+      expect(
+        library.directory.path,
+        '${home.path}${Platform.pathSeparator}Voice Trace',
+      );
+      expect(library.databasePath, endsWith('VoiceTrace.sqlite'));
+      expect(await File(library.databasePath).exists(), isTrue);
+      expect(await library.loadFolders(), isEmpty);
+      expect(
+        await library.loadTranscriptsFor(r'C:\Recordings\sample.wav'),
+        isEmpty,
+      );
+    } finally {
+      await library.close();
+    }
+  });
 }

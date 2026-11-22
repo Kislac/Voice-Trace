@@ -2,7 +2,7 @@
   "version": "2.0.0",
   "tasks": [
     {
-      "label": "Voice Archive: Build Windows (Release)",
+      "label": "Voice Trace: Build Windows (Release)",
       "type": "shell",
       "command": "powershell",
       "args": [
@@ -23,7 +23,7 @@
       "problemMatcher": []
     },
     {
-      "label": "Voice Archive: Run Windows (Debug)",
+      "label": "Voice Trace: Run Windows (Debug)",
       "type": "shell",
       "command": "powershell",
       "args": [

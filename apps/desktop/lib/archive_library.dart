@@ -5,7 +5,7 @@ import 'package:sqlite3/sqlite3.dart';
 class ArchiveLibrary {
   ArchiveLibrary._(this.directory, this._database);
 
-  static const databaseName = 'catalog.sqlite';
+  static const databaseName = 'VoiceTrace.sqlite';
 
   final Directory directory;
   final Database _database;
@@ -13,15 +13,23 @@ class ArchiveLibrary {
   String get databasePath =>
       '${directory.path}${Platform.pathSeparator}$databaseName';
 
-  static Directory defaultDirectory() {
+  static Directory _homeDirectory() {
     final home = Platform.isWindows
         ? Platform.environment['USERPROFILE']
         : Platform.environment['HOME'];
     if (home == null || home.isEmpty) {
       throw StateError('Could not determine the current user home directory.');
     }
-    return Directory('$home${Platform.pathSeparator}Voice Archive');
+    return Directory(home);
   }
+
+  static Directory defaultDirectory({Directory? homeDirectory}) {
+    final home = homeDirectory ?? _homeDirectory();
+    return Directory('${home.path}${Platform.pathSeparator}Voice Trace');
+  }
+
+  static Future<ArchiveLibrary> openDefault({Directory? homeDirectory}) =>
+      open(defaultDirectory(homeDirectory: homeDirectory));
 
   static Future<ArchiveLibrary> open(Directory directory) async {
     await directory.create(recursive: true);
