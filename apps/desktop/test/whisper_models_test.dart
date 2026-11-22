@@ -4,6 +4,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:voice_archive/whisper_models.dart';
 
 void main() {
+  test('uses the platform model directory name', () {
+    final appDataDirectory = Directory.systemTemp;
+    final modelDirectory = WhisperModelStore.directoryForApplicationData(
+      appDataDirectory,
+    );
+    expect(
+      modelDirectory.path,
+      '${appDataDirectory.path}${Platform.pathSeparator}'
+          '${Platform.isWindows ? 'Models' : 'models'}',
+    );
+  });
+
   test('accepts only files matching the published model checksum', () async {
     final directory = await Directory.systemTemp.createTemp(
       'voice_archive_model_',

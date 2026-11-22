@@ -2,7 +2,7 @@
 
 **Dokumentumverzió:** 0.7\
 **Állapot:** követelményfeltárás / technikai tervezés\
-**Dátum:** 2026-11-21\
+**Dátum:** 2026-11-22\
 **Cél:** Kiinduló projektbrief a GitHub repositoryhoz és a GitHub
 Copilot munkájához.
 
@@ -134,6 +134,31 @@ szolgáltatók, szinkronizálási szabályok, konfliktuskezelés, titkosítás
     figyelembevételével.
 -   Váratlan alkalmazásleállás esetén a lehető legtöbb rögzített
     hanganyag legyen visszaállítható.
+
+### Hanggal aktivált rögzítés -- hosszú távú funkció
+
+A hagyományos rögzítés mellett hosszú távon legyen hanggal aktivált
+rögzítési lehetőség, különösen több órás vagy akár több napos
+megfigyelési időszakokra.
+
+-   Az aktiválást állítható hangküszöb vezérelje: az alkalmazás ne
+    rögzítse folyamatosan az egész megfigyelési időszakot.
+-   Az aktiválás előtti hangból egy 2--3 másodperces előpuffer kerüljön a
+    felvételbe, hogy a hang eleje lehetőség szerint ne vesszen el.
+-   A rögzítés végét egy csendidő határozza meg; az egyes rögzített
+    szakaszok külön hangfájlokba kerüljenek.
+-   A szakaszokhoz a meglévő offline és online átírási lehetőségek is
+    legyenek elérhetők, az adott motor és platform képességeinek,
+    valamint az online feldolgozásra vonatkozó engedélyeknek megfelelően.
+-   A létrejött eredeti hangfájlokat ugyanúgy meg kell őrizni; az
+    átírás hibája vagy újrafeldolgozása nem veszélyeztetheti őket.
+    Az aktív szakaszra a rögzítés közbeni biztonságos mentés és a
+    lehető legnagyobb mértékű helyreállíthatóság követelménye is érvényes.
+
+Az aktiválás és a csend pontos szabályai, az előpuffer kezelése, a
+szakaszok rendszerezése és a platformkorlátok még tisztázandók; lásd a
+12. fejezetet. A funkció hosszú távú igény, nem meghatározott kiadási
+vagy fejlesztési ütem.
 
 ### Hangformátumok
 
@@ -422,10 +447,61 @@ Ez csak felületi elképzelés, nem végleges dizájn:
 A PC-s felület ne csak a mobilfelület nagyított változata legyen; legyen
 kényelmes hangarchívum- és átiratkezelő munkaállomás.
 
+### Diktálás -- későbbi PC-s funkció
+
+-   Billentyűkombinációval lehessen diktálást indítani, és a
+    felismert beszédet egy adott jegyzetbe bevinni. A használati élmény
+    a Windows `Win+H` diktálási funkciójához hasonló; ez nem köti ki
+    ugyanannak a billentyűkombinációnak a használatát.
+-   A diktálás a felhasználó által választott STT-motorral és modellel
+    működjön. A motorok és modellek képességeit, a támogatott nyelveket
+    és platformkorlátokat figyelembe kell venni; nem feltételezhető,
+    hogy minden motor támogat folyamatos, valós idejű átírást.
+-   Offline és online motor használatakor is az általános
+    motorválasztási, hibakezelési, adatvédelmi és online feldolgozási
+    engedélyezési követelmények érvényesek. A diktálás nem helyettesíti
+    a meglévő rögzítési és átírási funkciókat, és nem veszélyeztetheti
+    a megőrzött eredeti felvételeket.
+
+A célként szolgáló jegyzet köre, a gyorsbillentyű hatóköre és a
+működés további részletei nyitottak; lásd a 12. fejezetet. A funkcióhoz
+nem tartozik meghatározott fejlesztési ütem.
+
+### Megjelenési témák -- minden platformon
+
+-   A felület kezdetben világos és sötét témát támogasson, amelyek
+    közül a felhasználó választhat.
+-   A felületi elemek színei központilag meghatározott, jelentésük
+    szerinti témaszínekhez kapcsolódjanak, ne az egyes elemekben
+    rögzített színértékekhez. Ez az újonnan hozzáadott elemekre és
+    állapotaikra is vonatkozik.
+-   A témarendszer tegye lehetővé további témák későbbi egyszerű
+    létrehozását anélkül, hogy minden felületi elemet külön át kellene
+    írni. További témák létrehozása kezdetben nem kötelező.
+-   A szövegek, vezérlők és állapotjelzések mindkét témában
+    olvashatók és megkülönböztethetők legyenek.
+
+### Felületi lokalizáció -- minden platformon
+
+-   Az alkalmazás felülete több nyelvet támogasson; az alapértelmezett
+    nyelv az angol. A magyar fordítás az angollal párhuzamosan
+    készülhet és támogatandó.
+-   A felhasználó számára megjelenő alkalmazásszövegek -- többek között
+    feliratok, gombok, üzenetek, hibák és akadálymentesítési címkék --
+    fordítási erőforrásokból származzanak, ne a felületi elemekbe
+    közvetlenül beírt szövegekből.
+-   Új nyelv lehetőleg egy-két fordítási fájl elkészítésével legyen
+    hozzáadható, a felületi elemek átírása nélkül. A rendszer kezelje a
+    változókat és a nyelvfüggő többes számot, valamint a dátumok,
+    időpontok és számok nyelvi formázását.
+-   A felületi nyelv külön fogalom a hangfelvétel és az STT által
+    támogatott nyelvek nyelvétől; az utóbbiakat a motor és a modell
+    képességei határozzák meg.
+
 ### PC-s további javaslatok -- még nem elfogadott követelmények
 
 -   Külső átiratok importálása (TXT, SRT, VTT, JSON).
--   Billentyűparancsok.
+-   További billentyűparancsok a diktáláson kívül.
 -   Külső mikrofon kiválasztása.
 -   Több felvétel együttes keresése és szűrése.
 -   Kötegelt exportálás.
@@ -498,12 +574,79 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 -   Felvétel szüneteltetése és folytatása.
 -   Sérült vagy részleges felvételek helyreállítása.
 
+### Hanggal aktivált rögzítés
+
+-   A küszöb bármilyen hangra vagy kifejezetten beszédre aktiváljon?
+    Hogyan legyen megadva, beállítva és a környezeti zajhoz igazítva?
+-   Az előpuffer pontos hossza a 2--3 másodperces tartományban
+    állítható legyen-e? Hogyan kezeljük a megfigyelés indítását, amikor
+    még nem áll rendelkezésre a teljes előzmény?
+-   A csendidő állítható legyen-e, mikor induljon és mi indítsa újra?
+    A lezárást megelőző csend maradjon-e a fájlban? Hogyan kezeljük az
+    újabb aktiválást közvetlenül egy szakasz lezárása után, illetve az
+    előpuffer esetleges átfedését?
+-   Szükséges-e minimális aktiválási idő, minimális vagy maximális
+    szakaszhossz, illetve külön indítási és leállítási küszöb a rövid
+    zajok és a gyakori ki-be kapcsolás kezelésére?
+-   A külön fájlokat hogyan csoportosítsuk egy megfigyelési
+    munkamenethez? Milyen időbélyegek, megszakítások és kimaradt
+    időközök legyenek láthatók, és hogyan kapcsolódjanak ezek a
+    szakaszok átirataihoz és a kereséshez?
+-   Az átírás aktív szakasz közben vagy a lezárás után induljon, illetve
+    a hosszú munkamenetben keletkező sok fájl feldolgozási sora hogyan
+    működjön? Milyen online feltöltési és költségjóváhagyási szabályok
+    vonatkozzanak rá?
+-   Hol és meddig tárolható az aktiválás előtti puffer, beleértve a
+    soha nem aktiválódó hangot? Milyen adatvédelmi tájékoztatás és
+    törlési viselkedés szükséges?
+-   Mely platformokon és milyen feltételekkel működjön több órán vagy
+    napon át, például háttérben vagy lezárt képernyővel? Hogyan legyen
+    látható az aktív mikrofonfigyelés?
+-   Mi történjen tárhelyhiány, akkumulátor-lemerülés, mikrofon- vagy
+    jogosultságvesztés, operációs rendszer általi leállítás, illetve
+    alkalmazáshiba esetén? Hogyan jelezzük a hibát, az esetleges
+    kimaradást és a visszaállítható adatokat?
+
+### Diktálás
+
+-   A céljegyzet a Voice Archive saját jegyzete legyen, vagy más
+    alkalmazás aktív szövegmezőjébe is lehessen diktálni?
+-   A billentyűkombináció csak az alkalmazáson belül vagy globálisan is
+    működjön? Módosítható legyen-e, és hogyan kezeljük a rendszerrel
+    vagy más alkalmazásokkal való ütközéseket?
+-   Hogyan induljon és álljon le a diktálás, hogyan legyen látható az
+    aktív mikrofon, és mi történjen, ha a célmező vagy a fókusz
+    megváltozik?
+-   A szöveg folyamatosan vagy csak a feldolgozás végén kerüljön a
+    jegyzetbe? Hogyan kezeljük a részleges és javított eredményeket,
+    illetve a nem streamingképes motorokat?
+-   A diktálás hangja megőrzendő felvétel legyen-e, és hogyan
+    kapcsolódjon a jegyzethez és az átiratverziókhoz? Hogyan védjük a
+    meglévő jegyzet tartalmát hiba vagy megszakítás esetén?
+-   Mely PC-s platformokon, milyen jogosultságokkal és technikai
+    korlátokkal működjön, különösen külső alkalmazások esetén?
+
 ### Keresés és rendszerezés
 
 -   Mappák, címkék, kedvencek.
 -   Metaadatok és jegyzetek.
 -   Keresés az átiratok mellett összefoglalókban is.
 -   Szűrés dátum, nyelv, modell, beszélő és címke alapján.
+
+### Megjelenési témák
+
+-   Mi legyen az alapértelmezett téma, és kövesse-e az alkalmazás az
+    operációs rendszer beállítását?
+-   Hogyan őrizzük meg és szinkronizáljuk a témaválasztást?
+-   Később csak az alkalmazás fejlesztői, vagy a felhasználók is
+    létrehozhassanak egyéni témákat?
+
+### Felületi lokalizáció
+
+-   Hogyan választható ki és őrződik meg a felületi nyelv? Követhető-e
+    opcionálisan az operációs rendszer nyelvi beállítása?
+-   Mi történjen, ha egy támogatott nyelv valamely fordítása hiányzik,
+    vagy az operációs rendszer nyelve nem támogatott?
 
 ### Export
 
@@ -564,6 +707,14 @@ A következő elveket a projekt fejlesztése során tartsd be:
 15. **Ne készíts fejlesztési időtervet vagy ütemezést, amíg a
     felhasználó ezt külön nem kéri.** Jelenleg a cél a technikai
     követelmények tisztázása.
+16. **A felületet témázhatóan készítsd.** Az új elemek és állapotaik
+    színeit központi, jelentés szerinti témaszínekből használd, ne
+    rögzítsd őket közvetlenül az elemekben; a világos és sötét témában
+    is ellenőrizd az olvashatóságot.
+17. **A felületet lokalizálhatóan készítsd.** Az új vagy módosított,
+    felhasználónak megjelenő alkalmazásszövegeket fordítási
+    erőforrásokban kezeld, ne közvetlenül a felületi elemekben; a
+    változókat és többes számokat is a lokalizációs megoldás kezelje.
 
 ## 14. Javasolt projektalapú dokumentumok
 

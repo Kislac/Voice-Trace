@@ -26,6 +26,10 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - A hangot rögzítés közben rendszeresen, biztonságosan menteni kell; váratlan leállás után a lehető legtöbb adat legyen helyreállítható.
 - A lezárt képernyő melletti rögzítés opcionális, és platformonként ellenőrizendő.
 - A formátumválasztás nyitott. Az importformátumok és a saját rögzítési formátum külön kezelendők.
+- Hosszú távú igény a hanggal aktivált rögzítés állítható küszöbbel,
+  2--3 másodperces előpufferrel és csendidő szerinti lezárással; a
+  szakaszok külön fájlokba kerülnek, offline és online átírásuk is
+  elérhető. A működés részletei továbbra is nyitottak.
 
 ### Átírás és feldolgozás
 
@@ -49,6 +53,21 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - Külső hangfájlok egyenként és tömegesen importálhatók, többek között drag and drop használatával.
 - Több fájl feldolgozható háttérsorban; egy fájl hibája nem állíthatja le a többit.
 - A teljes átiratállományban lehessen keresni, és a találat nyissa meg a megfelelő felvételt és szövegrészt.
+- Későbbi PC-s funkcióként billentyűkombinációval indítható diktálás
+  legyen egy adott jegyzetbe, a felhasználó által választott STT-motorral
+  és modellel. A céljegyzet köre és a működés részletei még nyitottak.
+
+### Megjelenés
+
+- Minden platform felülete támogassa a választható világos és sötét témát.
+- Az elemek és állapotaik színei központi, jelentés szerinti témaszínekből
+  származzanak, hogy később további témák is egyszerűen létrehozhatók
+  legyenek; további témák kezdetben nem kötelezők.
+- A felületi nyelv alapértelmezésben angol; magyar fordítás párhuzamosan
+  készülhet. A felhasználónak megjelenő alkalmazásszövegek fordítási
+  erőforrásokból származzanak, hogy további nyelvek lehetőleg egy-két
+  fordítási fájllal, a felület átírása nélkül hozzáadhatók legyenek.
+- A felületi lokalizáció külön kezelendő a felvétel és az STT nyelvétől.
 
 ### Költségek és opcionális AI
 
@@ -61,9 +80,18 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - Adatvédelem: helyi és felhős titkosítás, törlés és visszaállítás, diagnosztikai naplózás.
 - Fizetős online STT: automatikus indításhoz szükséges jóváhagyás, költségbecslés vagy felhasználói keret.
 - Pontos hangformátumok, sérült felvételek helyreállítása és szüneteltetés/folytatás.
+- A hanggal aktivált rögzítés érzékelési és csendkezelési szabályai,
+  előpufferének adatvédelme, szakaszainak rendszerezése, feldolgozása
+  és platformonkénti hosszú távú működése.
 - Első modellkatalógus, modellformátumok és futtatókörnyezetek.
 - Átiratverziók kapcsolata az élő, utólagos és kézzel javított szöveg között.
+- A diktálás célja, gyorsbillentyűjének hatóköre, szövegbevitele,
+  hangjának megőrzése és platformonkénti lehetőségei.
 - Exportformátumok, mappák, címkék, jegyzetek és további keresési szűrők.
+- A téma alapértelmezése, rendszerbeállításhoz igazítása, megőrzése és
+  szinkronizálása, valamint a későbbi egyéni témák létrehozásának módja.
+- A felületi nyelv kiválasztása és megőrzése, a rendszernyelv opcionális
+  követése és a hiányzó fordítások kezelése.
 - Nyílt forráskódú licenc.
 - A tartós helyi adatbázis és archívumstruktúra, Windows/Linux csomagolás, natív audio/fájl adapterek és offline STT runtime.
 

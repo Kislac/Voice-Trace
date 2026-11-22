@@ -16,6 +16,18 @@
 - Never commit recordings, personal data, API keys, or access tokens.
 - Do not create a development schedule unless explicitly requested.
 
+## UI Theming
+
+- Support light and dark themes across the user interface, and keep the theme system extensible for additional themes.
+- For new or changed UI elements and their states, use centrally defined semantic theme colors instead of hardcoded colors in components. Add missing semantic colors to the shared theme rather than embedding fixed values.
+- Check that text, controls, and status indicators remain readable and distinguishable in both light and dark themes.
+
+## UI Localization
+
+- Use English as the default UI language, support Hungarian translations alongside it, and keep additional languages easy to add through translation files without rewriting UI components.
+- For new or changed user-facing application text, including labels, errors, and accessibility text, use localization resources instead of hardcoded strings in UI elements. Keep non-user-facing identifiers and source code in English.
+- Use localization-aware placeholders, plural forms, and date, time, and number formatting where applicable. Keep the UI language independent of recording and speech-to-text languages.
+
 ## Development Environment Documentation
 
 - Document the development environment needed to build, test, and run the project so another developer can reproduce it on a separate machine.
