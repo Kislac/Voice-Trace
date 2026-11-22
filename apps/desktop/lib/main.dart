@@ -92,9 +92,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         return;
       }
       _archiveLibrary = archive;
-      final supportDirectory = await ArchiveLibrary.migrateSupportDirectory(
-        await getApplicationSupportDirectory(),
-      );
+      final supportDirectory = await getApplicationSupportDirectory();
       _supportDirectory = supportDirectory;
       _modelDirectory = WhisperModelStore.directoryForApplicationData(
         Platform.isWindows ? archive.directory : supportDirectory,

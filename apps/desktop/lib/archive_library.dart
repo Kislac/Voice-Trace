@@ -6,7 +6,6 @@ class ArchiveLibrary {
   ArchiveLibrary._(this.directory, this._database);
 
   static const databaseName = 'VoiceTrace.sqlite';
-  static const _legacyDatabaseName = 'catalog.sqlite';
 
   final Directory directory;
   final Database _database;
@@ -29,80 +28,13 @@ class ArchiveLibrary {
     return Directory('${home.path}${Platform.pathSeparator}Voice Trace');
   }
 
-  static Future<ArchiveLibrary> openDefault({Directory? homeDirectory}) async {
-    final home = homeDirectory ?? _homeDirectory();
-    final directory = defaultDirectory(homeDirectory: home);
-    final legacyDirectory = Directory(
-      '${home.path}${Platform.pathSeparator}Voice Archive',
-    );
-    if (await legacyDirectory.exists()) {
-      if (await directory.exists()) {
-        throw StateError(
-          'Both ${legacyDirectory.path} and ${directory.path} exist. '
-          'Resolve the archive conflict before starting Voice Trace.',
-        );
-      }
-      await legacyDirectory.rename(directory.path);
-    }
-    return open(directory);
-  }
-
-  static Future<Directory> migrateSupportDirectory(
-    Directory directory, {
-    List<String>? legacyNames,
-  }) async {
-    final names =
-        legacyNames ??
-        (Platform.isWindows
-            ? ['voice_archive']
-            : Platform.isLinux
-            ? ['com.example.voice_archive', 'voice_archive']
-            : <String>[]);
-    final legacyDirectories = <Directory>[];
-    for (final name in names) {
-      final legacy = Directory(
-        '${directory.parent.path}${Platform.pathSeparator}$name',
-      );
-      if (await legacy.exists()) legacyDirectories.add(legacy);
-    }
-    if (legacyDirectories.isEmpty) return directory;
-    if (legacyDirectories.length != 1 ||
-        (await directory.exists() && !await directory.list().isEmpty)) {
-      throw StateError(
-        'Multiple application support directories contain data. '
-        'Resolve the support directory conflict before starting Voice Trace.',
-      );
-    }
-    if (await directory.exists()) await directory.delete();
-    return legacyDirectories.single.rename(directory.path);
-  }
+  static Future<ArchiveLibrary> openDefault({Directory? homeDirectory}) =>
+      open(defaultDirectory(homeDirectory: homeDirectory));
 
   static Future<ArchiveLibrary> open(Directory directory) async {
     await directory.create(recursive: true);
     final databasePath =
         '${directory.path}${Platform.pathSeparator}$databaseName';
-    final legacyFile = File(
-      '${directory.path}${Platform.pathSeparator}$_legacyDatabaseName',
-    );
-    if (await legacyFile.exists()) {
-      final backup = File('${legacyFile.path}.pre-voice-trace');
-      if (await File(databasePath).exists() || await backup.exists()) {
-        throw StateError(
-          'Cannot migrate ${legacyFile.path}: the new database or legacy '
-          'backup already exists. Resolve the archive conflict first.',
-        );
-      }
-      final legacyDatabase = sqlite3.open(legacyFile.path);
-      try {
-        legacyDatabase.execute('PRAGMA locking_mode = EXCLUSIVE');
-        legacyDatabase.execute('BEGIN EXCLUSIVE');
-        legacyDatabase.execute('COMMIT');
-        legacyDatabase.execute('VACUUM INTO ?', [databasePath]);
-      } finally {
-        legacyDatabase.close();
-      }
-      await legacyFile.rename(backup.path);
-    }
     final database = sqlite3.open(databasePath);
     try {
       database.execute('PRAGMA foreign_keys = ON');
