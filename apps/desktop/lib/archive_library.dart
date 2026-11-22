@@ -20,7 +20,7 @@ class ArchiveLibrary {
     if (home == null || home.isEmpty) {
       throw StateError('Could not determine the current user home directory.');
     }
-    return Directory('$home${Platform.pathSeparator}Voice Archive');
+    return Directory('$home${Platform.pathSeparator}Voice Trace');
   }
 
   static Future<ArchiveLibrary> open(Directory directory) async {

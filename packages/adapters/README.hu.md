@@ -2,4 +2,4 @@
 
 Külső és platformfüggő képességek konkrét megvalósításai: hangrögzítés, helyi fájl/adattár és STT-futtatókörnyezetek. A platformfüggő részeket képesség és platform szerint különítsük el, a közös logikától elválasztva.
 
-Felhőszinkronizációs adaptert csak a nyitott felhőkövetelmények tisztázása után hozzunk létre. Saját Voice Archive backend nem része az induló iránynak.
+Felhőszinkronizációs adaptert csak a nyitott felhőkövetelmények tisztázása után hozzunk létre. Saját Voice Trace backend nem része az induló iránynak.

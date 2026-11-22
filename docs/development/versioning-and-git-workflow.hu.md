@@ -4,7 +4,7 @@
 **Első célplatform:** Windows  
 **Alkalmazási keretrendszer:** Flutter/Dart
 
-Ez a dokumentum a Voice Archive fejlesztési branch-eit, a commit- és
+Ez a dokumentum a Voice Trace fejlesztési branch-eit, a commit- és
 verzióazonosítást, valamint a GitHub-os kiadási folyamatot írja le. A
 stratégia kezdetben egy fejlesztővel is kezelhető, később több fejlesztő és
 több célplatform esetén bővíthető.

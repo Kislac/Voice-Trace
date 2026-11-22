@@ -1,22 +1,22 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:voice_archive/archive_library.dart';
-import 'package:voice_archive/transcription.dart';
-import 'package:voice_archive/whisper_models.dart';
+import 'package:voice_trace/archive_library.dart';
+import 'package:voice_trace/transcription.dart';
+import 'package:voice_trace/whisper_models.dart';
 
 void main() {
   test(
     'stores separate transcript versions and preserves the source',
     () async {
       final directory = await Directory.systemTemp.createTemp(
-        'voice_archive_transcript_',
+        'voice_trace_transcript_',
       );
       addTearDown(() => directory.delete(recursive: true));
       final source = File('${directory.path}/source.mp3');
       await source.writeAsString('original');
       final library = await ArchiveLibrary.open(
-        Directory('${directory.path}/Voice Archive'),
+        Directory('${directory.path}/Voice Trace'),
       );
       try {
         final store = TranscriptStore(library);
@@ -47,7 +47,7 @@ void main() {
     'downloads tiny and transcribes the public sample offline',
     () async {
       final directory = await Directory.systemTemp.createTemp(
-        'voice_archive_integration_',
+        'voice_trace_integration_',
       );
       addTearDown(() => directory.delete(recursive: true));
       final runtimeRoot = Platform.environment['WHISPER_TEST_ROOT']!;

@@ -5,7 +5,7 @@
 
 ## Kontextus
 
-A Voice Archive első futtatható célja Windows desktop. Később Linux és macOS desktop, Android és iOS támogatás is szükséges. A közös domain- és alkalmazási logikát el kell választani az operációsrendszer-specifikus fájl-, audio-, háttérfolyamat- és titoktárolási képességektől.
+A Voice Trace első futtatható célja Windows desktop. Később Linux és macOS desktop, Android és iOS támogatás is szükséges. A közös domain- és alkalmazási logikát el kell választani az operációsrendszer-specifikus fájl-, audio-, háttérfolyamat- és titoktárolási képességektől.
 
 A fejlesztés fő környezete Visual Studio Code. A Windows gépen Flutter 3.50.1 stable, Dart 3.14.0 és Visual Studio Build Tools 2019 C++ workloaddal ellenőrizve lett; a Windows desktop próbabuild sikerült.
 

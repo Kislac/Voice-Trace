@@ -9,12 +9,12 @@ A hangfájlok mellett több, egymástól független átiratverzió, összefoglal
 
 ## Döntés
 
-- A Voice Archive saját, helyi könyvtára Windows alatt a felhasználói profilban, `%USERPROFILE%\Voice Archive` útvonalon legyen.
+- A Voice Trace saját, helyi könyvtára Windows alatt a felhasználói profilban, `%USERPROFILE%\Voice Trace` útvonalon legyen.
 - Az alkalmazás induláskor hozza létre a könyvtárat és benne a `catalog.sqlite` adatbázist, mielőtt archívumadatot ír.
 - Az importált hangfájlok maradjanak az eredeti helyükön; a katalógus útvonalhivatkozásokat tároljon.
 - A mappahivatkozások, átiratverziók és a későbbi feldolgozási rekordok a SQLite-katalógusba kerüljenek.
 - Az alkalmazásból egy művelettel megnyitható legyen az archívumkönyvtár.
-- Windows alatt a letöltött modellfájlok a `%USERPROFILE%\Voice Archive\Models` könyvtárba kerüljenek.
+- Windows alatt a letöltött modellfájlok a `%USERPROFILE%\Voice Trace\Models` könyvtárba kerüljenek.
 - A runtime kiválasztott elérési útja maradjon az operációs rendszer alkalmazásadat-könyvtárában; maga a kiválasztott runtime maradjon a saját helyén.
 - Nem Windows platformokon a letöltött modellfájlok is az operációs rendszer alkalmazásadat-könyvtárába kerüljenek.
 - A modellfájlok és a helyi beállítások ne kerüljenek a repositoryba.

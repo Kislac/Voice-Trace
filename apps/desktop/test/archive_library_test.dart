@@ -1,18 +1,29 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
-import 'package:voice_archive/archive_library.dart';
+import 'package:voice_trace/archive_library.dart';
 
 void main() {
+  test('uses the Voice Trace directory in the user home', () {
+    final home = Platform.isWindows
+        ? Platform.environment['USERPROFILE']
+        : Platform.environment['HOME'];
+    expect(home, isNotNull);
+    expect(
+      ArchiveLibrary.defaultDirectory().path,
+      '$home${Platform.pathSeparator}Voice Trace',
+    );
+  });
+
   test(
     'creates the archive directory and database before saving data',
     () async {
       final temporaryDirectory = await Directory.systemTemp.createTemp(
-        'voice_archive_test_',
+        'voice_trace_test_',
       );
       addTearDown(() => temporaryDirectory.delete(recursive: true));
       final archiveDirectory = Directory(
-        '${temporaryDirectory.path}/Voice Archive',
+        '${temporaryDirectory.path}/Voice Trace',
       );
 
       expect(await archiveDirectory.exists(), isFalse);

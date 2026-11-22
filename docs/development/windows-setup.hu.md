@@ -1,6 +1,6 @@
 # Windows fejlesztői környezet
 
-**Cél:** a Voice Archive Flutter-alapú Windows desktop változatának fejlesztése, futtatása és buildelése VS Code-ból.  
+**Cél:** a Voice Trace Flutter-alapú Windows desktop változatának fejlesztése, futtatása és buildelése VS Code-ból.  
 **Utolsó ellenőrzés:** 2026-11-22.
 
 Ez az útmutató az aktuálisan sikeresen ellenőrzött környezetet és egy új Windows gépen reprodukálható beállításokat írja le. Nem telepíti az Android SDK-t vagy iOS/macOS eszközöket; azok külön platform setupot igényelnek.
@@ -41,7 +41,7 @@ Telepítsd a [Git for Windows](https://git-scm.com/download/win) aktuális verzi
 
 Telepítsd a [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) aktuális verzióját, és jelöld be a `Desktop development with C++` workloadot. A Visual Studio Installerben ellenőrizd, hogy a Windows SDK és a C++ MSVC build tools összetevő is kiválasztott.
 
-Az ezen az útmutatón rögzített gépen a régebbi Visual Studio Build Tools 2019 (16.11.52) is megfelelt a Flutter 3.50.1 `flutter doctor` ellenőrzésén és a Voice Archive Windows buildjén. Új gépre a Visual Studio által aktuálisan támogatott Build Tools kiadás ajánlott; a tényleges toolchain állapotát mindig a `flutter doctor -v` döntse el.
+Az ezen az útmutatón rögzített gépen a régebbi Visual Studio Build Tools 2019 (16.11.52) is megfelelt a Flutter 3.50.1 `flutter doctor` ellenőrzésén és a Voice Trace Windows buildjén. Új gépre a Visual Studio által aktuálisan támogatott Build Tools kiadás ajánlott; a tényleges toolchain állapotát mindig a `flutter doctor -v` döntse el.
 
 ### 2. Windows Developer Mode
 
@@ -125,7 +125,7 @@ Az átíráshoz FFmpeg szükséges a `PATH`-ban. Ellenőrzés: `ffmpeg -version`
 A CPU-s whisper.cpp futtató a meglévő C++ buildeszközökkel fordítható. A lenti példa friss célkönyvtárat feltételez, és a repositoryn kívül dolgozik. Az újabb Visual Studio kiadásokban a CMake útvonala eltérhet; a megfelelő `cmake.exe` útvonalát kell megadni.
 
 ```powershell
-$whisperRoot = Join-Path $env:USERPROFILE 'develop\voice-archive-whisper-v1.9.5'
+$whisperRoot = Join-Path $env:USERPROFILE 'develop\voice-trace-whisper-v1.9.5'
 $cmake = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\2019\BuildTools\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin\cmake.exe'
 git clone --branch v1.9.5 --depth 1 https://github.com/ggml-org/whisper.cpp.git $whisperRoot
 & $cmake -S $whisperRoot -B "$whisperRoot\build" -A x64 -DWHISPER_BUILD_TESTS=OFF -DWHISPER_BUILD_EXAMPLES=ON

@@ -1,11 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
-import 'package:voice_archive/main.dart';
+import 'package:voice_trace/main.dart';
 
 void main() {
   testWidgets('shows the audio library empty state', (tester) async {
-    await tester.pumpWidget(const VoiceArchiveApp(initializeStorage: false));
+    await tester.pumpWidget(const VoiceTraceApp(initializeStorage: false));
 
-    expect(find.text('VOICE ARCHIVE'), findsOneWidget);
+    expect(find.text('VOICE TRACE'), findsOneWidget);
     expect(find.text('Audio library'), findsNWidgets(2));
     expect(find.text('No recordings yet'), findsOneWidget);
     expect(find.text('Choose audio files'), findsOneWidget);

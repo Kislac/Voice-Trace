@@ -385,7 +385,7 @@ Telefonon és számítógépen is hozzáférsz az archívumhoz.
 
 Például:
 
-Voice Archive
+Voice Trace
 
 Tervezési koncepció
 Új felvétel
@@ -679,7 +679,7 @@ A hosszú felvételeket darabolva menteném, például 1–5 perces szegmensekre
 7. Végleges követelménylista
    Ezt tekinteném a fejlesztés specifikációjának:
 
-Voice Archive – követelmények
+Voice Trace – követelmények
 Offline-first architektúra
 Platformok
 
@@ -734,7 +734,7 @@ API csak használat alapján
 Szabadon választható STT szolgáltató
 
 Az én végső javaslatom
-Nem a Notta vagy a TurboScribe irányába mennék tovább. Egy saját Voice Archive alkalmazást építenék, amelynek a központja a helyi hangarchívum, és az AI csak egy cserélhető szolgáltatás.
+Nem a Notta vagy a TurboScribe irányába mennék tovább. Egy saját Voice Trace alkalmazást építenék, amelynek a központja a helyi hangarchívum, és az AI csak egy cserélhető szolgáltatás.
 
 Még egy fontos döntést kell meghoznunk a fejlesztés előtt:
 
@@ -760,7 +760,7 @@ Akár 2 GB, ha jobb a felismerés
 
 
 
-Voice Archive – részletes fejlesztési terv
+Voice Trace – részletes fejlesztési terv
 Offline-first
  Open source alap
  Előfizetésmentes
@@ -774,7 +774,7 @@ A felvétel, a tárolás, a szinkronizáció és a transzkripció négy külön�
 Így bármelyik komponenst később le lehet cserélni anélkül, hogy a többihez hozzá kellene nyúlni.
 
 1. A rendszer áttekintése
-   Voice Archive
+   Voice Trace
    Közös alkalmazáslogika, három platform
    Android
 
@@ -935,7 +935,7 @@ Egy felvétel önálló objektum lenne:
 }
 
 Javasolt felhőmappaszerkezet:
-VoiceArchive/
+VoiceTrace/
   recordings/
     2026/
       11/
@@ -947,7 +947,7 @@ VoiceArchive/
             online.json
             transcript.txt
 
-Így akkor is hozzáférsz az adatokhoz, ha maga a Voice Archive alkalmazás már nem létezik. A fájlok hagyományos fájlként is olvashatók maradnak.
+Így akkor is hozzáférsz az adatokhoz, ha maga a Voice Trace alkalmazás már nem létezik. A fájlok hagyományos fájlként is olvashatók maradnak.
 6. Felhőtárhely – szolgáltatófüggetlen kialakítás
 Nem kötném a rendszert Dropboxhoz vagy Google Drive-hoz.
 
@@ -980,7 +980,7 @@ Ezt egy állapotgéppel valósítanám meg. Ez megakadályozza, hogy egy feladat
 Egy fontos szabály: az offline átirat elkészülte után is lehessen online újrafeldolgozást kérni, de ne induljon el automatikusan minden alkalommal újra, amikor internetet talál.
 8. Felhasználói felület
 A felületet egyszerűre és gyorsra tervezném.
-Voice Archive
+Voice Trace
 Offline
 
 ÚJ FELVÉTEL
@@ -1094,7 +1094,7 @@ Az iPhone-os natív alkalmazás App Store-os publikálásának van külön fejle
     GitHub+1
 16. Javasolt fejlesztési projektstruktúra
     A projektet már az elejétől modulárisan szervezném:
-    voice-archive/
+    voice-trace/
     ├── apps/
     │   ├── web/
     │   └── mobile/
@@ -1200,7 +1200,7 @@ PC: külön Windows/macOS/Linux alkalmazás.
 Ez adja a legnagyobb szabadságot, de három külön alkalmazást kell fejleszteni és karbantartani.
 
 Amit én építenék neked
-Voice Archive
+Voice Trace
 Ajánlott architektúra
 Como alterar o estilo de fonte do Android - Canaltech
 Android
@@ -1240,7 +1240,7 @@ A Capacitor + React megoldással ezt úgy lehet megvalósítani, hogy nem kell h
 
 
 A szolgáltatt független-t úgy értenem, hogy a user definiálhat valami saját protokolt majd később. Én nem nem akarom lefejleszteni. Alapestben támogassuk a standrad felhőszolgáltatásokat. GoogleDrive, onedrive, dropbox, stb... de valami általános protocolon a user is tudjon megadni. Nem.akarok saját szervert
-Értem. Akkor pontosítsuk az architektúrát: nem saját felhőrendszert akarunk építeni, hanem egy több felhőszolgáltatót támogató alkalmazást. A felhasználó a saját meglévő tárhelyét használja, és a Voice Archive nem üzemeltet saját fájlszervert.
+Értem. Akkor pontosítsuk az architektúrát: nem saját felhőrendszert akarunk építeni, hanem egy több felhőszolgáltatót támogató alkalmazást. A felhasználó a saját meglévő tárhelyét használja, és a Voice Trace nem üzemeltet saját fájlszervert.
 
 Ez szerintem sokkal jobb irány.
 
@@ -1293,7 +1293,7 @@ Minden szolgáltató saját adaptert kapna, de az alkalmazás többi része nem 
 Fontos különbség: nem saját protokollt fejlesztünk. A felhasználó választhat az előre támogatott szabványos protokollok közül.
 
 3. Felhasználói beállítások
-   Voice Archive – Felhőtárhely
+   Voice Trace – Felhőtárhely
 
 Tervezett beállítási képernyő
 
@@ -1318,7 +1318,7 @@ Aktív tárhely
 
 Google Drive
 
-VoiceArchive mappa
+VoiceTrace mappa
 
 Kapcsolódva
 Illusztráció, nem működő beállítási felület.
@@ -1395,7 +1395,7 @@ Még egy módosítást javaslok: az alkalmazás engedje meg több tárhely egyid
 
 Így nemcsak szolgáltatófüggetlen, hanem valóban rugalmas archívumunk lesz.
 
-Ezt a módosított felhőarchitektúrát tekinteném a Voice Archive végleges specifikációjának.
+Ezt a módosított felhőarchitektúrát tekinteném a Voice Trace végleges specifikációjának.
 
 
 
@@ -1410,7 +1410,7 @@ Ez egy teljesen életszerű indulási modell. A Play Áruházba és az App Store
    Android APK készítése és telepítése	0 USD
    Android fejlesztői fiók	0 USD, amíg nem publikáljuk
    iOS fejlesztés és saját készüléken tesztelés	Alapvetően ingyenes fejlesztői fiókkal
-   Google Drive / OneDrive / Dropbox integráció	Nincs külön Voice Archive-szerverdíj
+   Google Drive / OneDrive / Dropbox integráció	Nincs külön Voice Trace-szerverdíj
    Offline beszédfelismerés	0 USD használati díj
    Online beszédfelismerés	Használat alapján fizetendő API-díj
 
@@ -1458,11 +1458,11 @@ Apple Developer+1
 9. iOS-változat	iPhone-ra telepíthető alkalmazás
 10. Áruházi publikálás	Google Play, majd Apple App Store – ha már stabil az alkalmazás
 
-Egy fontos technikai döntést már most meghoznék: ne legyen központi Voice Archive-fiók és saját adatbázis-szerver. A készülékek a felhasználó saját felhőjével szinkronizáljanak. Az online átírásnál pedig a felhasználó saját API-kulcsát használjuk, biztonságos helyi tárolással. Így nem kell saját szervert fenntartanunk, és nem mi fizetjük mások átírási költségét.
+Egy fontos technikai döntést már most meghoznék: ne legyen központi Voice Trace-fiók és saját adatbázis-szerver. A készülékek a felhasználó saját felhőjével szinkronizáljanak. Az online átírásnál pedig a felhasználó saját API-kulcsát használjuk, biztonságos helyi tárolással. Így nem kell saját szervert fenntartanunk, és nem mi fizetjük mások átírási költségét.
 5. Egy dolgot tisztázzunk a fejlesztési környezethez
 Mivel az iOS fejlesztéshez Mac szükséges, az Android APK viszont Windowsról is elkészíthető, fontos tudnom:
 
-Milyen gépen szeretnéd fejleszteni a Voice Archive-ot?
+Milyen gépen szeretnéd fejleszteni a Voice Trace-ot?
 Fejlesztői gép
 
 Windows 11 PC
@@ -1484,7 +1484,7 @@ Válasz elküldése
 
 
 
-Ez jó kiindulási helyzet. A rendelkezésedre álló eszközökkel a Voice Archive fejlesztését el tudjuk kezdeni, és nem kell most Macet vagy Apple fejlesztői előfizetést vásárolnod.
+Ez jó kiindulási helyzet. A rendelkezésedre álló eszközökkel a Voice Trace fejlesztését el tudjuk kezdeni, és nem kell most Macet vagy Apple fejlesztői előfizetést vásárolnod.
 
 A projektet nyilvános, open-source GitHub-repositoryként építeném fel.
 
@@ -1523,7 +1523,7 @@ A GitHub Actions macOS buildgépeket is biztosít. Így a folyamat:
    MIT	Mások akár zárt forrású alkalmazásba is beépíthetik a kódodat
    GPL-3.0	A módosított, továbbterjesztett változat forráskódját is nyilvánossá kell tenni
 
-Első javaslatom: GPL-3.0. Ha azt szeretnéd, hogy a Voice Archive és a belőle származó továbbfejlesztett változatok is nyílt forrásúak maradjanak, ez megfelelő választás lehet.
+Első javaslatom: GPL-3.0. Ha azt szeretnéd, hogy a Voice Trace és a belőle származó továbbfejlesztett változatok is nyílt forrásúak maradjanak, ez megfelelő választás lehet.
 
 A beszédfelismerő modellek licencét külön is ellenőrizni kell, mert a projekt licencétől eltérhet.
 4. A fejlesztési sorrend
@@ -1567,7 +1567,7 @@ Apple iPhone SE 3 (2022)
 - A képen: iOS 27.2.1
 
 iosys.co.jp+2
-Jó hír a Voice Archive szempontjából: ez megfelelő tesztkészülék lesz az iOS-verzióhoz. Az A15 processzorral az offline beszédfelismerést is érdemes lesz kipróbálni rajta.
+Jó hír a Voice Trace szempontjából: ez megfelelő tesztkészülék lesz az iOS-verzióhoz. Az A15 processzorral az offline beszédfelismerést is érdemes lesz kipróbálni rajta.
 
 A fejlesztési célplatformokat tehát rögzíthetjük:
 
@@ -1681,7 +1681,7 @@ Ez Androidon mikrofonos foreground service-t, iOS-en megfelelő audio sessiont �
 developer.android.com
 +2
 
-Egy kérdés: milyen helyzetekben szeretnéd elsősorban használni a Voice Archive-ot?
+Egy kérdés: milyen helyzetekben szeretnéd elsősorban használni a Voice Trace-ot?
 
 Felhasználási területek
 
@@ -1717,11 +1717,11 @@ Hangformátum mindegy. Támogathatunk többet is. Ha bonyolult akkor csak 1et.va
 Ha hsználunk AI-t akkor lehet opcionális summry is.
 
 A folyamtos mentést is vegyük be a követelmény listába
-Rendben. Ezeket felveszem a Voice Archive követelménylistájába. Különösen fontos a macOS későbbi támogatása: ezt már az architektúra tervezésekor figyelembe kell vennünk, nem utólag kell majd hozzáigazítani.
+Rendben. Ezeket felveszem a Voice Trace követelménylistájába. Különösen fontos a macOS későbbi támogatása: ezt már az architektúra tervezésekor figyelembe kell vennünk, nem utólag kell majd hozzáigazítani.
 
 Az eddigi követelményeket így frissíteném.
 
-Voice Archive – technikai követelmények v0.2
+Voice Trace – technikai követelmények v0.2
 
 1. Platformtámogatás
    Platform
@@ -1872,10 +1872,10 @@ Ezeket is úgy tervezzük meg, hogy ne egyetlen konkrét AI-modell képességeih
 
 
 
-Voice Archive átiratkövetelmények: átírás: Mindkettő: felvétel közben és utána is. Beszélőfelismerés: Opcionális, ha az adott modell támogatja. Időbélyeg: Mondatonként. Kézi javítás: Legyen verziókövetés minden módosításhoz. Ezeket rögzítsük a követelménylistában.
-Rögzítsük. Ezek mostantól a Voice Archive követelménylistájának részei. A korábbi döntéseket nem módosítják, hanem kiegészítik.
+Voice Trace átiratkövetelmények: átírás: Mindkettő: felvétel közben és utána is. Beszélőfelismerés: Opcionális, ha az adott modell támogatja. Időbélyeg: Mondatonként. Kézi javítás: Legyen verziókövetés minden módosításhoz. Ezeket rögzítsük a követelménylistában.
+Rögzítsük. Ezek mostantól a Voice Trace követelménylistájának részei. A korábbi döntéseket nem módosítják, hanem kiegészítik.
 
-Voice Archive – átiratkövetelmények v0.3
+Voice Trace – átiratkövetelmények v0.3
 4 új követelmény rögzítve
 Azonosító
 
@@ -1968,7 +1968,7 @@ Exportálás: TXT, PDF, SRT, VTT, JSON.
 
 
 Felhőszinkronizálást hagyjuk meg nyitott pontnak. Beszéljük meg, hogy a pc-s alkalmazás hogy nézne ki kb.
-A PC-s változatnál én nem egyszerűen a mobilalkalmazás nagyobb képernyős változatát készíteném el. A Voice Archive asztali verziója lehetne egy komolyabb hangarchívum- és átiratkezelő munkaállomás.
+A PC-s változatnál én nem egyszerűen a mobilalkalmazás nagyobb képernyős változatát készíteném el. A Voice Trace asztali verziója lehetne egy komolyabb hangarchívum- és átiratkezelő munkaállomás.
 
 Windows, Linux és később macOS alatt is ugyanazt a felületet használnánk.
 
@@ -2006,7 +2006,7 @@ Ennek előnye, hogy ugyanazt a felületet és sok üzleti logikát használhatju
 2. Így képzelem el a PC-s felületet
    Egy három fő részből álló felületet javasolnék.
 
-VOICE ARCHIVE
+VOICE TRACE
 
 Új hangfelvétel
 
@@ -2154,11 +2154,11 @@ A felhőszinkronizációt egyelőre nyitott kérdésként hagyjuk, ahogy kérted
 
 
 
-Voice Archive PC követelmények: alkalmazás: Telepíthető asztali alkalmazás. Import: Igen, egy vagy több fájl behúzásával. Kötegelt feldolgozás: Igen, több felvétel kötegelt feldolgozása. Keresés: Minden felvétel teljes szövegében. Rögzítsük ezeket a követelménylistában.
+Voice Trace PC követelmények: alkalmazás: Telepíthető asztali alkalmazás. Import: Igen, egy vagy több fájl behúzásával. Kötegelt feldolgozás: Igen, több felvétel kötegelt feldolgozása. Keresés: Minden felvétel teljes szövegében. Rögzítsük ezeket a követelménylistában.
 
-Rögzítettem a PC-s követelményeket is. Ezek a Voice Archive specifikációjának részei lesznek.
+Rögzítettem a PC-s követelményeket is. Ezek a Voice Trace specifikációjának részei lesznek.
 
-# **Voice Archive – PC követelmények v0.4**
+# **Voice Trace – PC követelmények v0.4**
 
 4 új követelmény rögzítve
 
@@ -2221,7 +2221,7 @@ A legfontosabb architekturális döntés: ne magát a modellt építsük bele az
 
 Így később új modellt is hozzáadhatunk anélkül, hogy az egész alkalmazást át kellene alakítani.
 
-Voice Archive – STT modellrendszer
+Voice Trace – STT modellrendszer
 Én ezt egy különálló, bővíthető STT Engine rendszerként képzelem el. Nem egyetlen beszédfelismerőt választanánk, hanem több, egymástól függetlenül használható motort támogatnánk.
 
 1. Ingyenes, offline modellek
@@ -2314,7 +2314,7 @@ A modell mérete önmagában nem minőségi sorrend. Például a Whisper Large �
 2. A modell letöltésének koncepciója
    Ezt pontosan úgy csinálnám, ahogy elképzelted: nem a mi szerverünkről töltődnének le a modellek.
 
-Voice Archive – Modellkönyvtár
+Voice Trace – Modellkönyvtár
 
 Whisper
 
@@ -2384,10 +2384,10 @@ Szükséges RAM és lehetőség szerint GPU.
 
 Milyen funkciókat támogat: streaming, időbélyeg, diarizáció stb.
 
-A letöltés közvetlenül a gyártó vagy a hivatalos modellrepository szerveréről történne. A Voice Archive csak a katalógus metaadatait tartaná nyilván.
+A letöltés közvetlenül a gyártó vagy a hivatalos modellrepository szerveréről történne. A Voice Trace csak a katalógus metaadatait tartaná nyilván.
 
 3. Egyéni modellek hozzáadása
-   Ez a része különösen fontos, mert nem szeretném, hogy a Voice Archive csak az általunk előre kiválasztott modelleket tudja használni.
+   Ez a része különösen fontos, mert nem szeretném, hogy a Voice Trace csak az általunk előre kiválasztott modelleket tudja használni.
 
 Viszont itt két szintet különböztetnék meg.
 
@@ -2470,7 +2470,7 @@ Ezért a mondatonkénti időbélyegek követelményét nem szabad egyetlen API k
 5. Az egységes STT-interfész
    Ezt tartom a teljes rendszer legfontosabb technikai elemének.
 
-Voice Archive
+Voice Trace
 
 Közös felület és átiratkezelés
 
@@ -2608,10 +2608,10 @@ Az én szakmai javaslatom: Whisper legyen az első offline referenciaimplementá
 
 
 
-Voice Archive STT döntések: katalógus: Hivatalos modellek automatikus katalógusa, és saját modell hozzáadása. Egyéni modellek: Támogatott futtatókörnyezetek modellfájljai, plusz később egyedi adapterek. Alapértelmezett motor: A felhasználó válassza ki az alapértelmezett motort. Hiba esetén: Automatikus váltás csak külön engedéllyel. Ezeket rögzítsük a követelmények között.
-Rögzítettem. Ezek a Voice Archive STT-rendszerének alapvető architekturális követelményei lesznek.
+Voice Trace STT döntések: katalógus: Hivatalos modellek automatikus katalógusa, és saját modell hozzáadása. Egyéni modellek: Támogatott futtatókörnyezetek modellfájljai, plusz később egyedi adapterek. Alapértelmezett motor: A felhasználó válassza ki az alapértelmezett motort. Hiba esetén: Automatikus váltás csak külön engedéllyel. Ezeket rögzítsük a követelmények között.
+Rögzítettem. Ezek a Voice Trace STT-rendszerének alapvető architekturális követelményei lesznek.
 
-Voice Archive – STT követelmények v0.5
+Voice Trace – STT követelmények v0.5
 4 döntés rögzítve
 
 1. Modellkatalógus

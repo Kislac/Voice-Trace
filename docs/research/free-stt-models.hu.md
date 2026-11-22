@@ -1,13 +1,13 @@
 # Ingyenes, magyar nyelvet támogató STT-modellek
 
 **Utolsó ellenőrzés:** 2026-11-21  
-**Cél:** letölthető, helyben futtatható beszédfelismerő modellek áttekintése a Voice Archive PC-s változatához.
+**Cél:** letölthető, helyben futtatható beszédfelismerő modellek áttekintése a Voice Trace PC-s változatához.
 
 ## Rövid eredmény
 
 A PC-s első referencia-próbához a Whisper és a Parakeet TDT v3 a legkézzelfoghatóbb jelölt. A Qwen3-ASR szintén támogatja a magyart, de a teljesítmény- és integrációs igényét külön kell mérni. Egyik modellről sem állítható mérés nélkül, hogy minden magyar felvételen ez adja a legjobb eredményt.
 
-Az „ingyenes” itt azt jelenti, hogy a modellletöltés és a helyi futtatás nem használatalapú API-díjas. A modell, a futtatókörnyezet és a Voice Archive későbbi terjesztése külön licencfeltételek alá eshet. A licencet minden konkrét modellverziónál ellenőrizni kell.
+Az „ingyenes” itt azt jelenti, hogy a modellletöltés és a helyi futtatás nem használatalapú API-díjas. A modell, a futtatókörnyezet és a Voice Trace későbbi terjesztése külön licencfeltételek alá eshet. A licencet minden konkrét modellverziónál ellenőrizni kell.
 
 ## Modellek
 
@@ -61,4 +61,4 @@ Ez vizsgálati javaslat, nem végleges modellválasztás.
 
 ## Következtetés
 
-A Voice Archive első PC-s prototípusához a Whisper multilingual + `whisper.cpp` páros adja a legkisebb integrációs kockázatot. Ez csak kiinduló technikai javaslat: a végső alapértelmezett modell kiválasztása előtt ugyanazon magyar/angol hangmintákon kell összevetni a Whisper, Parakeet és Qwen3-ASR eredményeit. A felhasználó által választható modellkatalógus maradjon a cél, ne egyetlen modellre épüljön a közös STT-réteg.
+A Voice Trace első PC-s prototípusához a Whisper multilingual + `whisper.cpp` páros adja a legkisebb integrációs kockázatot. Ez csak kiinduló technikai javaslat: a végső alapértelmezett modell kiválasztása előtt ugyanazon magyar/angol hangmintákon kell összevetni a Whisper, Parakeet és Qwen3-ASR eredményeit. A felhasználó által választható modellkatalógus maradjon a cél, ne egyetlen modellre épüljön a közös STT-réteg.
