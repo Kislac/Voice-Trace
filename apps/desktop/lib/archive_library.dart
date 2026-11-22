@@ -39,7 +39,7 @@ class ArchiveLibrary {
     try {
       final version =
           database.select('PRAGMA user_version').first.values.first as int;
-      if (version > 2) {
+      if (version > 3) {
         throw StateError('Unsupported archive database version: $version');
       }
       database.execute('PRAGMA foreign_keys = ON');
@@ -64,6 +64,11 @@ class ArchiveLibrary {
           .toSet();
       database.execute('BEGIN IMMEDIATE');
       try {
+        database.execute('''
+          CREATE TABLE IF NOT EXISTS individual_files (
+            path TEXT PRIMARY KEY NOT NULL
+          )
+        ''');
         if (!columns.contains('selected_language')) {
           database.execute(
             'ALTER TABLE transcripts ADD COLUMN selected_language TEXT',
@@ -74,7 +79,7 @@ class ArchiveLibrary {
             'ALTER TABLE transcripts ADD COLUMN detected_language TEXT',
           );
         }
-        database.execute('PRAGMA user_version = 2');
+        database.execute('PRAGMA user_version = 3');
         database.execute('COMMIT');
       } catch (_) {
         database.execute('ROLLBACK');
@@ -108,6 +113,31 @@ class ArchiveLibrary {
       _database.execute('ROLLBACK');
       rethrow;
     }
+  }
+
+  Future<List<String>> loadIndividualFiles() async => _database
+      .select('SELECT path FROM individual_files ORDER BY path')
+      .map((row) => row['path'] as String)
+      .toList();
+
+  Future<void> addIndividualFiles(Iterable<String> paths) async {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      for (final path in paths.toSet()) {
+        _database.execute(
+          'INSERT OR IGNORE INTO individual_files (path) VALUES (?)',
+          [path],
+        );
+      }
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  Future<void> removeIndividualFile(String path) async {
+    _database.execute('DELETE FROM individual_files WHERE path = ?', [path]);
   }
 
   Future<void> saveTranscript({

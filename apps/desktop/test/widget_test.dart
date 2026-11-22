@@ -3,6 +3,8 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:voice_trace/archive_library.dart';
 import 'package:voice_trace/l10n/app_localizations.dart';
 import 'package:voice_trace/language_dropdown.dart';
 import 'package:voice_trace/main.dart';
@@ -11,6 +13,80 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets(
+    'browses persisted folders and individual files without duplicates',
+    (tester) async {
+      late Directory temporary;
+      late Directory archiveDir;
+      await tester.runAsync(() async {
+        temporary = await Directory.systemTemp.createTemp('voice_trace_ui_');
+        final root = await Directory(p.join(temporary.path, 'recordings'))
+            .create();
+        final child = await Directory(p.join(root.path, 'child')).create();
+        final singleFolder = await Directory(
+          p.join(temporary.path, 'individual'),
+        ).create();
+        final rootAudio = File(p.join(root.path, 'root.wav'));
+        final childAudio = File(p.join(child.path, 'nested.wav'));
+        final singleAudio = File(p.join(singleFolder.path, 'chosen.wav'));
+        final excludedAudio = File(p.join(singleFolder.path, 'excluded.wav'));
+        for (final file in [
+          rootAudio,
+          childAudio,
+          singleAudio,
+          excludedAudio,
+        ]) {
+          await file.writeAsString('audio');
+        }
+        archiveDir = Directory(p.join(temporary.path, 'archive'));
+        final archive = await ArchiveLibrary.open(archiveDir);
+        await archive.saveFolders([root.path, child.path]);
+        await archive.addIndividualFiles([rootAudio.path, singleAudio.path]);
+        await archive.close();
+      });
+      addTearDown(() => temporary.delete(recursive: true));
+
+      await tester.pumpWidget(
+        VoiceTraceApp(
+          archiveDirectory: archiveDir,
+          supportDirectory: temporary,
+        ),
+      );
+      for (
+        var i = 0;
+        i < 50 && find.text('recordings').evaluate().isEmpty;
+        i++
+      ) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+      expect(find.text('recordings'), findsOneWidget);
+      expect(find.text('root.wav'), findsOneWidget);
+      expect(find.text('nested.wav'), findsOneWidget);
+      expect(find.text('chosen.wav'), findsOneWidget);
+      expect(find.text('excluded.wav'), findsNothing);
+      await tester.tap(find.text('recordings'));
+      await tester.pump();
+      expect(find.text('root.wav'), findsOneWidget);
+      expect(find.text('nested.wav'), findsNothing);
+      expect(find.text('chosen.wav'), findsNothing);
+      await tester.tap(find.text('Show files in subfolders'));
+      await tester.pump();
+      expect(find.text('nested.wav'), findsOneWidget);
+      expect(find.text('child'), findsOneWidget);
+      await tester.tap(find.text('Audio library').first);
+      await tester.pump();
+      expect(find.text('chosen.wav'), findsOneWidget);
+      await tester.tap(find.text('Add'));
+      await tester.pumpAndSettle();
+      expect(find.text('Import audio'), findsOneWidget);
+      expect(find.text('Add folder'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'default language dialog confirms changes and supports cancellation',
     (tester) async {

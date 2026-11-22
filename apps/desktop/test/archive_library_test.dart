@@ -5,6 +5,51 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:voice_trace/archive_library.dart';
 
 void main() {
+  test(
+    'persists individual files independently from folders and transcripts',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_files_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final library = await ArchiveLibrary.open(directory);
+      await library.saveFolders([r'C:\Recordings']);
+      await library.addIndividualFiles([
+        r'C:\Recordings\one.wav',
+        r'C:\Other\two.wav',
+      ]);
+      await library.addIndividualFiles([r'C:\Other\two.wav']);
+      await library.saveTranscript(
+        audioPath: r'C:\Other\two.wav',
+        engine: 'test',
+        model: 'test',
+        text: 'preserved',
+      );
+      await library.close();
+
+      final reopened = await ArchiveLibrary.open(directory);
+      try {
+        expect(await reopened.loadIndividualFiles(), [
+          r'C:\Other\two.wav',
+          r'C:\Recordings\one.wav',
+        ]);
+        await reopened.saveFolders([]);
+        expect(await reopened.loadIndividualFiles(), hasLength(2));
+        await reopened.removeIndividualFile(r'C:\Other\two.wav');
+        expect(await reopened.loadIndividualFiles(), [
+          r'C:\Recordings\one.wav',
+        ]);
+        expect(
+          (await reopened.loadTranscriptsFor(r'C:\Other\two.wav'))
+              .single['text'],
+          'preserved',
+        );
+      } finally {
+        await reopened.close();
+      }
+    },
+  );
+
   test('migrates existing transcripts and stores language metadata', () async {
     final directory = await Directory.systemTemp.createTemp(
       'voice_trace_migration_',
