@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:voice_trace/l10n/app_localizations.dart';
@@ -239,8 +240,47 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Version'), findsOneWidget);
+    expect(find.text('Kis László'), findsOneWidget);
+    expect(find.text('https://github.com/Kislac/Voice-Trace'), findsOneWidget);
     expect(find.text('0.1.0'), findsOneWidget);
     expect(find.text('Branch'), findsOneWidget);
+  });
+
+  testWidgets('opens the repository and reports launch failures', (
+    tester,
+  ) async {
+    const channel = MethodChannel('plugins.flutter.io/url_launcher');
+    String? launchedUrl;
+    var launchSucceeds = true;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (call) async {
+          if (call.method != 'launch') return null;
+          launchedUrl = (call.arguments as Map)['url'] as String;
+          return launchSucceeds;
+        });
+    addTearDown(
+      () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null),
+    );
+
+    await tester.pumpWidget(const VoiceTraceApp(initializeStorage: false));
+    await tester.tap(find.text('About'));
+    await tester.pumpAndSettle();
+    final link = find.widgetWithText(
+      TextButton,
+      'https://github.com/Kislac/Voice-Trace',
+    );
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(launchedUrl, 'https://github.com/Kislac/Voice-Trace');
+
+    launchSucceeds = false;
+    await tester.tap(link);
+    await tester.pumpAndSettle();
+    expect(
+      find.text('Could not open the repository in a browser.'),
+      findsOneWidget,
+    );
   });
 
   testWidgets('changes language and theme without losing the library state', (

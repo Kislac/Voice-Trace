@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'app_build_info.dart';
 import 'archive_library.dart';
@@ -1356,6 +1357,36 @@ class _TopBar extends StatelessWidget {
 class _VoiceTraceAboutDialog extends StatelessWidget {
   const _VoiceTraceAboutDialog();
 
+  static const _repositoryUrl = 'https://github.com/Kislac/Voice-Trace';
+
+  Future<void> _openRepository(BuildContext context) async {
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.parse(_repositoryUrl),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && context.mounted) {
+      final strings = AppLocalizations.of(context)!;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(strings.repository),
+          content: Text(strings.repositoryOpenFailed),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(strings.close),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
@@ -1364,6 +1395,12 @@ class _VoiceTraceAboutDialog extends StatelessWidget {
       content: SingleChildScrollView(
         child: ListBody(
           children: [
+            _AboutValue(label: strings.developer, value: 'Kis László'),
+            _AboutValue(
+              label: strings.repository,
+              value: _repositoryUrl,
+              onPressed: () => _openRepository(context),
+            ),
             _AboutValue(label: strings.version, value: appVersion),
             _AboutValue(label: strings.channel, value: appChannel),
             _AboutValue(label: strings.build, value: appBuild),
@@ -1384,10 +1421,11 @@ class _VoiceTraceAboutDialog extends StatelessWidget {
 }
 
 class _AboutValue extends StatelessWidget {
-  const _AboutValue({required this.label, required this.value});
+  const _AboutValue({required this.label, required this.value, this.onPressed});
 
   final String label;
   final String value;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -1403,7 +1441,24 @@ class _AboutValue extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
-          Expanded(child: SelectableText(value)),
+          Expanded(
+            child: onPressed == null
+                ? SelectableText(value)
+                : TextButton(
+                    onPressed: onPressed,
+                    style: TextButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      padding: EdgeInsets.zero,
+                      minimumSize: Size.zero,
+                    ),
+                    child: Text(
+                      value,
+                      style: const TextStyle(
+                        decoration: TextDecoration.underline,
+                      ),
+                    ),
+                  ),
+          ),
         ],
       ),
     );
