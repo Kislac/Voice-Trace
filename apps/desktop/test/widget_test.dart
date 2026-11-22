@@ -9,10 +9,89 @@ import 'package:voice_trace/l10n/app_localizations.dart';
 import 'package:voice_trace/language_dropdown.dart';
 import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
+import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('shows legacy text and timed segments in transcript versions', (
+    tester,
+  ) async {
+    late Directory temporary;
+    late Directory archiveDir;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp(
+        'voice_trace_timed_ui_',
+      );
+      archiveDir = Directory(p.join(temporary.path, 'archive'));
+      final audio = File(p.join(temporary.path, 'sample.wav'));
+      await audio.writeAsString('audio');
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.addIndividualFiles([audio.path]);
+      await archive.saveTranscript(
+        audioPath: audio.path,
+        engine: 'legacy',
+        model: 'old',
+        text: 'old text',
+      );
+      await archive.saveTranscript(
+        audioPath: audio.path,
+        engine: 'timed',
+        model: 'new',
+        text: 'full text',
+        segments: const [
+          TranscriptSegment(startMs: 1200, endMs: 3450, text: 'segment text'),
+        ],
+      );
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(archiveDirectory: archiveDir, supportDirectory: temporary),
+    );
+    for (
+      var i = 0;
+      i < 50 && find.byTooltip('Transcript available').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    await tester.tap(find.byTooltip('Transcript available'));
+    for (
+      var i = 0;
+      i < 50 && find.text('timed / new').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('timed / new'));
+    await tester.pumpAndSettle();
+    expect(find.text('00:00:01.200 – 00:00:03.450'), findsOneWidget);
+    expect(
+      find.text(
+        'Timestamps indicate model segments, not necessarily sentences.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('legacy / old'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text('No segment timing is available for this transcript.'),
+      findsOneWidget,
+    );
+    expect(find.text('old text'), findsOneWidget);
+  });
+
   testWidgets('restores an interrupted queue without starting it', (
     tester,
   ) async {

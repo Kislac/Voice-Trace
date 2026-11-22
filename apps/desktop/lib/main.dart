@@ -19,6 +19,7 @@ import 'model_dialog.dart';
 import 'runtime_manager.dart';
 import 'transcription.dart';
 import 'transcription_queue.dart';
+import 'transcript_segment.dart';
 import 'whisper_languages.dart';
 import 'whisper_models.dart';
 
@@ -534,7 +535,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         ffmpeg: runtimePaths.ffmpeg,
       );
       String? detectedLanguage;
-      final text = await engine.transcribe(
+      final result = await engine.transcribe(
         audioPath: recording.path,
         modelPath: modelStore.fileFor(model).path,
         language: selectedLanguage,
@@ -547,7 +548,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         audioPath: recording.path,
         engine: engine.id,
         model: model.id,
-        text: text,
+        text: result.text,
+        segments: result.segments,
         selectedLanguage: selectedLanguage,
         detectedLanguage: detectedLanguage,
       );
@@ -576,7 +578,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  SelectableText(text),
+                  _TranscriptContent(
+                    text: result.text,
+                    segments: result.segments,
+                  ),
                 ],
               ),
             ),
@@ -654,8 +659,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                             children: [
                               Padding(
                                 padding: const EdgeInsets.all(12),
-                                child: SelectableText(
-                                  transcript['text'] as String,
+                                child: _TranscriptContent(
+                                  text: transcript['text'] as String,
+                                  segments:
+                                      transcript['segments']
+                                          as List<TranscriptSegment>,
                                 ),
                               ),
                             ],
@@ -898,7 +906,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             ffmpeg: paths.ffmpeg,
           );
           String? detected;
-          final text = await engine.transcribe(
+          final result = await engine.transcribe(
             audioPath: job.audioPath,
             modelPath: modelStore.fileFor(model.first).path,
             language: job.language,
@@ -912,7 +920,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           );
           return QueueTranscriptionResult(
             engine: engine.id,
-            text: text,
+            text: result.text,
+            segments: result.segments,
             detectedLanguage: detected,
           );
         },
@@ -1414,6 +1423,65 @@ class ImportedAudio {
   final String extension;
   final int sizeBytes;
   final DateTime importedAt;
+}
+
+String _segmentTime(int milliseconds) {
+  final duration = Duration(milliseconds: milliseconds);
+  final hours = duration.inHours.toString().padLeft(2, '0');
+  final minutes = (duration.inMinutes % 60).toString().padLeft(2, '0');
+  final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
+  final millis = (milliseconds % 1000).toString().padLeft(3, '0');
+  return '$hours:$minutes:$seconds.$millis';
+}
+
+class _TranscriptContent extends StatelessWidget {
+  const _TranscriptContent({required this.text, required this.segments});
+
+  final String text;
+  final List<TranscriptSegment> segments;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (segments.isEmpty) ...[
+          Text(
+            strings.noTranscriptTiming,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          SelectableText(text),
+        ] else ...[
+          Text(
+            strings.segmentTimingNote,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(strings.fullTranscript),
+            children: [SelectableText(text)],
+          ),
+          const SizedBox(height: 8),
+          for (final segment in segments)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_segmentTime(segment.startMs)} – ${_segmentTime(segment.endMs)}',
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  SelectableText(segment.text.trim()),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 }
 
 String transcriptLanguageLabel(

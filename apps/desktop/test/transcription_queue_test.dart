@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:voice_trace/archive_library.dart';
 import 'package:voice_trace/transcription_queue.dart';
+import 'package:voice_trace/transcript_segment.dart';
 
 void main() {
   test('continues after errors and persists completed versions', () async {
@@ -38,6 +39,9 @@ void main() {
             engine: 'fake',
             text: job.audioPath,
             detectedLanguage: 'hu',
+            segments: const [
+              TranscriptSegment(startMs: 12, endMs: 345, text: 'segment'),
+            ],
           );
         },
       ).run();
@@ -55,6 +59,10 @@ void main() {
             .single['detectedLanguage'],
         'hu',
       );
+      final saved = (await archive.loadTranscriptsFor('two.wav')).single;
+      final segments = saved['segments'] as List<TranscriptSegment>;
+      expect(segments.single.startMs, 12);
+      expect(segments.single.endMs, 345);
     } finally {
       await archive.close();
     }
@@ -146,6 +154,44 @@ void main() {
       await archive.close();
     }
   });
+
+  test(
+    'invalid segment rolls back job completion and its transcript',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_segment_job_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final archive = await ArchiveLibrary.open(directory);
+      try {
+        await archive.enqueueTranscriptions(
+          audioPaths: ['one.wav'],
+          model: 'tiny',
+          language: 'auto',
+        );
+        final job = (await archive.loadTranscriptionJobs()).single;
+        await archive.startTranscriptionJob(job.id);
+        await expectLater(
+          archive.completeTranscriptionJob(
+            id: job.id,
+            engine: 'fake',
+            text: 'result',
+            segments: const [
+              TranscriptSegment(startMs: 200, endMs: 100, text: 'bad'),
+            ],
+          ),
+          throwsArgumentError,
+        );
+        expect(await archive.loadTranscriptsFor('one.wav'), isEmpty);
+        expect(
+          (await archive.loadTranscriptionJobs()).single.status,
+          TranscriptionJobStatus.running,
+        );
+      } finally {
+        await archive.close();
+      }
+    },
+  );
 
   test(
     'pause stops after the active file and leaves later files waiting',

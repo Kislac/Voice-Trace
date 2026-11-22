@@ -28,11 +28,11 @@ On Windows x64, the app automatically downloads the pinned CPU-only whisper.cpp 
 
 1. Select **Models**, optionally filter by language, and select a model to inspect its supported languages. Download a model and click **Use model**. **Download all** downloads missing models sequentially after confirmation. Downloaded models can be removed individually.
 2. Use the button next to the model selector to open the default speech language dialog and confirm a language. Use **Add** to choose audio files or a folder, then use **Transcribe**. The dialog starts with the default model and language but allows either to be changed for that recording. Search for a spoken language by its English or native name, or choose automatic detection. The runtime converts audio to a temporary WAV and runs locally.
-3. Use **View transcripts** on a recording to reopen saved transcript versions. Each version records the engine, model and language selection. With automatic detection, the detected language is saved when the runtime reports it; otherwise it is shown as unavailable. Older transcripts without language information are shown as unknown.
+3. Use **View transcripts** on a recording to reopen saved transcript versions. Each version records the engine, model and language selection. New Whisper transcriptions also store and display segment start/end times; segments do not necessarily correspond to sentences. The original full transcript remains available in each timed version. With automatic detection, the detected language is saved when the runtime reports it; otherwise it is shown as unavailable. Older transcripts without language information are shown as unknown; older versions without timing remain readable without invented timestamps.
 
 Models are downloaded from the source recommended by whisper.cpp and verified against its published SHA-1 checksums. The default model and speech language are remembered; per-recording choices do not change them. If a chosen model does not support the previous language, automatic detection is selected and a message is shown. Recordings with saved transcripts have a checked document icon; Whisper reports percentage progress during transcription, while audio conversion has an indeterminate indicator.
 
-**Settings > Offline tools** allows overriding either executable or restoring automatic management. The custom Whisper executable must be compatible with the whisper.cpp CLI arguments; arbitrary STT engines are not yet supported. An existing valid `whisper-runtime.txt` selection is retained as a custom override. User-selected executables are never deleted.
+**Settings > Offline tools** allows overriding either executable or restoring automatic management. The custom Whisper executable must support the whisper.cpp CLI arguments and produce both text and JSON segment output (`-otxt` and `-oj`); arbitrary STT engines are not yet supported. Missing or invalid segment output is reported as an error rather than saving fabricated timestamps. An existing valid `whisper-runtime.txt` selection is retained as a custom override. User-selected executables are never deleted.
 
 The managed Whisper package is [whisper.cpp b5454](https://github.com/ggml-org/whisper.cpp/releases/tag/b5454), corresponding to v1.9.5 (MIT). The managed FFmpeg package is [Gyan.dev 9.0.2 essentials](https://www.gyan.dev/ffmpeg/builds/), a GPLv3 build downloaded directly from its publisher. Distribution of FFmpeg binaries requires separate license compliance review; the binary is not committed to this repository. Versions are updated deliberately with the application, not automatically to an untested latest release.
 
@@ -46,7 +46,7 @@ Select one or more files using the checkboxes, then choose **Transcribe selected
 
 **Processing queue** shows per-file state, progress when available, and errors. A failed file does not prevent later files from running. **Pause after current file** leaves remaining jobs waiting. The queue survives an app restart, but does not resume automatically; select **Resume queue** to continue. An interrupted file starts again, while completed jobs are not repeated. Resume an existing unfinished queue before starting another batch. Originals and prior transcript versions are preserved.
 
-Audio playback and waveform, timed transcripts, and transcript export are not yet implemented. Existing transcripts contain plain text, not playback timestamps. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
+Audio playback and waveform, playback synchronization, sentence-level alignment, and transcript export are not yet implemented. FFmpeg requires temporary disk space for the converted WAV. The current runtime uses CPU; memory and disk usage can be substantial for larger models.
 
 ## VS Code tasks
 
@@ -66,3 +66,5 @@ flutter build windows
 ```
 
 For an opt-in end-to-end test that downloads the tiny model and transcribes the public whisper.cpp sample, set `WHISPER_TEST_ROOT` to the built whisper.cpp source directory and run `flutter test test/transcription_test.dart`. This test requires internet for the model download, FFmpeg on `PATH`, and the compiled runtime.
+
+To run the timestamp integration test with existing local tools and a sample, set `VOICE_TRACE_TEST_WHISPER`, `VOICE_TRACE_TEST_FFMPEG`, `VOICE_TRACE_TEST_MODEL`, and `VOICE_TRACE_TEST_SAMPLE` to the respective executable, model, and audio file paths, then run `flutter test test/transcription_test.dart`. This test does not download tools or models.

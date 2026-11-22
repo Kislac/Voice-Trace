@@ -513,8 +513,9 @@ cél a Windows; a közös működés ne zárja ki a későbbi platformokat.
 -   A régi, időzítés nélküli átiratok olvashatók és exportálhatók
     maradjanak; nem szabad hozzájuk kitalált időbélyeget rendelni.
     Időzítésükhöz újrafeldolgozás vagy külön illesztés szükséges.
-    A jelenlegi megvalósítás egyszerű szöveget és létrehozási időt
-    ment, lejátszási időbélyegeket nem.
+    A jelenlegi Whisper-megvalósítás az új átírásokhoz
+    szegmensidőzítést is ment; a korábbi, csak szöveges verziók nem
+    kapnak visszamenőleg időbélyeget.
 
 #### Átiratok exportja
 

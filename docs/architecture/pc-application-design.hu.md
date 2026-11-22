@@ -88,8 +88,8 @@ A platformkötött kód a capability-adapterek platformváltozataiba kerüljön.
 ### Jelenlegi állapot és tervezési következmények
 
 - A SQLite-katalógus mappa- és egyedi fájlhivatkozásokat, átiratverziókat és kötegelt átírási feladatokat tartalmaz. Az alkalmazás a teljes mappákat rekurzívan és időszakosan újraolvassa, az egyedi fájlok szülőmappáinak más fájljait nem veszi fel automatikusan.
-- A jelenlegi Whisper-adapter egyszerű szöveget ad vissza; az átirat létrehozási ideje nem lejátszási időbélyeg. A jelenlegi adatmodell nem tárol időzített szegmenseket.
-- A fájlböngésző, a többes kijelölés és a tartós, soros kötegelt átírás első változata elkészült. A lejátszó és hullámforma, az időzített átirat és az átiratexport még megvalósítandó. A modellfüggetlen STT-szerződésnek a tényleges képességeket és az időzítés hiányát is ki kell tudnia fejezni.
+- A Whisper-adapter az egyszerű szöveg mellett a modell JSON-kimenetéből szegmensenkénti kezdő- és végidőt ment. Ezek a hanghoz viszonyított ezredmásodpercek; a régi, időzítés nélküli átiratok megmaradnak. A létrehozási idő továbbra sem lejátszási időbélyeg.
+- A fájlböngésző, a többes kijelölés, a tartós soros kötegelt átírás és a szegmensidők tárolásának első változata elkészült. A lejátszó és hullámforma, a lejátszással szinkronizált szöveg és az átiratexport még megvalósítandó. A mondatszintű követelmény teljesülése nem igazolt. A modellfüggetlen STT-szerződés képességleírása még kidolgozandó.
 - A mappa- és egyedifájl-hivatkozásokat, a sor állapotait és az átiratverzióhoz tartozó opcionális szegmenseket a helyi katalógus tartósan kezelje. A séma migrációja őrizze meg a régi szöveges verziókat; az időzítés nélküli állapot maradjon megkülönböztethető.
 - A sor feladatának sikeres lezárása és az új átirat mentése összehangoltan történjen, hogy megszakítás után se vesszen el az eredmény, és a folytatás ne készítsen belőle újabb, nem kért verziót.
 - Az átfedő gyökerek és egyedi fájlok ugyanarra a felvételre mutathatnak; a tagságot és az azonosságot külön kell kezelni. A platformfüggő útvonal-azonosság, linkek és csatolási pontok szabályait ellenőrizni kell; ciklusos bejárás nem megengedett.

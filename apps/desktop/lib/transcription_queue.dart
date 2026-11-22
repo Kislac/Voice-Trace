@@ -1,15 +1,18 @@
 import 'archive_library.dart';
+import 'transcript_segment.dart';
 
 class QueueTranscriptionResult {
   const QueueTranscriptionResult({
     required this.engine,
     required this.text,
     this.detectedLanguage,
+    this.segments = const [],
   });
 
   final String engine;
   final String text;
   final String? detectedLanguage;
+  final List<TranscriptSegment> segments;
 }
 
 class TranscriptionQueue {
@@ -51,6 +54,7 @@ class TranscriptionQueue {
         engine: result.engine,
         text: result.text,
         detectedLanguage: result.detectedLanguage,
+        segments: result.segments,
       );
       await onChanged();
     }
