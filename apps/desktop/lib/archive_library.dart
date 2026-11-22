@@ -37,6 +37,11 @@ class ArchiveLibrary {
         '${directory.path}${Platform.pathSeparator}$databaseName';
     final database = sqlite3.open(databasePath);
     try {
+      final version =
+          database.select('PRAGMA user_version').first.values.first as int;
+      if (version > 2) {
+        throw StateError('Unsupported archive database version: $version');
+      }
       database.execute('PRAGMA foreign_keys = ON');
       database.execute('''
         CREATE TABLE IF NOT EXISTS folders (
@@ -53,11 +58,32 @@ class ArchiveLibrary {
           text TEXT NOT NULL
         )
       ''');
+      final columns = database
+          .select('PRAGMA table_info(transcripts)')
+          .map((row) => row['name'] as String)
+          .toSet();
+      database.execute('BEGIN IMMEDIATE');
+      try {
+        if (!columns.contains('selected_language')) {
+          database.execute(
+            'ALTER TABLE transcripts ADD COLUMN selected_language TEXT',
+          );
+        }
+        if (!columns.contains('detected_language')) {
+          database.execute(
+            'ALTER TABLE transcripts ADD COLUMN detected_language TEXT',
+          );
+        }
+        database.execute('PRAGMA user_version = 2');
+        database.execute('COMMIT');
+      } catch (_) {
+        database.execute('ROLLBACK');
+        rethrow;
+      }
       database.execute('''
         CREATE INDEX IF NOT EXISTS transcripts_audio_path_idx
         ON transcripts(audio_path, created_at)
       ''');
-      database.execute('PRAGMA user_version = 1');
       return ArchiveLibrary._(directory, database);
     } catch (_) {
       database.close();
@@ -89,15 +115,19 @@ class ArchiveLibrary {
     required String engine,
     required String model,
     required String text,
+    String? selectedLanguage,
+    String? detectedLanguage,
   }) async {
     _database.execute(
-      'INSERT INTO transcripts (audio_path, engine, model, created_at, text) VALUES (?, ?, ?, ?, ?)',
+      'INSERT INTO transcripts (audio_path, engine, model, created_at, text, selected_language, detected_language) VALUES (?, ?, ?, ?, ?, ?, ?)',
       [
         audioPath,
         engine,
         model,
         DateTime.now().toUtc().toIso8601String(),
         text,
+        selectedLanguage,
+        detectedLanguage,
       ],
     );
   }
@@ -107,13 +137,19 @@ class ArchiveLibrary {
   ) async {
     return _database
         .select(
-          'SELECT audio_path AS audioPath, engine, model, created_at AS createdAt, text '
+          'SELECT audio_path AS audioPath, engine, model, created_at AS createdAt, text, '
+          'selected_language AS selectedLanguage, detected_language AS detectedLanguage '
           'FROM transcripts WHERE audio_path = ? ORDER BY created_at DESC, id DESC',
           [audioPath],
         )
         .map((row) => Map<String, dynamic>.from(row))
         .toList();
   }
+
+  Future<Set<String>> transcriptPaths() async => _database
+      .select('SELECT DISTINCT audio_path FROM transcripts')
+      .map((row) => row['audio_path'] as String)
+      .toSet();
 
   Future<void> close() async => _database.close();
 }
@@ -128,11 +164,15 @@ class TranscriptStore {
     required String engine,
     required String model,
     required String text,
+    String? selectedLanguage,
+    String? detectedLanguage,
   }) => library.saveTranscript(
     audioPath: audioPath,
     engine: engine,
     model: model,
     text: text,
+    selectedLanguage: selectedLanguage,
+    detectedLanguage: detectedLanguage,
   );
 
   Future<List<Map<String, dynamic>>> loadFor(String audioPath) =>

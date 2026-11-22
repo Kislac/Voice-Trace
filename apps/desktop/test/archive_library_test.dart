@@ -1,9 +1,47 @@
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:sqlite3/sqlite3.dart';
 import 'package:voice_trace/archive_library.dart';
 
 void main() {
+  test('migrates existing transcripts and stores language metadata', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_migration_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final database = sqlite3.open(
+      '${directory.path}/${ArchiveLibrary.databaseName}',
+    );
+    database.execute(
+      'CREATE TABLE transcripts (id INTEGER PRIMARY KEY AUTOINCREMENT, audio_path TEXT NOT NULL, engine TEXT NOT NULL, model TEXT NOT NULL, created_at TEXT NOT NULL, text TEXT NOT NULL)',
+    );
+    database.execute(
+      "INSERT INTO transcripts (audio_path, engine, model, created_at, text) VALUES ('old.wav', 'whisper.cpp', 'tiny', '2026-01-01', 'old text')",
+    );
+    database.execute('PRAGMA user_version = 1');
+    database.close();
+    final library = await ArchiveLibrary.open(directory);
+    try {
+      final old = (await library.loadTranscriptsFor('old.wav')).single;
+      expect(old['text'], 'old text');
+      expect(old['selectedLanguage'], isNull);
+      expect(old['detectedLanguage'], isNull);
+      await library.saveTranscript(
+        audioPath: 'new.wav',
+        engine: 'whisper.cpp',
+        model: 'tiny',
+        text: 'new text',
+        selectedLanguage: 'auto',
+        detectedLanguage: 'hu',
+      );
+      final saved = (await library.loadTranscriptsFor('new.wav')).single;
+      expect(saved['selectedLanguage'], 'auto');
+      expect(saved['detectedLanguage'], 'hu');
+    } finally {
+      await library.close();
+    }
+  });
   test('uses the Voice Trace directory in the user home', () {
     final home = Platform.isWindows
         ? Platform.environment['USERPROFILE']

@@ -8,8 +8,16 @@ A **Beállítások** menüben világos vagy sötét téma, illetve angol vagy ma
 
 A fordítások módosítása után a tesztek előtt futtasd a `flutter gen-l10n` parancsot.
 
-A **Models** ablakban a Whisper tiny, base, small, medium és large-v3 modell letölthető és kiválasztható. Windows alatt az app induláskor létrehozza a `%USERPROFILE%\Voice Trace` mappát; a `VoiceTrace.sqlite` tárolja a mappahivatkozásokat és az átiratverziókat, a modellek pedig a `Models` almappába kerülnek. A futtató kiválasztása továbbra is az alkalmazásadat-könyvtárban marad, maga a kiválasztott `whisper-cli.exe` pedig a saját helyén. Az **Open library** gomb közvetlenül megnyitja az archívumkönyvtárat. Más platformokon a modellek és a futtató kiválasztása is az alkalmazásadat-könyvtárba kerül.
+A **Modellek** ablakban a Whisper tiny, base, small, medium és large-v3 modell egyenként vagy az **Összes letöltése** gombbal letölthető, kiválasztható és eltávolítható. A lista nyelv szerint szűrhető, a modellre kattintva a támogatott nyelvek láthatók. A nyelv angol vagy saját nyelvű nevére lehet keresni. A kiválasztást az alkalmazás megjegyzi. Windows x64 alatt az első letöltéskor vagy modellhasználatkor a whisper.cpp és az FFmpeg automatikusan letöltődik és települ; ehhez internet szükséges, az átírás ezután offline működik. Az FFmpeg letöltése körülbelül 109 MiB. A futtatócsomagokat az app rögzített SHA-256 összeggel ellenőrzi.
 
-A Voice Trace saját adatbázissal és alkalmazásadat-könyvtárral indul. A korábbi verziók adatait nem importálja.
+A modellválasztó melletti gomb párbeszédablakában megadható és megerősíthető az alapértelmezett beszédnyelv; kezdetben az automatikus felismerés van kiválasztva. Átírás indításakor az alapértelmezett modell és nyelv jelenik meg, de mindkettő külön módosítható az adott felvételhez anélkül, hogy az alapértelmezés megváltozna. A modell vagy nyelv alapértelmezése újraindítás után is megmarad. Ha a kiválasztott modell nem támogatja a korábbi nyelvet, az alkalmazás jelzéssel automatikus felismerésre vált.
+
+Az új átiratoknál a választott nyelv vagy az automatikus mód és a futtató által felismert nyelv is megjelenik. Ha a futtató nem közöl felismerést, a nyelv nem érhető el. A korábbi, nyelvi adat nélküli átiratok nyelve ismeretlenként látható.
+
+A **Beállítások > Offline eszközök** alatt másik, whisper.cpp CLI-vel kompatibilis futtató és másik FFmpeg is kiválasztható, illetve visszaállítható az automatikus kezelés. A korábban beállított érvényes Whisper-útvonal megmarad. A kézzel kiválasztott futtatható fájlokat az alkalmazás nem törli. Más STT-motor integrációja még nem támogatott.
+
+Windows alatt az app induláskor létrehozza a `%USERPROFILE%\Voice Trace` mappát; a `VoiceTrace.sqlite` tárolja a mappahivatkozásokat és az átiratverziókat, a modellek pedig a `Models` almappába kerülnek. A futtatók és a beállításaik az alkalmazásadat-könyvtárban vannak. Az átirattal rendelkező felvételeket pipás dokumentumikon jelzi, a Whisper feldolgozása közben százalékos állapot látható. Az **Open library** gomb közvetlenül megnyitja az archívumkönyvtárat.
+
+A Voice Trace saját adatbázist és alkalmazásadat-könyvtárat használ. Az adatbázis frissítése a benne tárolt korábbi átiratokat megőrzi.
 
 A futtatási és ellenőrzési parancsokat az angol [app README](README.md), a környezet felállítását és a futtató fordítását pedig a [Windows setup útmutató](../../docs/development/windows-setup.hu.md) tartalmazza.

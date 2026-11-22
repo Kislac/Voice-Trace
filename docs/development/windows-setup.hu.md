@@ -17,8 +17,8 @@ Ez az útmutató az aktuálisan sikeresen ellenőrzött környezetet és egy új
 | VS Code Flutter extension | `Dart-Code.flutter` 3.146.0 |
 | VS Code Dart extension | `Dart-Code.dart-code` 3.146.0 |
 | Windows Developer Mode | Bekapcsolva; Flutter plugin symlinkekhez szükséges |
-| FFmpeg | 8.0.1 essentials build; helyi hangkonverzióhoz |
-| whisper.cpp | v1.9.5, saját fordítás, CPU-s `whisper-cli` |
+| FFmpeg | 9.0.2 Gyan.dev essentials; az alkalmazás automatikusan tölti le |
+| whisper.cpp | v1.9.5 / b5454, CPU-s Windows x64 csomag; az alkalmazás automatikusan tölti le |
 | Git for Windows | Már telepítve volt; ellenőrzés: `git --version` |
 
 Ezzel a környezettel a `flutter doctor -v` a Windows fejlesztési célt rendben találta, a Windows desktop eszköz felismerődött, és egy próbaalkalmazás release buildje sikeres lett. A Flutter telepítése felhasználói szintű volt; a Flutter bin könyvtára bekerült a felhasználói `PATH`-ba.
@@ -120,9 +120,13 @@ A Windows buildhez a Flutter és a `Visual Studio - develop Windows apps` részn
 
 ## Offline átírás előfeltételei
 
-Az átíráshoz FFmpeg szükséges a `PATH`-ban. Ellenőrzés: `ffmpeg -version`. Az ellenőrzött gépen a Gyan.dev 8.0.1 essentials buildje működött. Az FFmpeg kiadásának licence és használati feltételei a build konfigurációjától függenek; ezeket terjesztés előtt külön ellenőrizni kell.
+Windows x64 alatt az első modell letöltésekor vagy kiválasztásakor az alkalmazás letölti és az alkalmazásadat-könyvtárba telepíti a whisper.cpp b5454 és a Gyan.dev FFmpeg 9.0.2 essentials csomagot. Internet csak az első letöltéshez szükséges. A futtatócsomagok SHA-256, a modellfájlok a whisper.cpp által közzétett SHA-1 összeg alapján ellenőrzöttek. A csomagok verziója az alkalmazásban rögzített, és alkalmazásfrissítéssel változik. A modellekhez, a futtatókhoz és az átmeneti hangkonverzióhoz elegendő szabad hely szükséges.
 
-A CPU-s whisper.cpp futtató a meglévő C++ buildeszközökkel fordítható. A lenti példa friss célkönyvtárat feltételez, és a repositoryn kívül dolgozik. Az újabb Visual Studio kiadásokban a CMake útvonala eltérhet; a megfelelő `cmake.exe` útvonalát kell megadni.
+A whisper.cpp MIT licencű. A közvetlenül a Gyan.dev oldaláról letöltött FFmpeg essentials build GPLv3 licencű; az FFmpeg binárisainak saját terjesztése előtt a licencfeltételek teljesítését külön ellenőrizni kell. Az alkalmazás a binárisokat nem tárolja a Git-repositoryban.
+
+A **Beállítások > Offline eszközök** alatt saját, whisper.cpp CLI-vel kompatibilis futtató vagy saját FFmpeg választható. A korábbi érvényes kézi Whisper-útvonal megmarad. A kiválasztott futtatható fájlok a saját helyükön maradnak, az eredeti felvételek változatlanok.
+
+Opcionálisan saját CPU-s whisper.cpp futtató is fordítható. A lenti példa friss célkönyvtárat feltételez, és a repositoryn kívül dolgozik. Az újabb Visual Studio kiadásokban a CMake útvonala eltérhet; a megfelelő `cmake.exe` útvonalát kell megadni.
 
 ```powershell
 $whisperRoot = Join-Path $env:USERPROFILE 'develop\voice-trace-whisper-v1.9.5'
@@ -132,7 +136,15 @@ git clone --branch v1.9.5 --depth 1 https://github.com/ggml-org/whisper.cpp.git 
 & $cmake --build "$whisperRoot\build" --config Release --target whisper-cli -j 4
 ```
 
-Az alkalmazás **Models > Choose runtime** gombjával válaszd ki a `$whisperRoot\build\bin\Release\whisper-cli.exe` fájlt. A mellette lévő DLL fájlokat a helyükön kell hagyni. A futtató nem része az alkalmazás buildjének; másik gépen is külön kell elkészíteni vagy telepíteni. A gépen ellenőrzött CPU-s build AVX2-t használ. Az appban kiválasztott modellek közvetlenül a whisper.cpp által ajánlott forrásból töltődnek le, majd az ott közzétett SHA-1 összeggel ellenőrződnek. Az eredeti hangfájl változatlan marad; a konverzióhoz ideiglenes tárhely szükséges.
+A saját futtatót a beállításokban lehet megadni; a mellette lévő DLL fájlokat a helyükön kell hagyni. A gépen ellenőrzött saját CPU-s build AVX2-t használ.
+
+Az automatikus letöltést és egy mintafelvétel teljes átírását ellenőrző teszt az alkalmazás mappájából indítható. A teszt több száz MiB adatot tölt le, és átmeneti könyvtárban dolgozik:
+
+```powershell
+$env:VOICE_TRACE_RUNTIME_INTEGRATION = '1'
+$env:WHISPER_TEST_ROOT = $whisperRoot
+flutter test test/transcription_test.dart --plain-name 'installs managed runtimes and transcribes a sample'
+```
 
 ## Opcionális próbabuild
 

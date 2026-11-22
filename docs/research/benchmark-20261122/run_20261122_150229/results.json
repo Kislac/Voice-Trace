@@ -1,0 +1,92 @@
+{
+  "metadata": {
+    "created_at": "2026-11-22T15:02:29",
+    "language": "hu",
+    "runtime": "C:\\Users\\kisla\\AppData\\Roaming\\com.example\\Voice Trace\\runtimes\\whisper-b5454-x64\\Release\\whisper-cli.exe",
+    "ffmpeg": "C:\\Users\\kisla\\AppData\\Roaming\\com.example\\Voice Trace\\runtimes\\ffmpeg-9.0.2-essentials\\ffmpeg-9.0.2-essentials_build\\bin\\ffmpeg.exe",
+    "model_directory": "C:\\Users\\kisla\\Voice Trace\\Models",
+    "source_directory": "d:\\Kislac\\GIT\\Voice-Trace\\recordings\\other\\auto_download",
+    "model_ids": [
+      "tiny"
+    ],
+    "scoring": "jiwer word error rate; Unicode NFKC/casefold, punctuation removed, music cues and known non-speech annotations excluded",
+    "limitations": "Captions may differ from verbatim speech; silent audio and missing captions are not scored.",
+    "unmatched_subtitles": [
+      "Magyarország én így szeretlek! 🇭🇺 #shorts #stumpfpatrik #literálisan [wnbtqoFfddg].hu.vtt"
+    ],
+    "machine": {
+      "processor": "Intel(R) Core(TM) i9-14900K",
+      "logical_processors": 32,
+      "os": "Windows-11-10.0.26200-SP0"
+    },
+    "python_version": "3.14.0",
+    "runtime_sha256": "331dba46d6427105d2b802cdbc7eae916ea1c5abf9b0d3b5cfe460d8db8e4366",
+    "runtime_dll_sha256": {
+      "ggml-base.dll": "bede0d6b2d387236ecd2b5dd676d51c8984b5b6e0ae461a12174e9c01345c5f0",
+      "ggml-cpu-alderlake.dll": "d8f5c56ea490394eeae8b271650f2647aecd039a542d6df9e0140726e62a4603",
+      "ggml-cpu-cannonlake.dll": "74127b40abd4f595d9db6af0fa313a02e18ff42fc228bfa05281e7c788dd4507",
+      "ggml-cpu-cascadelake.dll": "4b11c427b844eeac87529af9a8d94b35aad2024666beb2a35e59fe3077e4b81e",
+      "ggml-cpu-haswell.dll": "1306b1014c8118d27234d8ddc0e66ced1f8c8476bf85071595fd182ea9b7263b",
+      "ggml-cpu-icelake.dll": "2b4dc4c66e7d8fe2807283816e9cf3b7f7d0556f59df34069871e37eab8aed40",
+      "ggml-cpu-sandybridge.dll": "04edbdebc01a1d421062a960881a4f34d520d99693999518243f332406444c6e",
+      "ggml-cpu-skylakex.dll": "1774714cf93621406ff35344b54715619a83242ae3e331e44d98a3b35ce801be",
+      "ggml-cpu-sse42.dll": "f060318772c4c2dbac312bbfff6ea700b85dbc502bb38585a7186d06d549301a",
+      "ggml-cpu-x64.dll": "4b4b05caba40d4309b5d710ef74c59ba190516b8489f27bdb1ba11ae33c6e9d3",
+      "ggml.dll": "31fe18616d872af9b6134b47a6dff8072ae4ecbe5df0273f4f8dc36766c9db8e",
+      "llama.dll": "74b7857b05951c0dff4c7baf796205433c84ee40c9bbb0bda3f182d4425ce339",
+      "parakeet.dll": "abe7399d64a67b1ebcb8d33becd07c67cbf186cb0d2bab34a4264feefdc337c4",
+      "SDL2.dll": "de23db1694a3c7a4a735e7ecd3d214b2023cc2267922c6c35d30c7fc7370d677",
+      "whisper.dll": "034396d75bb5720c1851674ff64a96192b58f6927b68d334ebd254ce6cad9674"
+    },
+    "runtime_version": "whisper.cpp version: 1.9.5",
+    "packages": {
+      "jiwer": "4.0.0",
+      "webvtt-py": "0.8.0"
+    },
+    "ffmpeg_executable": "C:\\Users\\kisla\\AppData\\Roaming\\com.example\\Voice Trace\\runtimes\\ffmpeg-9.0.2-essentials\\ffmpeg-9.0.2-essentials_build\\bin\\ffmpeg.exe",
+    "ffmpeg_version": "ffmpeg version 9.0.2-essentials_build-www.gyan.dev Copyright (c) 2000-2026 the FFmpeg developers",
+    "checksums_verified_at": "2026-11-22T15:06:11",
+    "input_sha256": {
+      "-XhCwpzPf2w.hu.vtt": "1da3a5cffaefdac3ef0b5a5f35b9b8c834f7b6c514ca29b718865bbff0f32e43",
+      "-XhCwpzPf2w.mp3": "c84d87cc25cc11d4c5049948476ada0645aa476ab5da937c177eaafe0c5ed5e2",
+      "_FTjZhu2nFo.mp3": "a8d13f4f804c067d1ba2a5cb568664697022e03eb188030101f77f3b9d3692dd",
+      "aILFntN2_uI.hu.vtt": "76d36833ded2cb6d7160e8ea587cf60b4fce304524781ec34f8f1ec59031831c",
+      "aILFntN2_uI.mp3": "caa4552246109951ae3b7929bc944e1be4947a9daa4dd0093bc7889af958360b",
+      "BCU7fFcNuPQ.hu.vtt": "b746c560af1d50fc7caf6b76d9040e34e2289ed2ab9970b79c94fc6016606c7c",
+      "BCU7fFcNuPQ.mp3": "f5286042b75ebacb491a5128c150e8b38717359c2b1ceafc80bb32f3a256884c",
+      "h1dAxhZYHyI.hu.vtt": "d7cdbc006039ab1deb35a9984cccde7b4b40a378d0bfb737e12643ca8db22594",
+      "h1dAxhZYHyI.mp3": "847a45442a40d784d282b1a566a655d14e1ee271da7f0cc6fe9373d71f134da1",
+      "Magyarország én így szeretlek! 🇭🇺 #shorts #stumpfpatrik #literálisan [wnbtqoFfddg].hu.vtt": "177959efd20e009270a4302c20ff61c71b25f8e5fa8ad186b9a49a495e277195",
+      "W98a8Z-LuJI.hu.vtt": "4f3221b36a277258cbfa8e3a091eaf77efa4caa2b8e208e2db499ae9e830be31",
+      "W98a8Z-LuJI.mp3": "dae92279ed6636d3af191f9a735ac08df070a84703da81885e87ca0b6ef3cbce"
+    },
+    "model_sha1": {
+      "tiny": "bd577a113a864445d4c299885e0cb97d4ba92b5f"
+    },
+    "original_silent_peaks": {},
+    "cpu_backends": [
+      "ggml-cpu-alderlake.dll"
+    ],
+    "ffmpeg_sha256": "3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec"
+  },
+  "runs": [
+    {
+      "recording": "-XhCwpzPf2w",
+      "model": "tiny",
+      "duration_seconds": 29.802813,
+      "elapsed_seconds": 0.97,
+      "max_volume_dbfs": -0.8,
+      "status": "scored",
+      "reference_words": 21,
+      "hits": 9,
+      "substitutions": 11,
+      "deletions": 1,
+      "insertions": 4,
+      "wer": 0.7619047619047619,
+      "reference_characters": 154,
+      "character_errors": 25,
+      "cer": 0.16233766233766234,
+      "transcript_words": 24
+    }
+  ]
+}

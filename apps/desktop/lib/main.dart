@@ -6,13 +6,17 @@ import 'package:material_ui/material_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import 'app_build_info.dart';
 import 'archive_library.dart';
 import 'folder_library.dart';
 import 'l10n/app_localizations.dart';
+import 'language_dropdown.dart';
 import 'model_dialog.dart';
+import 'runtime_manager.dart';
 import 'transcription.dart';
+import 'whisper_languages.dart';
 import 'whisper_models.dart';
 
 void main() {
@@ -116,7 +120,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   Directory? _supportDirectory;
   Directory? _modelDirectory;
   WhisperSelection? _whisperSelection;
+  String _defaultLanguage = 'auto';
+  Future<void> _languageSave = Future<void>.value();
   String? _transcribingPath;
+  String? _activeModelId;
+  double? _transcriptionProgress;
+  final Set<String> _transcriptPaths = {};
   String _searchQuery = '';
   bool _isImporting = false;
 
@@ -139,8 +148,38 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       _modelDirectory = WhisperModelStore.directoryForApplicationData(
         Platform.isWindows ? archive.directory : supportDirectory,
       );
+      final selectionFile = File(
+        '${supportDirectory.path}/selected-whisper-model.txt',
+      );
+      if (await selectionFile.exists()) {
+        final selectedId = (await selectionFile.readAsString()).trim();
+        for (final model in whisperModels) {
+          if (model.id == selectedId &&
+              await WhisperModelStore(_modelDirectory!)
+                  .fileFor(model)
+                  .exists()) {
+            _whisperSelection = WhisperSelection(model);
+            break;
+          }
+        }
+      }
+      final languagePreference = SpeechLanguagePreference(supportDirectory);
+      final savedLanguage = await languagePreference.load();
+      _defaultLanguage =
+          _whisperSelection == null ||
+              savedLanguage == 'auto' ||
+              _whisperSelection!.model.supportsLanguage(savedLanguage)
+          ? savedLanguage
+          : 'auto';
+      if (_defaultLanguage != savedLanguage) {
+        await languagePreference.save(_defaultLanguage);
+      }
       final folders = await archive.loadFolders();
-      setState(() => _folders.addAll(folders));
+      final transcriptPaths = await archive.transcriptPaths();
+      setState(() {
+        _folders.addAll(folders);
+        _transcriptPaths.addAll(transcriptPaths);
+      });
       await _refreshFolders();
       if (!mounted) return;
       _folderRefreshTimer = Timer.periodic(
@@ -273,31 +312,123 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         modelDirectory: modelDirectory,
         settingsDirectory: supportDirectory,
         selection: _whisperSelection,
+        activeModelId: _activeModelId,
+        onSelectionRemoved: () async {
+          setState(() => _whisperSelection = null);
+          final file = File(
+            '${supportDirectory.path}/selected-whisper-model.txt',
+          );
+          if (await file.exists()) await file.delete();
+        },
       ),
     );
     if (mounted && selection != null) {
       setState(() => _whisperSelection = selection);
+      if (_defaultLanguage != 'auto' &&
+          !selection.model.supportsLanguage(_defaultLanguage)) {
+        await _setDefaultLanguage('auto');
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.languageResetForModel,
+              ),
+            ),
+          );
+        }
+      }
+      try {
+        await supportDirectory.create(recursive: true);
+        await File('${supportDirectory.path}/selected-whisper-model.txt')
+            .writeAsString(selection.model.id, flush: true);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.modelSetupFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
     }
   }
 
+  Future<void> _setDefaultLanguage(String language) async {
+    final directory = _supportDirectory;
+    if (directory == null) return;
+    setState(() => _defaultLanguage = language);
+    final save = _languageSave
+        .catchError((Object _) {})
+        .then((_) => SpeechLanguagePreference(directory).save(language));
+    _languageSave = save;
+    try {
+      await save;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.modelSetupFailed('$error'),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<TranscriptionSelection?> _chooseSpeechLanguage(
+    WhisperModel model,
+    List<WhisperModel> models,
+    String recordingName,
+  ) async {
+    return showDialog<TranscriptionSelection>(
+      context: context,
+      builder: (context) => SpeechLanguageDialog(
+        model: model,
+        models: models,
+        initialLanguage: _defaultLanguage,
+        recordingName: recordingName,
+      ),
+    );
+  }
+
   Future<void> _transcribe(ImportedAudio recording) async {
-    final selection = _whisperSelection;
     final modelDirectory = _modelDirectory;
     final archive = _archiveLibrary;
-    if (selection == null || modelDirectory == null) {
-      await _selectModel();
-      return;
-    }
-    if (archive == null) {
+    if (archive == null || modelDirectory == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(content: Text(AppLocalizations.of(context)!.libraryNotReady)),
       );
       return;
     }
-    setState(() => _transcribingPath = recording.path);
+    final modelStore = WhisperModelStore(modelDirectory);
+    final available = <WhisperModel>[];
+    for (final model in whisperModels) {
+      if (await modelStore.fileFor(model).exists()) available.add(model);
+    }
+    if (!mounted) return;
+    if (available.isEmpty) {
+      await _selectModel();
+      if (mounted && _whisperSelection != null) await _transcribe(recording);
+      return;
+    }
+    final defaultModel = _whisperSelection?.model;
+    final selected = await _chooseSpeechLanguage(
+      available.contains(defaultModel) ? defaultModel! : available.first,
+      available,
+      recording.name,
+    );
+    if (selected == null || !mounted) return;
+    final model = selected.model;
+    final selectedLanguage = selected.language;
+    setState(() {
+      _transcribingPath = recording.path;
+      _activeModelId = model.id;
+    });
     try {
-      final modelStore = WhisperModelStore(modelDirectory);
-      if (!await modelStore.isValid(selection.model)) {
+      if (!await modelStore.isValid(model)) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(content: Text(AppLocalizations.of(context)!.modelMissing)),
@@ -305,18 +436,32 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         }
         return;
       }
-      final engine = WhisperCppEngine(executable: selection.executable);
+      final runtimePaths = await RuntimeManager(_supportDirectory!)
+          .ensureInstalled((_, _) {});
+      final engine = WhisperCppEngine(
+        executable: runtimePaths.whisper,
+        ffmpeg: runtimePaths.ffmpeg,
+      );
+      String? detectedLanguage;
       final text = await engine.transcribe(
         audioPath: recording.path,
-        modelPath: modelStore.fileFor(selection.model).path,
+        modelPath: modelStore.fileFor(model).path,
+        language: selectedLanguage,
+        onDetectedLanguage: (language) => detectedLanguage = language,
+        onProgress: (progress) {
+          if (mounted) setState(() => _transcriptionProgress = progress);
+        },
       );
       await TranscriptStore(archive).save(
         audioPath: recording.path,
         engine: engine.id,
-        model: selection.model.id,
+        model: model.id,
         text: text,
+        selectedLanguage: selectedLanguage,
+        detectedLanguage: detectedLanguage,
       );
       if (!mounted) return;
+      setState(() => _transcriptPaths.add(recording.path));
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -327,7 +472,23 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           ),
           content: SizedBox(
             width: 600,
-            child: SingleChildScrollView(child: SelectableText(text)),
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    transcriptLanguageLabel(
+                      AppLocalizations.of(context)!,
+                      selectedLanguage,
+                      detectedLanguage,
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  SelectableText(text),
+                ],
+              ),
+            ),
           ),
           actions: [
             TextButton(
@@ -358,7 +519,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _transcribingPath = null);
+      if (mounted) {
+        setState(() {
+          _transcribingPath = null;
+          _activeModelId = null;
+          _transcriptionProgress = null;
+        });
+      }
     }
   }
 
@@ -391,12 +558,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                               '${transcript['engine']} / ${transcript['model']}',
                             ),
                             subtitle: Text(
-                              _formatDate(
-                                context,
-                                DateTime.parse(
-                                  transcript['createdAt'] as String,
-                                ),
-                              ),
+                              '${_formatDate(context, DateTime.parse(transcript['createdAt'] as String))}\n${transcriptLanguageLabel(AppLocalizations.of(context)!, transcript['selectedLanguage'] as String?, transcript['detectedLanguage'] as String?)}',
                             ),
                             children: [
                               Padding(
@@ -580,6 +742,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       locale: widget.locale,
       onThemeChanged: widget.onThemeChanged,
       onLocaleChanged: widget.onLocaleChanged,
+      settingsDirectory: _supportDirectory,
     ),
   );
 
@@ -619,6 +782,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                   onOpenLibrary: _openLibrary,
                   onAbout: () => _showAboutDialog(context),
                   modelName: _whisperSelection?.model.id,
+                  defaultLanguage: _defaultLanguage,
+                  availableLanguages:
+                      _whisperSelection?.model.languages ?? whisperLanguages,
+                  onDefaultLanguageChanged: _setDefaultLanguage,
                   isImporting: _isImporting,
                   libraryReady: _archiveLibrary != null,
                 ),
@@ -671,6 +838,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                                   onTranscribe: _transcribe,
                                   onShowTranscripts: _showTranscripts,
                                   transcribingPath: _transcribingPath,
+                                  transcriptionProgress: _transcriptionProgress,
+                                  transcriptPaths: _transcriptPaths,
                                 ),
                         ),
                         const _OriginalFilesNote(),
@@ -703,18 +872,253 @@ class ImportedAudio {
   final DateTime importedAt;
 }
 
+String transcriptLanguageLabel(
+  AppLocalizations strings,
+  String? selected,
+  String? detected,
+) {
+  if (selected == null) return strings.transcriptLanguageUnknown;
+  if (selected == 'auto') {
+    if (detected == null) return strings.transcriptLanguageAutoUnknown;
+    return strings.transcriptLanguageAuto(
+      whisperLanguageByCode(detected)?.label ?? detected,
+    );
+  }
+  return strings.transcriptLanguageManual(
+    whisperLanguageByCode(selected)?.label ?? selected,
+  );
+}
+
+class TranscriptionSelection {
+  const TranscriptionSelection(this.model, this.language);
+
+  final WhisperModel model;
+  final String language;
+}
+
+class SpeechLanguageDialog extends StatefulWidget {
+  const SpeechLanguageDialog({
+    super.key,
+    required this.model,
+    this.models,
+    this.initialLanguage = 'auto',
+    this.recordingName,
+  });
+
+  final WhisperModel model;
+  final List<WhisperModel>? models;
+  final String initialLanguage;
+  final String? recordingName;
+
+  @override
+  State<SpeechLanguageDialog> createState() => _SpeechLanguageDialogState();
+}
+
+class DefaultLanguageDialog extends StatefulWidget {
+  const DefaultLanguageDialog({
+    super.key,
+    required this.languages,
+    required this.initialLanguage,
+  });
+
+  final List<WhisperLanguage> languages;
+  final String initialLanguage;
+
+  @override
+  State<DefaultLanguageDialog> createState() => _DefaultLanguageDialogState();
+}
+
+class _DefaultLanguageDialogState extends State<DefaultLanguageDialog> {
+  final _controller = TextEditingController();
+  late String _selected = widget.initialLanguage;
+  bool _initialized = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _controller.text = _selected == 'auto'
+          ? AppLocalizations.of(context)!.automaticDetection
+          : whisperLanguageByCode(_selected)?.label ?? '';
+      _initialized = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(strings.defaultSpeechLanguage),
+      content: SizedBox(
+        width: 400,
+        child: LanguageDropdown(
+          languages: widget.languages,
+          label: strings.speechLanguage,
+          specialValue: 'auto',
+          specialLabel: strings.automaticDetection,
+          selected: _selected,
+          controller: _controller,
+          onSelected: (value) => setState(() => _selected = value),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(strings.cancel),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, child) {
+            final label = _selected == 'auto'
+                ? strings.automaticDetection
+                : whisperLanguageByCode(_selected)?.label;
+            return FilledButton(
+              onPressed: value.text == label
+                  ? () => Navigator.pop(context, _selected)
+                  : null,
+              child: Text(strings.useLanguage),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
+  final _controller = TextEditingController();
+  late WhisperModel _model = widget.model;
+  late String _selected =
+      widget.initialLanguage == 'auto' ||
+          widget.model.supportsLanguage(widget.initialLanguage)
+      ? widget.initialLanguage
+      : 'auto';
+  bool _initialized = false;
+  bool _languageReset = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _controller.text = _selected == 'auto'
+          ? AppLocalizations.of(context)!.automaticDetection
+          : whisperLanguageByCode(_selected)!.label;
+      _initialized = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(
+        widget.recordingName ?? strings.transcribe,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      content: SizedBox(
+        width: 400,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            DropdownButtonFormField<String>(
+              initialValue: _model.id,
+              decoration: InputDecoration(
+                labelText: strings.transcriptionModel,
+              ),
+              items: [
+                for (final model in widget.models ?? [widget.model])
+                  DropdownMenuItem(
+                    value: model.id,
+                    child: Text(strings.whisperModel(model.id)),
+                  ),
+              ],
+              onChanged: (value) {
+                if (value == null) return;
+                final model = (widget.models ?? [widget.model]).firstWhere(
+                  (item) => item.id == value,
+                );
+                setState(() {
+                  _model = model;
+                  _languageReset =
+                      _selected != 'auto' && !model.supportsLanguage(_selected);
+                  if (_languageReset) {
+                    _selected = 'auto';
+                    _controller.text = strings.automaticDetection;
+                  }
+                });
+              },
+            ),
+            const SizedBox(height: 16),
+            LanguageDropdown(
+              languages: _model.languages,
+              label: strings.speechLanguage,
+              specialValue: 'auto',
+              specialLabel: strings.automaticDetection,
+              selected: _selected,
+              controller: _controller,
+              onSelected: (value) => setState(() {
+                _selected = value;
+                _languageReset = false;
+              }),
+            ),
+            if (_languageReset) Text(strings.languageResetForModel),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(strings.cancel),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, child) {
+            final selectedLabel = _selected == 'auto'
+                ? strings.automaticDetection
+                : whisperLanguageByCode(_selected)?.label;
+            return FilledButton(
+              onPressed: value.text == selectedLabel
+                  ? () => Navigator.pop(
+                      context,
+                      TranscriptionSelection(_model, _selected),
+                    )
+                  : null,
+              child: Text(strings.transcribe),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
 class _SettingsDialog extends StatefulWidget {
   const _SettingsDialog({
     required this.themeMode,
     required this.locale,
     required this.onThemeChanged,
     required this.onLocaleChanged,
+    required this.settingsDirectory,
   });
 
   final ThemeMode themeMode;
   final Locale locale;
   final ValueChanged<ThemeMode> onThemeChanged;
   final ValueChanged<Locale> onLocaleChanged;
+  final Directory? settingsDirectory;
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
@@ -723,6 +1127,90 @@ class _SettingsDialog extends StatefulWidget {
 class _SettingsDialogState extends State<_SettingsDialog> {
   late ThemeMode _themeMode = widget.themeMode;
   late Locale _locale = widget.locale;
+  RuntimeOverrides _overrides = const RuntimeOverrides();
+  Object? _runtimeError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOverrides();
+  }
+
+  Future<void> _loadOverrides() async {
+    final directory = widget.settingsDirectory;
+    if (directory == null) return;
+    try {
+      final overrides = await RuntimeManager(directory).loadOverrides();
+      if (mounted) setState(() => _overrides = overrides);
+    } catch (error) {
+      if (mounted) setState(() => _runtimeError = error);
+    }
+  }
+
+  Future<void> _setOverride({
+    required bool whisper,
+    required bool choose,
+  }) async {
+    final directory = widget.settingsDirectory;
+    if (directory == null) return;
+    try {
+      String? path;
+      if (choose) {
+        final selected = await openFile(
+          acceptedTypeGroups: [
+            XTypeGroup(label: 'Executable', extensions: ['exe']),
+          ],
+        );
+        if (selected == null) return;
+        path = selected.path;
+      }
+      final overrides = RuntimeOverrides(
+        whisper: whisper ? path : _overrides.whisper,
+        ffmpeg: whisper ? _overrides.ffmpeg : path,
+      );
+      await RuntimeManager(directory).saveOverrides(overrides);
+      if (mounted) {
+        setState(() {
+          _overrides = overrides;
+          _runtimeError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _runtimeError = error);
+    }
+  }
+
+  Widget _runtimeSetting(String label, String? path, bool whisper) {
+    final strings = AppLocalizations.of(context)!;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(label),
+      subtitle: Text(
+        path ?? strings.automatic,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: strings.chooseExecutable,
+            onPressed: widget.settingsDirectory == null
+                ? null
+                : () => _setOverride(whisper: whisper, choose: true),
+            icon: const Icon(Icons.folder_open),
+          ),
+          IconButton(
+            tooltip: strings.resetAutomatic,
+            onPressed: path == null
+                ? null
+                : () => _setOverride(whisper: whisper, choose: false),
+            icon: const Icon(Icons.restart_alt),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -735,54 +1223,80 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         title: Text(strings.settings),
         content: SizedBox(
           width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Builder(
-                builder: (context) => Text(
-                  strings.appearance,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Builder(
+                  builder: (context) => Text(
+                    strings.appearance,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<ThemeMode>(
+                  initialValue: _themeMode,
+                  decoration: InputDecoration(labelText: strings.theme),
+                  items: [
+                    DropdownMenuItem(
+                      value: ThemeMode.light,
+                      child: Text(strings.light),
+                    ),
+                    DropdownMenuItem(
+                      value: ThemeMode.dark,
+                      child: Text(strings.dark),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _themeMode = value);
+                    widget.onThemeChanged(value);
+                  },
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<Locale>(
+                  initialValue: _locale,
+                  decoration: InputDecoration(labelText: strings.language),
+                  items: [
+                    for (final locale in AppLocalizations.supportedLocales)
+                      DropdownMenuItem(
+                        value: locale,
+                        child: Text(
+                          lookupAppLocalizations(locale).languageName,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _locale = value);
+                    widget.onLocaleChanged(value);
+                  },
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  strings.runtimeSettings,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<ThemeMode>(
-                initialValue: _themeMode,
-                decoration: InputDecoration(labelText: strings.theme),
-                items: [
-                  DropdownMenuItem(
-                    value: ThemeMode.light,
-                    child: Text(strings.light),
-                  ),
-                  DropdownMenuItem(
-                    value: ThemeMode.dark,
-                    child: Text(strings.dark),
-                  ),
-                ],
-                onChanged: (value) {
-                  if (value == null) return;
-                  setState(() => _themeMode = value);
-                  widget.onThemeChanged(value);
-                },
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<Locale>(
-                initialValue: _locale,
-                decoration: InputDecoration(labelText: strings.language),
-                items: [
-                  for (final locale in AppLocalizations.supportedLocales)
-                    DropdownMenuItem(
-                      value: locale,
-                      child: Text(lookupAppLocalizations(locale).languageName),
+                _runtimeSetting(
+                  strings.whisperExecutable,
+                  _overrides.whisper,
+                  true,
+                ),
+                _runtimeSetting(
+                  strings.ffmpegExecutable,
+                  _overrides.ffmpeg,
+                  false,
+                ),
+                if (_runtimeError != null)
+                  Text(
+                    strings.modelSetupFailed('$_runtimeError'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
                     ),
-                ],
-                onChanged: (value) {
-                  if (value == null) return;
-                  setState(() => _locale = value);
-                  widget.onLocaleChanged(value);
-                },
-              ),
-            ],
+                  ),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -983,6 +1497,9 @@ class _TopBar extends StatelessWidget {
     required this.onOpenLibrary,
     required this.onAbout,
     required this.modelName,
+    required this.defaultLanguage,
+    required this.availableLanguages,
+    required this.onDefaultLanguageChanged,
     required this.isImporting,
     required this.libraryReady,
   });
@@ -993,6 +1510,9 @@ class _TopBar extends StatelessWidget {
   final VoidCallback onOpenLibrary;
   final VoidCallback onAbout;
   final String? modelName;
+  final String defaultLanguage;
+  final List<WhisperLanguage> availableLanguages;
+  final ValueChanged<String> onDefaultLanguageChanged;
   final bool isImporting;
   final bool libraryReady;
 
@@ -1026,6 +1546,33 @@ class _TopBar extends StatelessWidget {
                 modelName == null
                     ? strings.models
                     : strings.whisperModel(modelName!),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Tooltip(
+              message: strings.defaultSpeechLanguage,
+              child: OutlinedButton.icon(
+                onPressed: libraryReady
+                    ? () async {
+                        final selected = await showDialog<String>(
+                          context: context,
+                          builder: (context) => DefaultLanguageDialog(
+                            languages: availableLanguages,
+                            initialLanguage: defaultLanguage,
+                          ),
+                        );
+                        if (selected != null && context.mounted) {
+                          onDefaultLanguageChanged(selected);
+                        }
+                      }
+                    : null,
+                icon: const Icon(Icons.language, size: 18),
+                label: Text(
+                  defaultLanguage == 'auto'
+                      ? strings.automaticDetection
+                      : whisperLanguageByCode(defaultLanguage)?.label ??
+                            defaultLanguage,
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1063,6 +1610,36 @@ class _TopBar extends StatelessWidget {
 class _VoiceTraceAboutDialog extends StatelessWidget {
   const _VoiceTraceAboutDialog();
 
+  static const _repositoryUrl = 'https://github.com/Kislac/Voice-Trace';
+
+  Future<void> _openRepository(BuildContext context) async {
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.parse(_repositoryUrl),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && context.mounted) {
+      final strings = AppLocalizations.of(context)!;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(strings.repository),
+          content: Text(strings.repositoryOpenFailed),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(strings.close),
+            ),
+          ],
+        ),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
@@ -1071,6 +1648,12 @@ class _VoiceTraceAboutDialog extends StatelessWidget {
       content: SingleChildScrollView(
         child: ListBody(
           children: [
+            _AboutValue(label: strings.developer, value: 'Kis László'),
+            _AboutValue(
+              label: strings.repository,
+              value: _repositoryUrl,
+              onPressed: () => _openRepository(context),
+            ),
             _AboutValue(label: strings.version, value: appVersion),
             _AboutValue(label: strings.channel, value: appChannel),
             _AboutValue(label: strings.build, value: appBuild),
@@ -1091,10 +1674,11 @@ class _VoiceTraceAboutDialog extends StatelessWidget {
 }
 
 class _AboutValue extends StatelessWidget {
-  const _AboutValue({required this.label, required this.value});
+  const _AboutValue({required this.label, required this.value, this.onPressed});
 
   final String label;
   final String value;
+  final VoidCallback? onPressed;
 
   @override
   Widget build(BuildContext context) {
@@ -1110,7 +1694,24 @@ class _AboutValue extends StatelessWidget {
               style: const TextStyle(fontWeight: FontWeight.w600),
             ),
           ),
-          Expanded(child: SelectableText(value)),
+          Expanded(
+            child: onPressed == null
+                ? SelectableText(value)
+                : TextButton(
+                    onPressed: onPressed,
+                    style: TextButton.styleFrom(
+                      alignment: Alignment.centerLeft,
+                      padding: EdgeInsets.zero,
+                      minimumSize: Size.zero,
+                    ),
+                    child: Text(
+                      value,
+                      style: const TextStyle(
+                        decoration: TextDecoration.underline,
+                      ),
+                    ),
+                  ),
+          ),
         ],
       ),
     );
@@ -1256,6 +1857,8 @@ class _RecordingList extends StatelessWidget {
     required this.onTranscribe,
     required this.onShowTranscripts,
     required this.transcribingPath,
+    required this.transcriptionProgress,
+    required this.transcriptPaths,
   });
 
   final List<ImportedAudio> recordings;
@@ -1264,6 +1867,8 @@ class _RecordingList extends StatelessWidget {
   final ValueChanged<ImportedAudio> onTranscribe;
   final ValueChanged<ImportedAudio> onShowTranscripts;
   final String? transcribingPath;
+  final double? transcriptionProgress;
+  final Set<String> transcriptPaths;
 
   @override
   Widget build(BuildContext context) {
@@ -1285,6 +1890,8 @@ class _RecordingList extends StatelessWidget {
                   : null,
               onShowTranscripts: () => onShowTranscripts(recordings[index]),
               isTranscribing: transcribingPath == recordings[index].path,
+              progress: transcriptionProgress,
+              hasTranscript: transcriptPaths.contains(recordings[index].path),
             ),
           ),
         ),
@@ -1328,6 +1935,8 @@ class _RecordingRow extends StatelessWidget {
     required this.onTranscribe,
     required this.onShowTranscripts,
     required this.isTranscribing,
+    required this.progress,
+    required this.hasTranscript,
   });
 
   final ImportedAudio recording;
@@ -1335,6 +1944,8 @@ class _RecordingRow extends StatelessWidget {
   final VoidCallback? onTranscribe;
   final VoidCallback onShowTranscripts;
   final bool isTranscribing;
+  final double? progress;
+  final bool hasTranscript;
 
   @override
   Widget build(BuildContext context) {
@@ -1389,23 +2000,15 @@ class _RecordingRow extends StatelessWidget {
           ),
           SizedBox(
             width: 42,
-            child: IconButton(
-              tooltip: strings.viewTranscripts,
+            child: TranscriptStatusButton(
+              hasTranscript: hasTranscript,
               onPressed: onShowTranscripts,
-              icon: const Icon(Icons.description_outlined, size: 18),
-              visualDensity: VisualDensity.compact,
             ),
           ),
           SizedBox(
             width: 42,
             child: isTranscribing
-                ? const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  )
+                ? TranscriptionProgressIndicator(progress: progress)
                 : IconButton(
                     tooltip: strings.transcribe,
                     onPressed: onTranscribe,
@@ -1423,6 +2026,59 @@ class _RecordingRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class TranscriptStatusButton extends StatelessWidget {
+  const TranscriptStatusButton({
+    super.key,
+    required this.hasTranscript,
+    required this.onPressed,
+  });
+
+  final bool hasTranscript;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return IconButton(
+      tooltip: hasTranscript
+          ? strings.transcriptAvailable
+          : strings.noTranscripts,
+      onPressed: onPressed,
+      icon: Icon(
+        hasTranscript ? Icons.task_outlined : Icons.description_outlined,
+        size: 18,
+        color: hasTranscript ? Theme.of(context).colorScheme.primary : null,
+      ),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+class TranscriptionProgressIndicator extends StatelessWidget {
+  const TranscriptionProgressIndicator({super.key, required this.progress});
+
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final percent = progress == null ? null : (progress! * 100).round();
+    return Tooltip(
+      message: percent == null
+          ? strings.transcribe
+          : strings.transcriptionProgress(percent),
+      child: Center(
+        child: percent == null
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Text('$percent%', style: const TextStyle(fontSize: 11)),
       ),
     );
   }
