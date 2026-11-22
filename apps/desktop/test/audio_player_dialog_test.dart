@@ -13,7 +13,9 @@ class FakePlayback implements AudioPlayback {
   final durations = StreamController<Duration>.broadcast();
   final states = StreamController<bool>.broadcast();
   final failures = StreamController<String>.broadcast();
+  final volumes = StreamController<double>.broadcast();
   Duration? sought;
+  double? requestedVolume;
   bool disposed = false;
   int toggles = 0;
   bool? autoplay;
@@ -23,6 +25,8 @@ class FakePlayback implements AudioPlayback {
   Stream<Duration> get duration => durations.stream;
   @override
   Stream<bool> get playing => states.stream;
+  @override
+  Stream<double> get volume => volumes.stream;
   @override
   Stream<String> get errors => failures.stream;
   @override
@@ -43,12 +47,19 @@ class FakePlayback implements AudioPlayback {
   }
 
   @override
+  Future<void> setVolume(double volume) async {
+    requestedVolume = volume;
+    volumes.add(volume);
+  }
+
+  @override
   Future<void> dispose() async {
     disposed = true;
     await positions.close();
     await durations.close();
     await states.close();
     await failures.close();
+    await volumes.close();
   }
 }
 
@@ -158,7 +169,7 @@ void main() {
           await tester.tap(find.text('second segment'));
           expect(player.sought, const Duration(seconds: 3));
           await tester.tap(find.byType(Slider));
-          expect(player.sought!.inMilliseconds, inInclusiveRange(4900, 5100));
+          expect(player.requestedVolume, inInclusiveRange(45, 55));
           final waveformCanvas = find.byWidgetPredicate(
             (widget) =>
                 widget is CustomPaint &&
@@ -238,11 +249,19 @@ void main() {
             )
             .first,
       );
+      final waveform = find.byWidgetPredicate(
+        (widget) =>
+            widget is CustomPaint &&
+            widget.painter != null &&
+            widget.painter.runtimeType.toString() == '_WaveformPainter',
+      );
+      final originalWaveformPosition = tester.getTopLeft(waveform);
       player.positions.add(const Duration(seconds: 45));
       await tester.pump();
       await tester.pumpAndSettle();
       final followedOffset = scrollable.position.pixels;
       expect(followedOffset, greaterThan(500));
+      expect(tester.getTopLeft(waveform), originalWaveformPosition);
       await tester.drag(
         find.byType(SingleChildScrollView),
         const Offset(0, 180),
@@ -251,6 +270,7 @@ void main() {
       expect(tester.widget<FilterChip>(follow).selected, isFalse);
       final manualOffset = scrollable.position.pixels;
       expect(manualOffset, lessThan(followedOffset));
+      expect(tester.getTopLeft(waveform), originalWaveformPosition);
       player.positions.add(const Duration(seconds: 60));
       await tester.pump();
       await tester.pumpAndSettle();
@@ -298,6 +318,11 @@ void main() {
       expect(player.autoplay, isTrue);
       await tester.tap(find.byIcon(Icons.pause));
       expect(player.toggles, 1);
+      final canvas = find.byWidgetPredicate(
+        (widget) => widget is CustomPaint && widget.painter != null && widget.painter.runtimeType.toString() == '_WaveformPainter',
+      );
+      await tester.tapAt(tester.getTopLeft(canvas) + Offset(tester.getSize(canvas).width * 0.25, 30));
+      expect(player.sought!.inMilliseconds, inInclusiveRange(2400, 2600));
       player.failures.add('decoder failed');
       await tester.pump();
       expect(find.textContaining('decoder failed'), findsOneWidget);

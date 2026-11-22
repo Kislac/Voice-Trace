@@ -15,6 +15,8 @@ void main() {
       );
       addTearDown(() => temporary.delete(recursive: true));
       final path = p.join(temporary.path, 'sample.wav');
+      await File(p.join(temporary.path, 'sample.hu.vtt'))
+          .writeAsString('not a valid subtitle');
       final generated = await Process.run(ffmpeg!, [
         '-v',
         'error',
@@ -39,6 +41,11 @@ void main() {
       await player.open(path, play: true);
       expect(await duration, const Duration(seconds: 5));
       await playing;
+      final volume = player.volume
+          .firstWhere((value) => (value - 40).abs() < 0.1)
+          .timeout(const Duration(seconds: 15));
+      await player.setVolume(40);
+      expect(await volume, closeTo(40, 0.1));
       await player.seek(const Duration(seconds: 3));
       final sought = await player.position
           .firstWhere((value) => value >= const Duration(seconds: 3))

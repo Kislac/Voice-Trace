@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/gestures.dart';
 import 'package:flutter/rendering.dart' show ScrollDirection;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 
@@ -15,10 +16,12 @@ abstract class AudioPlayback {
   Stream<Duration> get position;
   Stream<Duration> get duration;
   Stream<bool> get playing;
+  Stream<double> get volume;
   Stream<String> get errors;
   Future<void> open(String path, {bool play = false});
   Future<void> toggle();
   Future<void> seek(Duration position);
+  Future<void> setVolume(double volume);
   Future<void> dispose();
 }
 
@@ -36,14 +39,28 @@ class MediaKitPlayback implements AudioPlayback {
   @override
   Stream<bool> get playing => _player.stream.playing;
   @override
+  Stream<double> get volume => _player.stream.volume;
+  @override
   Stream<String> get errors => _player.stream.error;
   @override
-  Future<void> open(String path, {bool play = false}) =>
-      _player.open(Media(File(path).uri.toString()), play: play);
+  Future<void> open(String path, {bool play = false}) async {
+    final platform = _player.platform;
+    if (platform is! NativePlayer) {
+      throw UnsupportedError('Native audio playback is unavailable');
+    }
+    await platform.setProperty('sub-auto', 'no');
+    if (await platform.getProperty('sub-auto') != 'no') {
+      throw StateError('Could not disable external subtitle loading');
+    }
+    await _player.open(Media(File(path).uri.toString()), play: play);
+  }
+
   @override
   Future<void> toggle() => _player.playOrPause();
   @override
   Future<void> seek(Duration position) => _player.seek(position);
+  @override
+  Future<void> setVolume(double volume) => _player.setVolume(volume);
   @override
   Future<void> dispose() => _player.dispose();
 }
@@ -77,6 +94,7 @@ class _AudioPlayerDialogState extends State<AudioPlayerDialog> {
   Duration _position = Duration.zero;
   Duration _duration = Duration.zero;
   bool _playing = false;
+  double _volume = 100;
   bool _opening = true;
   Object? _playerError;
   Object? _waveformError;
@@ -146,6 +164,9 @@ class _AudioPlayerDialogState extends State<AudioPlayerDialog> {
         }),
         player.playing.listen((value) {
           if (mounted) setState(() => _playing = value);
+        }),
+        player.volume.listen((value) {
+          if (mounted) setState(() => _volume = value.clamp(0, 100));
         }),
         player.errors.listen((value) {
           if (mounted) setState(() => _playerError = value);
@@ -233,165 +254,163 @@ class _AudioPlayerDialogState extends State<AudioPlayerDialog> {
       ),
       content: SizedBox(
         width: 700,
-        child: Listener(
-          onPointerSignal: (event) {
-            if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
-              _stopFollowing();
-            }
-          },
-          child: NotificationListener<UserScrollNotification>(
-            onNotification: (notification) {
-              if (notification.direction != ScrollDirection.idle) {
-                _stopFollowing();
-              }
-              return false;
-            },
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  if (_playerError != null)
-                    Text(
-                      strings.playerError('$_playerError'),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    ),
-                  Row(
-                    children: [
-                      IconButton(
-                        tooltip: _playing
-                            ? strings.pauseAudio
-                            : strings.playAudio,
-                        onPressed: _opening || _playerError != null
-                            ? null
-                            : () => _command((player) => player.toggle()),
-                        icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
-                      ),
-                      Text('${_time(_position)} / ${_time(_duration)}'),
-                    ],
-                  ),
-                  if (_waveformLoading)
-                    const LinearProgressIndicator()
-                  else if (_ffmpegMissing)
-                    Text(
-                      strings.waveformMissing,
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    )
-                  else if (_waveformError != null)
-                    Text(
-                      strings.waveformError('$_waveformError'),
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
-                      ),
-                    )
-                  else
-                    SizedBox(
-                      height: 76,
-                      child: LayoutBuilder(
-                        builder: (context, constraints) => GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTapUp: durationMs <= 0 || _playerError != null
-                              ? null
-                              : (details) {
-                                  final value =
-                                      (details.localPosition.dx /
-                                              constraints.maxWidth)
-                                          .clamp(0.0, 1.0);
-                                  _command(
-                                    (player) => player.seek(
-                                      Duration(
-                                        milliseconds: (value * durationMs)
-                                            .round(),
-                                      ),
-                                    ),
-                                  );
-                                },
-                          child: CustomPaint(
-                            painter: _WaveformPainter(
-                              _peaks!,
-                              fraction,
-                              Theme.of(context).colorScheme,
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  Slider(
-                    value: fraction,
-                    semanticFormatterCallback: (value) => _time(
-                      Duration(milliseconds: (value * durationMs).round()),
-                    ),
-                    onChanged: durationMs <= 0 || _playerError != null
+        height: math.max(200, MediaQuery.sizeOf(context).height * 0.65),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (_playerError != null)
+              Text(
+                strings.playerError('$_playerError'),
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            Row(
+              children: [
+                IconButton(
+                  tooltip: _playing ? strings.pauseAudio : strings.playAudio,
+                  onPressed: _opening || _playerError != null
+                      ? null
+                      : () => _command((player) => player.toggle()),
+                  icon: Icon(_playing ? Icons.pause : Icons.play_arrow),
+                ),
+                Text('${_time(_position)} / ${_time(_duration)}'),
+                const Spacer(),
+                Icon(Icons.volume_up, semanticLabel: strings.playerVolume),
+                SizedBox(
+                  width: 150,
+                  child: Slider(
+                    value: _volume,
+                    min: 0,
+                    max: 100,
+                    semanticFormatterCallback: (value) =>
+                        strings.playerVolumeValue(value.round()),
+                    onChanged: _opening || _playerError != null
                         ? null
-                        : (value) => _command(
-                            (player) => player.seek(
-                              Duration(
-                                milliseconds: (value * durationMs).round(),
-                              ),
-                            ),
-                          ),
+                        : (value) {
+                            setState(() => _volume = value);
+                            _command((player) => player.setVolume(value));
+                          },
                   ),
-                  if (transcript == null)
-                    Text(strings.noTranscripts)
-                  else ...[
-                    DropdownButtonFormField<int>(
-                      initialValue: _version,
-                      decoration: InputDecoration(
-                        labelText: strings.playerTranscriptVersion,
-                      ),
-                      items: [
-                        for (var i = 0; i < widget.transcripts.length; i++)
-                          DropdownMenuItem(
-                            value: i,
-                            child: Text(
-                              '${widget.transcripts[i]['engine']} / ${widget.transcripts[i]['model']} — ${widget.transcripts[i]['createdAt']}',
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                          ),
-                      ],
-                      onChanged: (value) {
-                        if (value != null) {
-                          setState(() => _version = value);
-                          if (_followTranscript) _followActiveSegment();
-                        }
-                      },
-                    ),
-                    if (segments == null || segments.isEmpty) ...[
-                      Text(strings.noTranscriptTiming),
-                      SelectableText(transcript['text'] as String),
-                    ] else ...[
-                      Text(strings.segmentTimingNote),
-                      ExpansionTile(
-                        title: Text(strings.fullTranscript),
-                        children: [
-                          SelectableText(transcript['text'] as String),
-                        ],
-                      ),
-                      for (var index = 0; index < segments.length; index++)
-                        _SegmentRow(
-                          key: index == activeIndex ? _activeSegmentKey : null,
-                          segment: segments[index],
-                          active: index == activeIndex,
-                          onTap: _opening || _playerError != null
-                              ? null
-                              : () => _command(
-                                  (player) => player.seek(
-                                    Duration(
-                                      milliseconds: segments[index].startMs,
-                                    ),
-                                  ),
-                                ),
-                        ),
-                    ],
-                  ],
-                ],
+                ),
+              ],
+            ),
+            _WaveformTimeline(
+              peaks: _peaks,
+              fraction: fraction,
+              position: _position,
+              duration: _duration,
+              enabled: durationMs > 0 && !_opening && _playerError == null,
+              onSeek: (value) => _command(
+                (player) => player.seek(
+                  Duration(milliseconds: (value * durationMs).round()),
+                ),
               ),
             ),
-          ),
+            if (_waveformLoading)
+              Text(strings.waveformLoading)
+            else if (_ffmpegMissing || _waveformError != null)
+            Tooltip(
+              message: _ffmpegMissing
+                    ? strings.waveformMissing
+                    : strings.waveformError('$_waveformError'),
+              child: Text(
+                _ffmpegMissing
+                    ? strings.waveformMissing
+                    : strings.waveformError('$_waveformError'),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: Theme.of(context).colorScheme.error),
+              ),
+            ),
+            Expanded(
+              child: Listener(
+                onPointerSignal: (event) {
+                  if (event is PointerScrollEvent && event.scrollDelta.dy != 0) {
+                    _stopFollowing();
+                  }
+                },
+                child: NotificationListener<UserScrollNotification>(
+                  onNotification: (notification) {
+                    if (notification.direction != ScrollDirection.idle) {
+                      _stopFollowing();
+                    }
+                    return false;
+                  },
+                  child: SingleChildScrollView(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        if (transcript == null)
+                          Text(strings.noTranscripts)
+                        else ...[
+                          DropdownButtonFormField<int>(
+                            initialValue: _version,
+                            decoration: InputDecoration(
+                              labelText: strings.playerTranscriptVersion,
+                            ),
+                            items: [
+                              for (
+                                var i = 0;
+                                i < widget.transcripts.length;
+                                i++
+                              )
+                                DropdownMenuItem(
+                                  value: i,
+                                  child: Text(
+                                    '${widget.transcripts[i]['engine']} / ${widget.transcripts[i]['model']} — ${widget.transcripts[i]['createdAt']}',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                            ],
+                            onChanged: (value) {
+                              if (value != null) {
+                                setState(() => _version = value);
+                                if (_followTranscript) _followActiveSegment();
+                              }
+                            },
+                          ),
+                          if (segments == null || segments.isEmpty) ...[
+                            Text(strings.noTranscriptTiming),
+                            SelectableText(transcript['text'] as String),
+                          ] else ...[
+                            Text(strings.segmentTimingNote),
+                            ExpansionTile(
+                              title: Text(strings.fullTranscript),
+                              children: [
+                                SelectableText(transcript['text'] as String),
+                              ],
+                            ),
+                            for (
+                              var index = 0;
+                              index < segments.length;
+                              index++
+                            )
+                              _SegmentRow(
+                                key: index == activeIndex
+                                    ? _activeSegmentKey
+                                    : null,
+                                segment: segments[index],
+                                active: index == activeIndex,
+                                onTap: _opening || _playerError != null
+                                    ? null
+                                    : () => _command(
+                                        (player) => player.seek(
+                                          Duration(
+                                            milliseconds:
+                                                segments[index].startMs,
+                                          ),
+                                        ),
+                                      ),
+                              ),
+                          ],
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
       actions: [
@@ -473,6 +492,128 @@ String _time(Duration duration) {
   return '$hours:$minutes:$seconds';
 }
 
+class _WaveformTimeline extends StatelessWidget {
+  const _WaveformTimeline({
+    required this.peaks,
+    required this.fraction,
+    required this.position,
+    required this.duration,
+    required this.enabled,
+    required this.onSeek,
+  });
+
+  final List<double>? peaks;
+  final double fraction;
+  final Duration position;
+  final Duration duration;
+  final bool enabled;
+  final ValueChanged<double> onSeek;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final colors = Theme.of(context).colorScheme;
+    void adjust(double delta) => onSeek((fraction + delta).clamp(0, 1));
+    return Semantics(
+      label: strings.playerTimeline,
+      value: '${_time(position)} / ${_time(duration)}',
+      increasedValue: _time(
+        Duration(
+          milliseconds:
+              (duration.inMilliseconds * (fraction + 0.05).clamp(0, 1)).round(),
+        ),
+      ),
+      decreasedValue: _time(
+        Duration(
+          milliseconds:
+              (duration.inMilliseconds * (fraction - 0.05).clamp(0, 1)).round(),
+        ),
+      ),
+      onIncrease: enabled ? () => adjust(0.05) : null,
+      onDecrease: enabled ? () => adjust(-0.05) : null,
+      child: Focus(
+        onKeyEvent: (node, event) {
+          if (!enabled || (event is! KeyDownEvent && event is! KeyRepeatEvent)) {
+            return KeyEventResult.ignored;
+          }
+          if (event.logicalKey == LogicalKeyboardKey.arrowRight) {
+            adjust(0.05);
+          } else if (event.logicalKey == LogicalKeyboardKey.arrowLeft) {
+            adjust(-0.05);
+          } else {
+            return KeyEventResult.ignored;
+          }
+          return KeyEventResult.handled;
+        },
+        child: SizedBox(
+          height: 80,
+          child: LayoutBuilder(
+            builder: (context, constraints) {
+              final width = constraints.maxWidth;
+              return GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTapUp: enabled && width > 0
+                    ? (details) => onSeek(
+                        (details.localPosition.dx / width).clamp(0.0, 1.0),
+                      )
+                    : null,
+                child: Stack(
+                  children: [
+                    Positioned.fill(
+                      child: CustomPaint(
+                        painter: _WaveformPainter(
+                          peaks ?? const [],
+                          fraction,
+                          colors,
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      left: (width * fraction).clamp(
+                        0.0,
+                        math.max(0.0, width - 2),
+                      ),
+                      top: 0,
+                      bottom: 0,
+                      child: Container(width: 2, color: colors.primary),
+                    ),
+                    Positioned(
+                      left: (width * fraction - 28).clamp(
+                        0.0,
+                        math.max(0.0, width - 70),
+                      ),
+                      top: 0,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: colors.primary,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 4,
+                            vertical: 1,
+                          ),
+                          child: Text(
+                            _time(position),
+                            style: TextStyle(
+                              color: colors.onPrimary,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class _WaveformPainter extends CustomPainter {
   _WaveformPainter(this.peaks, this.fraction, this.colors);
   final List<double> peaks;
@@ -481,6 +622,7 @@ class _WaveformPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
+    if (peaks.isEmpty) return;
     final played = Paint()
       ..color = colors.primary
       ..strokeWidth = 2;
