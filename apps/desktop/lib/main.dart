@@ -914,6 +914,83 @@ class SpeechLanguageDialog extends StatefulWidget {
   State<SpeechLanguageDialog> createState() => _SpeechLanguageDialogState();
 }
 
+class DefaultLanguageDialog extends StatefulWidget {
+  const DefaultLanguageDialog({
+    super.key,
+    required this.languages,
+    required this.initialLanguage,
+  });
+
+  final List<WhisperLanguage> languages;
+  final String initialLanguage;
+
+  @override
+  State<DefaultLanguageDialog> createState() => _DefaultLanguageDialogState();
+}
+
+class _DefaultLanguageDialogState extends State<DefaultLanguageDialog> {
+  final _controller = TextEditingController();
+  late String _selected = widget.initialLanguage;
+  bool _initialized = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!_initialized) {
+      _controller.text = _selected == 'auto'
+          ? AppLocalizations.of(context)!.automaticDetection
+          : whisperLanguageByCode(_selected)?.label ?? '';
+      _initialized = true;
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(strings.defaultSpeechLanguage),
+      content: SizedBox(
+        width: 400,
+        child: LanguageDropdown(
+          languages: widget.languages,
+          label: strings.speechLanguage,
+          specialValue: 'auto',
+          specialLabel: strings.automaticDetection,
+          selected: _selected,
+          controller: _controller,
+          onSelected: (value) => setState(() => _selected = value),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(strings.cancel),
+        ),
+        ValueListenableBuilder<TextEditingValue>(
+          valueListenable: _controller,
+          builder: (context, value, child) {
+            final label = _selected == 'auto'
+                ? strings.automaticDetection
+                : whisperLanguageByCode(_selected)?.label;
+            return FilledButton(
+              onPressed: value.text == label
+                  ? () => Navigator.pop(context, _selected)
+                  : null,
+              child: Text(strings.useLanguage),
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
 class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
   final _controller = TextEditingController();
   late WhisperModel _model = widget.model;
@@ -1472,16 +1549,30 @@ class _TopBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            SizedBox(
-              width: 200,
-              child: LanguageDropdown(
-                languages: availableLanguages,
-                label: strings.defaultSpeechLanguage,
-                specialValue: 'auto',
-                specialLabel: strings.automaticDetection,
-                selected: defaultLanguage,
-                enabled: libraryReady,
-                onSelected: onDefaultLanguageChanged,
+            Tooltip(
+              message: strings.defaultSpeechLanguage,
+              child: OutlinedButton.icon(
+                onPressed: libraryReady
+                    ? () async {
+                        final selected = await showDialog<String>(
+                          context: context,
+                          builder: (context) => DefaultLanguageDialog(
+                            languages: availableLanguages,
+                            initialLanguage: defaultLanguage,
+                          ),
+                        );
+                        if (selected != null && context.mounted) {
+                          onDefaultLanguageChanged(selected);
+                        }
+                      }
+                    : null,
+                icon: const Icon(Icons.language, size: 18),
+                label: Text(
+                  defaultLanguage == 'auto'
+                      ? strings.automaticDetection
+                      : whisperLanguageByCode(defaultLanguage)?.label ??
+                            defaultLanguage,
+                ),
               ),
             ),
             const SizedBox(width: 8),

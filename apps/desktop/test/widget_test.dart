@@ -11,6 +11,99 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets(
+    'default language dialog confirms changes and supports cancellation',
+    (tester) async {
+      String? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () async => result = await showDialog<String>(
+                  context: context,
+                  builder: (context) => DefaultLanguageDialog(
+                    languages: whisperLanguages,
+                    initialLanguage: result ?? 'auto',
+                  ),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'magyar');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hungarian - Magyar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      expect(result, isNull);
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'magyar');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Hungarian - Magyar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use language'));
+      await tester.pumpAndSettle();
+      expect(result, 'hu');
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), 'automatic');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Automatic detection'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Use language'));
+      await tester.pumpAndSettle();
+      expect(result, 'auto');
+    },
+  );
+
+  testWidgets('default language dialog is localized in both themes', (
+    tester,
+  ) async {
+    for (final locale in [const Locale('en'), const Locale('hu')]) {
+      for (final brightness in [Brightness.light, Brightness.dark]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            theme: ThemeData(brightness: brightness),
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: DefaultLanguageDialog(
+                languages: whisperLanguages,
+                initialLanguage: 'auto',
+              ),
+            ),
+          ),
+        );
+        final strings = lookupAppLocalizations(locale);
+        expect(find.text(strings.defaultSpeechLanguage), findsOneWidget);
+        expect(
+          tester.widget<TextField>(find.byType(TextField)).controller!.text,
+          strings.automaticDetection,
+        );
+        expect(find.text(strings.useLanguage), findsOneWidget);
+      }
+    }
+  });
+
   testWidgets('language search restores the selected value when abandoned', (
     tester,
   ) async {
@@ -412,6 +505,8 @@ void main() {
     expect(find.text('Choose audio files'), findsOneWidget);
     expect(find.text('Open library'), findsOneWidget);
     expect(find.text('About'), findsOneWidget);
+    expect(find.byTooltip('Default speech language'), findsOneWidget);
+    expect(find.byType(LanguageDropdown), findsNothing);
 
     await tester.tap(find.text('About'));
     await tester.pumpAndSettle();

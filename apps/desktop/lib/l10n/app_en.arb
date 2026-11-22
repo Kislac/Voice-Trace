@@ -73,6 +73,7 @@
   "downloadModel": "Download model",
   "speechLanguage": "Speech language",
   "defaultSpeechLanguage": "Default speech language",
+  "useLanguage": "Use language",
   "transcriptionModel": "Transcription model",
   "languageResetForModel": "This model does not support the previous language. Automatic detection is selected.",
   "filterLanguage": "Filter by language",
