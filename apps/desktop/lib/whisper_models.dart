@@ -52,6 +52,12 @@ const whisperModels = [
 class WhisperModelStore {
   WhisperModelStore(this.directory);
 
+  static Directory directoryForApplicationData(Directory directory) =>
+      Directory(
+        '${directory.path}${Platform.pathSeparator}'
+        '${Platform.isWindows ? 'Models' : 'models'}',
+      );
+
   final Directory directory;
 
   File fileFor(WhisperModel model) =>

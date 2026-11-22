@@ -447,6 +447,20 @@ Ez csak felületi elképzelés, nem végleges dizájn:
 A PC-s felület ne csak a mobilfelület nagyított változata legyen; legyen
 kényelmes hangarchívum- és átiratkezelő munkaállomás.
 
+### Megjelenési témák -- minden platformon
+
+-   A felület kezdetben világos és sötét témát támogasson, amelyek
+    közül a felhasználó választhat.
+-   A felületi elemek színei központilag meghatározott, jelentésük
+    szerinti témaszínekhez kapcsolódjanak, ne az egyes elemekben
+    rögzített színértékekhez. Ez az újonnan hozzáadott elemekre és
+    állapotaikra is vonatkozik.
+-   A témarendszer tegye lehetővé további témák későbbi egyszerű
+    létrehozását anélkül, hogy minden felületi elemet külön át kellene
+    írni. További témák létrehozása kezdetben nem kötelező.
+-   A szövegek, vezérlők és állapotjelzések mindkét témában
+    olvashatók és megkülönböztethetők legyenek.
+
 ### PC-s további javaslatok -- még nem elfogadott követelmények
 
 -   Külső átiratok importálása (TXT, SRT, VTT, JSON).
@@ -563,6 +577,14 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 -   Keresés az átiratok mellett összefoglalókban is.
 -   Szűrés dátum, nyelv, modell, beszélő és címke alapján.
 
+### Megjelenési témák
+
+-   Mi legyen az alapértelmezett téma, és kövesse-e az alkalmazás az
+    operációs rendszer beállítását?
+-   Hogyan őrizzük meg és szinkronizáljuk a témaválasztást?
+-   Később csak az alkalmazás fejlesztői, vagy a felhasználók is
+    létrehozhassanak egyéni témákat?
+
 ### Export
 
 -   TXT, PDF, SRT, VTT, JSON vagy más formátumok.
@@ -622,6 +644,10 @@ A következő elveket a projekt fejlesztése során tartsd be:
 15. **Ne készíts fejlesztési időtervet vagy ütemezést, amíg a
     felhasználó ezt külön nem kéri.** Jelenleg a cél a technikai
     követelmények tisztázása.
+16. **A felületet témázhatóan készítsd.** Az új elemek és állapotaik
+    színeit központi, jelentés szerinti témaszínekből használd, ne
+    rögzítsd őket közvetlenül az elemekben; a világos és sötét témában
+    is ellenőrizd az olvashatóságot.
 
 ## 14. Javasolt projektalapú dokumentumok
 

@@ -13,9 +13,15 @@ class WhisperSelection {
 }
 
 class ModelDialog extends StatefulWidget {
-  const ModelDialog({super.key, required this.directory, this.selection});
+  const ModelDialog({
+    super.key,
+    required this.modelDirectory,
+    required this.settingsDirectory,
+    this.selection,
+  });
 
-  final Directory directory;
+  final Directory modelDirectory;
+  final Directory settingsDirectory;
   final WhisperSelection? selection;
 
   @override
@@ -23,11 +29,10 @@ class ModelDialog extends StatefulWidget {
 }
 
 class _ModelDialogState extends State<ModelDialog> {
-  late final WhisperModelStore _store = WhisperModelStore(
-    Directory('${widget.directory.path}/models'),
-  );
+  late final WhisperModelStore _store = WhisperModelStore(widget.modelDirectory);
   late final File _runtimeFile = File(
-    '${widget.directory.path}/whisper-runtime.txt',
+    '${widget.settingsDirectory.path}${Platform.pathSeparator}'
+    'whisper-runtime.txt',
   );
   final Set<String> _available = {};
   String? _executable;
@@ -68,7 +73,7 @@ class _ModelDialogState extends State<ModelDialog> {
         ],
       );
       if (selected == null) return;
-      await widget.directory.create(recursive: true);
+      await widget.settingsDirectory.create(recursive: true);
       await _runtimeFile.writeAsString(selected.path, flush: true);
       if (mounted) setState(() => _executable = selected.path);
     } catch (error) {

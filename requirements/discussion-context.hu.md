@@ -54,6 +54,13 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - Több fájl feldolgozható háttérsorban; egy fájl hibája nem állíthatja le a többit.
 - A teljes átiratállományban lehessen keresni, és a találat nyissa meg a megfelelő felvételt és szövegrészt.
 
+### Megjelenés
+
+- Minden platform felülete támogassa a választható világos és sötét témát.
+- Az elemek és állapotaik színei központi, jelentés szerinti témaszínekből
+  származzanak, hogy később további témák is egyszerűen létrehozhatók
+  legyenek; további témák kezdetben nem kötelezők.
+
 ### Költségek és opcionális AI
 
 - Az összefoglalók és egyéb generatív AI-funkciók opcionálisak; az alapvető rögzítéshez és átíráshoz nem szükségesek.
@@ -71,6 +78,8 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - Első modellkatalógus, modellformátumok és futtatókörnyezetek.
 - Átiratverziók kapcsolata az élő, utólagos és kézzel javított szöveg között.
 - Exportformátumok, mappák, címkék, jegyzetek és további keresési szűrők.
+- A téma alapértelmezése, rendszerbeállításhoz igazítása, megőrzése és
+  szinkronizálása, valamint a későbbi egyéni témák létrehozásának módja.
 - Nyílt forráskódú licenc.
 - A tartós helyi adatbázis és archívumstruktúra, Windows/Linux csomagolás, natív audio/fájl adapterek és offline STT runtime.
 

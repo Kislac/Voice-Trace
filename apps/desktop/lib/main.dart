@@ -72,6 +72,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   bool _isRefreshingFolders = false;
   String? _folderError;
   Directory? _supportDirectory;
+  Directory? _modelDirectory;
   WhisperSelection? _whisperSelection;
   String? _transcribingPath;
   String _searchQuery = '';
@@ -93,8 +94,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         return;
       }
       _archiveLibrary = archive;
-      final directory = await getApplicationSupportDirectory();
-      _supportDirectory = directory;
+      final supportDirectory = await getApplicationSupportDirectory();
+      _supportDirectory = supportDirectory;
+      _modelDirectory = WhisperModelStore.directoryForApplicationData(
+        Platform.isWindows ? archive.directory : supportDirectory,
+      );
       final folders = await archive.loadFolders();
       setState(() => _folders.addAll(folders));
       await _refreshFolders();
@@ -200,8 +204,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _selectModel() async {
-    final directory = _supportDirectory;
-    if (directory == null) {
+    final modelDirectory = _modelDirectory;
+    final supportDirectory = _supportDirectory;
+    if (modelDirectory == null || supportDirectory == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Application storage is unavailable.')),
       );
@@ -210,7 +215,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     final selection = await showDialog<WhisperSelection>(
       context: context,
       builder: (context) =>
-          ModelDialog(directory: directory, selection: _whisperSelection),
+          ModelDialog(
+            modelDirectory: modelDirectory,
+            settingsDirectory: supportDirectory,
+            selection: _whisperSelection,
+          ),
     );
     if (mounted && selection != null) {
       setState(() => _whisperSelection = selection);
@@ -219,9 +228,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   Future<void> _transcribe(ImportedAudio recording) async {
     final selection = _whisperSelection;
-    final directory = _supportDirectory;
+    final modelDirectory = _modelDirectory;
     final archive = _archiveLibrary;
-    if (selection == null || directory == null) {
+    if (selection == null || modelDirectory == null) {
       await _selectModel();
       return;
     }
@@ -233,9 +242,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
     setState(() => _transcribingPath = recording.path);
     try {
-      final modelStore = WhisperModelStore(
-        Directory('${directory.path}/models'),
-      );
+      final modelStore = WhisperModelStore(modelDirectory);
       if (!await modelStore.isValid(selection.model)) {
         throw StateError('The selected model is missing or corrupted.');
       }

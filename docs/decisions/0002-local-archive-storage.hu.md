@@ -14,7 +14,10 @@ A hangfájlok mellett több, egymástól független átiratverzió, összefoglal
 - Az importált hangfájlok maradjanak az eredeti helyükön; a katalógus útvonalhivatkozásokat tároljon.
 - A mappahivatkozások, átiratverziók és a későbbi feldolgozási rekordok a SQLite-katalógusba kerüljenek.
 - Az alkalmazásból egy művelettel megnyitható legyen az archívumkönyvtár.
-- A letöltött modellfájlok és a runtime helyi beállítása maradjon az operációs rendszer alkalmazásadat-könyvtárában, ne a repositoryban és ne az archívumkönyvtárban.
+- Windows alatt a letöltött modellfájlok a `%USERPROFILE%\Voice Archive\Models` könyvtárba kerüljenek.
+- A runtime kiválasztott elérési útja maradjon az operációs rendszer alkalmazásadat-könyvtárában; maga a kiválasztott runtime maradjon a saját helyén.
+- Nem Windows platformokon a letöltött modellfájlok is az operációs rendszer alkalmazásadat-könyvtárába kerüljenek.
+- A modellfájlok és a helyi beállítások ne kerüljenek a repositoryba.
 
 ## Indoklás
 
@@ -22,8 +25,8 @@ Az adatbázis lehetővé teszi, hogy egy hanghoz sok verziózott feldolgozási e
 
 ## Következmények
 
-- A könyvtár tartalmazza a `catalog.sqlite` fájlt; mentéskor ezt és a kívánt eredeti hangmappákat együtt kell kezelni.
+- Windows alatt a könyvtár tartalmazza a `catalog.sqlite` adatbázist és a `Models` modellkönyvtárat; mentéskor ezeket és a kívánt eredeti hangmappákat együtt kell kezelni.
 - A hivatkozás érvénytelenné válik, ha a felhasználó egy hangfájlt külsőleg áthelyez vagy töröl; ennek kezelése külön felhasználói munkafolyamatot igényel.
-- A modellcache és a runtime beállítása az archívum könyvtárától függetlenül kezelhető.
+- A runtime beállítása az archívum könyvtárától függetlenül kezelhető. A kiválasztott runtime futtatható fájlja nem másolódik az archívumba.
 - A felhasználói adatokat és az adatbázist nem szabad a Git-repositoryba menteni.
 - Más platformokon a könyvtár platformnak megfelelő felhasználói helyét külön kell meghatározni.
