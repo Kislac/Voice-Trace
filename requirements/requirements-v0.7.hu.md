@@ -461,6 +461,23 @@ kényelmes hangarchívum- és átiratkezelő munkaállomás.
 -   A szövegek, vezérlők és állapotjelzések mindkét témában
     olvashatók és megkülönböztethetők legyenek.
 
+### Felületi lokalizáció -- minden platformon
+
+-   Az alkalmazás felülete több nyelvet támogasson; az alapértelmezett
+    nyelv az angol. A magyar fordítás az angollal párhuzamosan
+    készülhet és támogatandó.
+-   A felhasználó számára megjelenő alkalmazásszövegek -- többek között
+    feliratok, gombok, üzenetek, hibák és akadálymentesítési címkék --
+    fordítási erőforrásokból származzanak, ne a felületi elemekbe
+    közvetlenül beírt szövegekből.
+-   Új nyelv lehetőleg egy-két fordítási fájl elkészítésével legyen
+    hozzáadható, a felületi elemek átírása nélkül. A rendszer kezelje a
+    változókat és a nyelvfüggő többes számot, valamint a dátumok,
+    időpontok és számok nyelvi formázását.
+-   A felületi nyelv külön fogalom a hangfelvétel és az STT által
+    támogatott nyelvek nyelvétől; az utóbbiakat a motor és a modell
+    képességei határozzák meg.
+
 ### PC-s további javaslatok -- még nem elfogadott követelmények
 
 -   Külső átiratok importálása (TXT, SRT, VTT, JSON).
@@ -585,6 +602,13 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 -   Később csak az alkalmazás fejlesztői, vagy a felhasználók is
     létrehozhassanak egyéni témákat?
 
+### Felületi lokalizáció
+
+-   Hogyan választható ki és őrződik meg a felületi nyelv? Követhető-e
+    opcionálisan az operációs rendszer nyelvi beállítása?
+-   Mi történjen, ha egy támogatott nyelv valamely fordítása hiányzik,
+    vagy az operációs rendszer nyelve nem támogatott?
+
 ### Export
 
 -   TXT, PDF, SRT, VTT, JSON vagy más formátumok.
@@ -648,6 +672,10 @@ A következő elveket a projekt fejlesztése során tartsd be:
     színeit központi, jelentés szerinti témaszínekből használd, ne
     rögzítsd őket közvetlenül az elemekben; a világos és sötét témában
     is ellenőrizd az olvashatóságot.
+17. **A felületet lokalizálhatóan készítsd.** Az új vagy módosított,
+    felhasználónak megjelenő alkalmazásszövegeket fordítási
+    erőforrásokban kezeld, ne közvetlenül a felületi elemekben; a
+    változókat és többes számokat is a lokalizációs megoldás kezelje.
 
 ## 14. Javasolt projektalapú dokumentumok
 

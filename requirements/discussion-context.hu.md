@@ -60,6 +60,11 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - Az elemek és állapotaik színei központi, jelentés szerinti témaszínekből
   származzanak, hogy később további témák is egyszerűen létrehozhatók
   legyenek; további témák kezdetben nem kötelezők.
+- A felületi nyelv alapértelmezésben angol; magyar fordítás párhuzamosan
+  készülhet. A felhasználónak megjelenő alkalmazásszövegek fordítási
+  erőforrásokból származzanak, hogy további nyelvek lehetőleg egy-két
+  fordítási fájllal, a felület átírása nélkül hozzáadhatók legyenek.
+- A felületi lokalizáció külön kezelendő a felvétel és az STT nyelvétől.
 
 ### Költségek és opcionális AI
 
@@ -80,6 +85,8 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - Exportformátumok, mappák, címkék, jegyzetek és további keresési szűrők.
 - A téma alapértelmezése, rendszerbeállításhoz igazítása, megőrzése és
   szinkronizálása, valamint a későbbi egyéni témák létrehozásának módja.
+- A felületi nyelv kiválasztása és megőrzése, a rendszernyelv opcionális
+  követése és a hiányzó fordítások kezelése.
 - Nyílt forráskódú licenc.
 - A tartós helyi adatbázis és archívumstruktúra, Windows/Linux csomagolás, natív audio/fájl adapterek és offline STT runtime.
 
