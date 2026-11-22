@@ -5,8 +5,76 @@ import 'package:material_ui/material_ui.dart';
 import 'package:voice_trace/l10n/app_localizations.dart';
 import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
+import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('shows determinate and indeterminate transcription progress', (
+    tester,
+  ) async {
+    Future<void> showProgress(double? progress) => tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('hu'),
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: TranscriptionProgressIndicator(progress: progress),
+        ),
+      ),
+    );
+
+    await showProgress(null);
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    await showProgress(0.42);
+    expect(find.text('42%'), findsOneWidget);
+    expect(find.byTooltip('Átírás: 42%'), findsOneWidget);
+  });
+
+  testWidgets('distinguishes transcript status in both themes and languages', (
+    tester,
+  ) async {
+    var presses = 0;
+    for (final locale in [const Locale('en'), const Locale('hu')]) {
+      for (final brightness in [Brightness.light, Brightness.dark]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            theme: ThemeData(brightness: brightness),
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Row(
+                children: [
+                  TranscriptStatusButton(
+                    hasTranscript: true,
+                    onPressed: () => presses++,
+                  ),
+                  TranscriptStatusButton(
+                    hasTranscript: false,
+                    onPressed: () => presses++,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        final strings = lookupAppLocalizations(locale);
+        expect(find.byTooltip(strings.transcriptAvailable), findsOneWidget);
+        expect(find.byTooltip(strings.noTranscripts), findsOneWidget);
+        expect(find.byIcon(Icons.task_outlined), findsOneWidget);
+        expect(find.byIcon(Icons.description_outlined), findsOneWidget);
+        await tester.tap(find.byTooltip(strings.transcriptAvailable));
+        await tester.tap(find.byTooltip(strings.noTranscripts));
+      }
+    }
+    expect(presses, 8);
+  });
+
   testWidgets('shows the audio library empty state', (tester) async {
     await tester.pumpWidget(const VoiceTraceApp(initializeStorage: false));
 
@@ -100,9 +168,89 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Offline Whisper modellek'), findsOneWidget);
-    expect(find.text('Futtatókörnyezet kiválasztása'), findsOneWidget);
+    expect(find.text('Összes letöltése'), findsOneWidget);
     expect(find.byTooltip('Modell letöltése'), findsNWidgets(5));
     expect(find.text('Mégse'), findsOneWidget);
+  });
+
+  testWidgets('confirms bulk download without starting on cancel', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'voice_trace_models_ui_',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ModelDialog(
+              modelDirectory: directory,
+              settingsDirectory: directory,
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Download all'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('GiB is required'), findsOneWidget);
+    await tester.tap(find.text('Cancel').last);
+    await tester.pumpAndSettle();
+    expect(directory.listSync(), isEmpty);
+  });
+
+  testWidgets('removing a selected model immediately clears the selection', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'voice_trace_models_ui_',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final model = whisperModels.first;
+    final file = WhisperModelStore(directory).fileFor(model);
+    file.writeAsStringSync('corrupted model');
+    var removed = false;
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ModelDialog(
+              modelDirectory: directory,
+              settingsDirectory: directory,
+              selection: WhisperSelection(model),
+              onSelectionRemoved: () async {
+                removed = true;
+              },
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    await tester.runAsync(() async {
+      await tester.tap(find.byTooltip('Remove model'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove').last);
+      await tester.pump(const Duration(milliseconds: 300));
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    expect(removed, isTrue);
+    expect(file.existsSync(), isFalse);
   });
 
   testWidgets('uses readable semantic colors in both themes', (tester) async {

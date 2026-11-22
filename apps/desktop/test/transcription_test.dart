@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voice_trace/archive_library.dart';
+import 'package:voice_trace/runtime_manager.dart';
 import 'package:voice_trace/transcription.dart';
 import 'package:voice_trace/whisper_models.dart';
 
@@ -35,6 +36,7 @@ void main() {
         final transcripts = await store.loadFor(source.path);
         expect(transcripts, hasLength(2));
         expect(transcripts.last['model'], 'base');
+        expect(await library.transcriptPaths(), contains(source.path));
         expect(await store.loadFor('other.mp3'), isEmpty);
         expect(await source.readAsString(), 'original');
       } finally {
@@ -66,5 +68,36 @@ void main() {
     },
     skip: Platform.environment['WHISPER_TEST_ROOT'] == null,
     timeout: const Timeout(Duration(minutes: 10)),
+  );
+
+  test(
+    'installs managed runtimes and transcribes a sample',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_managed_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final paths = await RuntimeManager(directory).ensureInstalled((_, _) {});
+      expect((await Process.run(paths.ffmpeg, ['-version'])).exitCode, 0);
+      final store = WhisperModelStore(Directory('${directory.path}/models'));
+      await store.download(whisperModels.first, (_) {});
+      final progress = <double>[];
+      final text =
+          await WhisperCppEngine(
+            executable: paths.whisper,
+            ffmpeg: paths.ffmpeg,
+          ).transcribe(
+            audioPath:
+                '${Platform.environment['WHISPER_TEST_ROOT']}/samples/jfk.wav',
+            modelPath: store.fileFor(whisperModels.first).path,
+            onProgress: progress.add,
+          );
+      expect(text.trim(), isNotEmpty);
+      expect(progress, isNotEmpty);
+    },
+    skip:
+        Platform.environment['VOICE_TRACE_RUNTIME_INTEGRATION'] != '1' ||
+        Platform.environment['WHISPER_TEST_ROOT'] == null,
+    timeout: const Timeout(Duration(minutes: 15)),
   );
 }

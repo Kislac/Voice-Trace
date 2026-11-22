@@ -24,13 +24,19 @@ Run `flutter gen-l10n` after editing translation files before running tests.
 
 ## Offline transcription
 
-Install FFmpeg and build the CPU-only whisper.cpp runtime as described in the [Windows setup guide](../../docs/development/windows-setup.hu.md). FFmpeg must be on `PATH`. The runtime is selected separately and is not bundled with the app.
+On Windows x64, the app automatically downloads the pinned CPU-only whisper.cpp runtime and FFmpeg when a Whisper model is first downloaded or selected. Internet access is needed for the initial downloads; subsequent transcription is offline. The tools are installed in the application support directory and their downloaded archives are verified with pinned SHA-256 checksums. The FFmpeg download is approximately 109 MiB, in addition to the model and temporary disk space.
 
-1. Select **Models**, download a multilingual Whisper model, and choose the built `whisper-cli.exe` with **Choose runtime**. Select the downloaded model and click **Use model**.
+1. Select **Models**, download a multilingual Whisper model, select it, and click **Use model**. **Download all** downloads missing models sequentially after confirmation. Downloaded models can be removed individually.
 2. Import an audio file or add a folder, then use the **Transcribe** action on the recording. The runtime converts audio to a temporary WAV and runs locally.
 3. Use **View transcripts** on a recording to reopen saved transcript versions. Each version records the engine and model.
 
-Models are downloaded from the source recommended by whisper.cpp and verified against its published SHA-1 checksums. The models and runtime are MIT licensed. On Windows, the archive is created at `%USERPROFILE%\Voice Trace` on first app launch. It contains `VoiceTrace.sqlite` for folder references and transcript versions, and Whisper model files in `Models`; **Open library** opens this folder. The selected runtime path remains in the user's application support directory, and the selected `whisper-cli.exe` itself remains at its chosen location. On other platforms, models and the runtime selection remain in the application support directory. Application data is not stored in the repository. FFmpeg licensing depends on the selected build and configuration.
+Models are downloaded from the source recommended by whisper.cpp and verified against its published SHA-1 checksums. The selected model is remembered. Recordings with saved transcripts have a checked document icon; Whisper reports percentage progress during transcription, while audio conversion has an indeterminate indicator.
+
+**Settings > Offline tools** allows overriding either executable or restoring automatic management. The custom Whisper executable must be compatible with the whisper.cpp CLI arguments; arbitrary STT engines are not yet supported. An existing valid `whisper-runtime.txt` selection is retained as a custom override. User-selected executables are never deleted.
+
+The managed Whisper package is [whisper.cpp b5454](https://github.com/ggml-org/whisper.cpp/releases/tag/b5454), corresponding to v1.9.5 (MIT). The managed FFmpeg package is [Gyan.dev 9.0.2 essentials](https://www.gyan.dev/ffmpeg/builds/), a GPLv3 build downloaded directly from its publisher. Distribution of FFmpeg binaries requires separate license compliance review; the binary is not committed to this repository. Versions are updated deliberately with the application, not automatically to an untested latest release.
+
+On Windows, the archive is created at `%USERPROFILE%\Voice Trace` on first app launch. It contains `VoiceTrace.sqlite` for folder references and transcript versions, and Whisper model files in `Models`; **Open library** opens this folder. Application data is not stored in the repository.
 
 Voice Trace starts with its own database and application support directory. Data from earlier versions is not imported.
 

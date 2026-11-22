@@ -12,6 +12,7 @@ import 'archive_library.dart';
 import 'folder_library.dart';
 import 'l10n/app_localizations.dart';
 import 'model_dialog.dart';
+import 'runtime_manager.dart';
 import 'transcription.dart';
 import 'whisper_models.dart';
 
@@ -117,6 +118,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   Directory? _modelDirectory;
   WhisperSelection? _whisperSelection;
   String? _transcribingPath;
+  String? _activeModelId;
+  double? _transcriptionProgress;
+  final Set<String> _transcriptPaths = {};
   String _searchQuery = '';
   bool _isImporting = false;
 
@@ -139,8 +143,27 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       _modelDirectory = WhisperModelStore.directoryForApplicationData(
         Platform.isWindows ? archive.directory : supportDirectory,
       );
+      final selectionFile = File(
+        '${supportDirectory.path}/selected-whisper-model.txt',
+      );
+      if (await selectionFile.exists()) {
+        final selectedId = (await selectionFile.readAsString()).trim();
+        for (final model in whisperModels) {
+          if (model.id == selectedId &&
+              await WhisperModelStore(_modelDirectory!)
+                  .fileFor(model)
+                  .exists()) {
+            _whisperSelection = WhisperSelection(model);
+            break;
+          }
+        }
+      }
       final folders = await archive.loadFolders();
-      setState(() => _folders.addAll(folders));
+      final transcriptPaths = await archive.transcriptPaths();
+      setState(() {
+        _folders.addAll(folders);
+        _transcriptPaths.addAll(transcriptPaths);
+      });
       await _refreshFolders();
       if (!mounted) return;
       _folderRefreshTimer = Timer.periodic(
@@ -273,10 +296,33 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         modelDirectory: modelDirectory,
         settingsDirectory: supportDirectory,
         selection: _whisperSelection,
+        activeModelId: _activeModelId,
+        onSelectionRemoved: () async {
+          setState(() => _whisperSelection = null);
+          final file = File(
+            '${supportDirectory.path}/selected-whisper-model.txt',
+          );
+          if (await file.exists()) await file.delete();
+        },
       ),
     );
     if (mounted && selection != null) {
       setState(() => _whisperSelection = selection);
+      try {
+        await supportDirectory.create(recursive: true);
+        await File('${supportDirectory.path}/selected-whisper-model.txt')
+            .writeAsString(selection.model.id, flush: true);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.modelSetupFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
     }
   }
 
@@ -294,7 +340,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       );
       return;
     }
-    setState(() => _transcribingPath = recording.path);
+    setState(() {
+      _transcribingPath = recording.path;
+      _activeModelId = selection.model.id;
+    });
     try {
       final modelStore = WhisperModelStore(modelDirectory);
       if (!await modelStore.isValid(selection.model)) {
@@ -305,10 +354,18 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         }
         return;
       }
-      final engine = WhisperCppEngine(executable: selection.executable);
+      final runtimePaths = await RuntimeManager(_supportDirectory!)
+          .ensureInstalled((_, _) {});
+      final engine = WhisperCppEngine(
+        executable: runtimePaths.whisper,
+        ffmpeg: runtimePaths.ffmpeg,
+      );
       final text = await engine.transcribe(
         audioPath: recording.path,
         modelPath: modelStore.fileFor(selection.model).path,
+        onProgress: (progress) {
+          if (mounted) setState(() => _transcriptionProgress = progress);
+        },
       );
       await TranscriptStore(archive).save(
         audioPath: recording.path,
@@ -317,6 +374,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         text: text,
       );
       if (!mounted) return;
+      setState(() => _transcriptPaths.add(recording.path));
       await showDialog<void>(
         context: context,
         builder: (context) => AlertDialog(
@@ -358,7 +416,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _transcribingPath = null);
+      if (mounted) {
+        setState(() {
+          _transcribingPath = null;
+          _activeModelId = null;
+          _transcriptionProgress = null;
+        });
+      }
     }
   }
 
@@ -580,6 +644,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       locale: widget.locale,
       onThemeChanged: widget.onThemeChanged,
       onLocaleChanged: widget.onLocaleChanged,
+      settingsDirectory: _supportDirectory,
     ),
   );
 
@@ -671,6 +736,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                                   onTranscribe: _transcribe,
                                   onShowTranscripts: _showTranscripts,
                                   transcribingPath: _transcribingPath,
+                                  transcriptionProgress: _transcriptionProgress,
+                                  transcriptPaths: _transcriptPaths,
                                 ),
                         ),
                         const _OriginalFilesNote(),
@@ -709,12 +776,14 @@ class _SettingsDialog extends StatefulWidget {
     required this.locale,
     required this.onThemeChanged,
     required this.onLocaleChanged,
+    required this.settingsDirectory,
   });
 
   final ThemeMode themeMode;
   final Locale locale;
   final ValueChanged<ThemeMode> onThemeChanged;
   final ValueChanged<Locale> onLocaleChanged;
+  final Directory? settingsDirectory;
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
@@ -723,6 +792,90 @@ class _SettingsDialog extends StatefulWidget {
 class _SettingsDialogState extends State<_SettingsDialog> {
   late ThemeMode _themeMode = widget.themeMode;
   late Locale _locale = widget.locale;
+  RuntimeOverrides _overrides = const RuntimeOverrides();
+  Object? _runtimeError;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadOverrides();
+  }
+
+  Future<void> _loadOverrides() async {
+    final directory = widget.settingsDirectory;
+    if (directory == null) return;
+    try {
+      final overrides = await RuntimeManager(directory).loadOverrides();
+      if (mounted) setState(() => _overrides = overrides);
+    } catch (error) {
+      if (mounted) setState(() => _runtimeError = error);
+    }
+  }
+
+  Future<void> _setOverride({
+    required bool whisper,
+    required bool choose,
+  }) async {
+    final directory = widget.settingsDirectory;
+    if (directory == null) return;
+    try {
+      String? path;
+      if (choose) {
+        final selected = await openFile(
+          acceptedTypeGroups: [
+            XTypeGroup(label: 'Executable', extensions: ['exe']),
+          ],
+        );
+        if (selected == null) return;
+        path = selected.path;
+      }
+      final overrides = RuntimeOverrides(
+        whisper: whisper ? path : _overrides.whisper,
+        ffmpeg: whisper ? _overrides.ffmpeg : path,
+      );
+      await RuntimeManager(directory).saveOverrides(overrides);
+      if (mounted) {
+        setState(() {
+          _overrides = overrides;
+          _runtimeError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _runtimeError = error);
+    }
+  }
+
+  Widget _runtimeSetting(String label, String? path, bool whisper) {
+    final strings = AppLocalizations.of(context)!;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(label),
+      subtitle: Text(
+        path ?? strings.automatic,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+      ),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          IconButton(
+            tooltip: strings.chooseExecutable,
+            onPressed: widget.settingsDirectory == null
+                ? null
+                : () => _setOverride(whisper: whisper, choose: true),
+            icon: const Icon(Icons.folder_open),
+          ),
+          IconButton(
+            tooltip: strings.resetAutomatic,
+            onPressed: path == null
+                ? null
+                : () => _setOverride(whisper: whisper, choose: false),
+            icon: const Icon(Icons.restart_alt),
+          ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -735,54 +888,80 @@ class _SettingsDialogState extends State<_SettingsDialog> {
         title: Text(strings.settings),
         content: SizedBox(
           width: 360,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Builder(
-                builder: (context) => Text(
-                  strings.appearance,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Builder(
+                  builder: (context) => Text(
+                    strings.appearance,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<ThemeMode>(
+                  initialValue: _themeMode,
+                  decoration: InputDecoration(labelText: strings.theme),
+                  items: [
+                    DropdownMenuItem(
+                      value: ThemeMode.light,
+                      child: Text(strings.light),
+                    ),
+                    DropdownMenuItem(
+                      value: ThemeMode.dark,
+                      child: Text(strings.dark),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _themeMode = value);
+                    widget.onThemeChanged(value);
+                  },
+                ),
+                const SizedBox(height: 16),
+                DropdownButtonFormField<Locale>(
+                  initialValue: _locale,
+                  decoration: InputDecoration(labelText: strings.language),
+                  items: [
+                    for (final locale in AppLocalizations.supportedLocales)
+                      DropdownMenuItem(
+                        value: locale,
+                        child: Text(
+                          lookupAppLocalizations(locale).languageName,
+                        ),
+                      ),
+                  ],
+                  onChanged: (value) {
+                    if (value == null) return;
+                    setState(() => _locale = value);
+                    widget.onLocaleChanged(value);
+                  },
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  strings.runtimeSettings,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<ThemeMode>(
-                initialValue: _themeMode,
-                decoration: InputDecoration(labelText: strings.theme),
-                items: [
-                  DropdownMenuItem(
-                    value: ThemeMode.light,
-                    child: Text(strings.light),
-                  ),
-                  DropdownMenuItem(
-                    value: ThemeMode.dark,
-                    child: Text(strings.dark),
-                  ),
-                ],
-                onChanged: (value) {
-                  if (value == null) return;
-                  setState(() => _themeMode = value);
-                  widget.onThemeChanged(value);
-                },
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<Locale>(
-                initialValue: _locale,
-                decoration: InputDecoration(labelText: strings.language),
-                items: [
-                  for (final locale in AppLocalizations.supportedLocales)
-                    DropdownMenuItem(
-                      value: locale,
-                      child: Text(lookupAppLocalizations(locale).languageName),
+                _runtimeSetting(
+                  strings.whisperExecutable,
+                  _overrides.whisper,
+                  true,
+                ),
+                _runtimeSetting(
+                  strings.ffmpegExecutable,
+                  _overrides.ffmpeg,
+                  false,
+                ),
+                if (_runtimeError != null)
+                  Text(
+                    strings.modelSetupFailed('$_runtimeError'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
                     ),
-                ],
-                onChanged: (value) {
-                  if (value == null) return;
-                  setState(() => _locale = value);
-                  widget.onLocaleChanged(value);
-                },
-              ),
-            ],
+                  ),
+              ],
+            ),
           ),
         ),
         actions: [
@@ -1256,6 +1435,8 @@ class _RecordingList extends StatelessWidget {
     required this.onTranscribe,
     required this.onShowTranscripts,
     required this.transcribingPath,
+    required this.transcriptionProgress,
+    required this.transcriptPaths,
   });
 
   final List<ImportedAudio> recordings;
@@ -1264,6 +1445,8 @@ class _RecordingList extends StatelessWidget {
   final ValueChanged<ImportedAudio> onTranscribe;
   final ValueChanged<ImportedAudio> onShowTranscripts;
   final String? transcribingPath;
+  final double? transcriptionProgress;
+  final Set<String> transcriptPaths;
 
   @override
   Widget build(BuildContext context) {
@@ -1285,6 +1468,8 @@ class _RecordingList extends StatelessWidget {
                   : null,
               onShowTranscripts: () => onShowTranscripts(recordings[index]),
               isTranscribing: transcribingPath == recordings[index].path,
+              progress: transcriptionProgress,
+              hasTranscript: transcriptPaths.contains(recordings[index].path),
             ),
           ),
         ),
@@ -1328,6 +1513,8 @@ class _RecordingRow extends StatelessWidget {
     required this.onTranscribe,
     required this.onShowTranscripts,
     required this.isTranscribing,
+    required this.progress,
+    required this.hasTranscript,
   });
 
   final ImportedAudio recording;
@@ -1335,6 +1522,8 @@ class _RecordingRow extends StatelessWidget {
   final VoidCallback? onTranscribe;
   final VoidCallback onShowTranscripts;
   final bool isTranscribing;
+  final double? progress;
+  final bool hasTranscript;
 
   @override
   Widget build(BuildContext context) {
@@ -1389,23 +1578,15 @@ class _RecordingRow extends StatelessWidget {
           ),
           SizedBox(
             width: 42,
-            child: IconButton(
-              tooltip: strings.viewTranscripts,
+            child: TranscriptStatusButton(
+              hasTranscript: hasTranscript,
               onPressed: onShowTranscripts,
-              icon: const Icon(Icons.description_outlined, size: 18),
-              visualDensity: VisualDensity.compact,
             ),
           ),
           SizedBox(
             width: 42,
             child: isTranscribing
-                ? const Padding(
-                    padding: EdgeInsets.all(12),
-                    child: SizedBox.square(
-                      dimension: 18,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    ),
-                  )
+                ? TranscriptionProgressIndicator(progress: progress)
                 : IconButton(
                     tooltip: strings.transcribe,
                     onPressed: onTranscribe,
@@ -1423,6 +1604,59 @@ class _RecordingRow extends StatelessWidget {
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class TranscriptStatusButton extends StatelessWidget {
+  const TranscriptStatusButton({
+    super.key,
+    required this.hasTranscript,
+    required this.onPressed,
+  });
+
+  final bool hasTranscript;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return IconButton(
+      tooltip: hasTranscript
+          ? strings.transcriptAvailable
+          : strings.noTranscripts,
+      onPressed: onPressed,
+      icon: Icon(
+        hasTranscript ? Icons.task_outlined : Icons.description_outlined,
+        size: 18,
+        color: hasTranscript ? Theme.of(context).colorScheme.primary : null,
+      ),
+      visualDensity: VisualDensity.compact,
+    );
+  }
+}
+
+class TranscriptionProgressIndicator extends StatelessWidget {
+  const TranscriptionProgressIndicator({super.key, required this.progress});
+
+  final double? progress;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final percent = progress == null ? null : (progress! * 100).round();
+    return Tooltip(
+      message: percent == null
+          ? strings.transcribe
+          : strings.transcriptionProgress(percent),
+      child: Center(
+        child: percent == null
+            ? const SizedBox.square(
+                dimension: 18,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Text('$percent%', style: const TextStyle(fontSize: 11)),
       ),
     );
   }

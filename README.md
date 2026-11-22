@@ -2,7 +2,7 @@
 
 Voice Trace is a planned cross-platform application for recording and archiving audio, transcribing speech, and managing transcript versions. The initial development focus is a desktop application for Windows and Linux, while preserving a path to Android, iOS, and macOS.
 
-Flutter and Dart are selected for the cross-platform application shell and shared app logic. Windows is the first development target. The local user archive and SQLite catalog are recorded in [ADR 0002](docs/decisions/0002-local-archive-storage.hu.md); the offline STT runtime packaging remains open.
+Flutter and Dart are selected for the cross-platform application shell and shared app logic. Windows is the first development target. The local user archive and SQLite catalog are recorded in [ADR 0002](docs/decisions/0002-local-archive-storage.hu.md); Windows x64 Whisper and FFmpeg runtimes are downloaded automatically as described in the [desktop README](apps/desktop/README.md).
 
 ## Documentation
 

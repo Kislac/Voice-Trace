@@ -115,6 +115,11 @@ class ArchiveLibrary {
         .toList();
   }
 
+  Future<Set<String>> transcriptPaths() async => _database
+      .select('SELECT DISTINCT audio_path FROM transcripts')
+      .map((row) => row['audio_path'] as String)
+      .toSet();
+
   Future<void> close() async => _database.close();
 }
 
