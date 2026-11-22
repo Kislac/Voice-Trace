@@ -4,6 +4,17 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:voice_trace/archive_library.dart';
 
 void main() {
+  test('uses the Voice Trace directory in the user home', () {
+    final home = Platform.isWindows
+        ? Platform.environment['USERPROFILE']
+        : Platform.environment['HOME'];
+    expect(home, isNotNull);
+    expect(
+      ArchiveLibrary.defaultDirectory().path,
+      '$home${Platform.pathSeparator}Voice Trace',
+    );
+  });
+
   test(
     'creates the archive directory and database before saving data',
     () async {
