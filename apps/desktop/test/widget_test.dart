@@ -747,7 +747,7 @@ void main() {
     }
     expect(find.text('Resume queue'), findsOneWidget);
     expect(find.text('Pause after active files'), findsNothing);
-    expect(find.text(' (2 / 4)'), findsOneWidget);
+    expect(find.text(' (2 / 4 processed, 2 pending)'), findsOneWidget);
     await tester.tap(find.text('Processing queue'));
     await tester.pumpAndSettle();
     expect(
@@ -758,7 +758,62 @@ void main() {
     );
     expect(find.text('interrupted.wav'), findsOneWidget);
     expect(find.text('pending.wav'), findsOneWidget);
-    expect(find.textContaining('Waiting'), findsNWidgets(2));
+    expect(find.text('tiny / auto · Waiting'), findsNWidgets(2));
+  });
+
+  testWidgets('queue window removes jobs, retries failures and resumes', (tester) async {
+    final temporary = Directory.systemTemp.createTempSync('voice_trace_queue_actions_');
+    final archiveDir = Directory(p.join(temporary.path, 'archive'));
+    await tester.runAsync(() async {
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.enqueueTranscriptions(
+        audioPaths: ['remove.wav', 'retry.wav'],
+        model: 'tiny',
+        language: 'auto',
+      );
+      final jobs = await archive.loadTranscriptionJobs();
+      await archive.startTranscriptionJob(jobs[1].id);
+      await archive.failTranscriptionJob(jobs[1].id, 'initial error');
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(VoiceTraceApp(
+      archiveDirectory: archiveDir,
+      supportDirectory: temporary,
+    ));
+    for (var i = 0; i < 50 && find.text('Resume queue').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    await tester.tap(find.text('Processing queue'));
+    await tester.pumpAndSettle();
+    expect(find.text('Waiting and running (1)'), findsOneWidget);
+    expect(find.text('Completed and failed (1)'), findsOneWidget);
+    await tester.tap(find.descendant(
+      of: find.widgetWithText(ListTile, 'remove.wav'),
+      matching: find.byTooltip('Remove from queue'),
+    ));
+    for (var i = 0; i < 50 && find.text('remove.wav').evaluate().isNotEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(find.text('remove.wav'), findsNothing);
+    await tester.tap(find.byTooltip('Return failed job to queue'));
+    for (var i = 0; i < 50 && find.text('Waiting and running (1)').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(find.text('Completed and failed (0)'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Resume queue'));
+    for (var i = 0; i < 100 && find.textContaining('missing or corrupted').evaluate().isEmpty; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(find.textContaining('missing or corrupted'), findsOneWidget);
+    expect(find.text('Completed and failed (1)'), findsOneWidget);
   });
 
   testWidgets(

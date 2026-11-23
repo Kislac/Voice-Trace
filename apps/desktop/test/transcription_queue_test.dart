@@ -8,6 +8,43 @@ import 'package:voice_trace/transcription_queue.dart';
 import 'package:voice_trace/transcript_segment.dart';
 
 void main() {
+  test('removes only inactive jobs and retries failures without deleting transcripts', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_remove_job_');
+    final archive = await ArchiveLibrary.open(directory);
+    addTearDown(() async {
+      await archive.close();
+      await directory.delete(recursive: true);
+    });
+    final audio = File('${directory.path}/source.wav');
+    await audio.writeAsString('source');
+    await archive.enqueueTranscriptions(
+      audioPaths: [audio.path, 'active', 'failed', 'completed'],
+      model: 'tiny', language: 'auto',
+    );
+    final jobs = await archive.loadTranscriptionJobs();
+    await archive.startTranscriptionJob(jobs[1].id);
+    await archive.startTranscriptionJob(jobs[2].id);
+    await archive.failTranscriptionJob(jobs[2].id, 'failure');
+    await archive.startTranscriptionJob(jobs[3].id);
+    await archive.completeTranscriptionJob(id: jobs[3].id, engine: 'test', text: 'result');
+    await expectLater(archive.removeTranscriptionJob(jobs[1].id), throwsStateError);
+    await expectLater(archive.retryTranscriptionJob(jobs[1].id), throwsStateError);
+    await archive.removeTranscriptionJob(jobs[0].id);
+    await archive.removeTranscriptionJob(jobs[3].id);
+    await archive.retryTranscriptionJob(jobs[2].id);
+    final remaining = await archive.loadTranscriptionJobs();
+    expect(remaining.map((job) => job.status), [
+      TranscriptionJobStatus.running, TranscriptionJobStatus.waiting,
+    ]);
+    expect(remaining.last.error, isNull);
+    expect(await audio.readAsString(), 'source');
+    expect(await archive.loadTranscriptsFor('completed'), hasLength(1));
+    final reopened = await ArchiveLibrary.open(directory);
+    expect((await reopened.loadTranscriptionJobs()).map((job) => job.id),
+        [jobs[1].id, jobs[2].id]);
+    await reopened.close();
+  });
+
   test('runs at most the configured workers and pauses after active files', () async {
     final directory = await Directory.systemTemp.createTemp('voice_trace_parallel_');
     addTearDown(() => directory.delete(recursive: true));

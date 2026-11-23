@@ -502,6 +502,11 @@ cél a Windows; a közös működés ne zárja ki a későbbi platformokat.
 -   Szüneteltetéskor a már futó fájlok befejeződhetnek, de új fájl ne
     induljon. A futó és várakozó feladatok modelljei feldolgozás közben
     ne legyenek törölhetők vagy felülírhatók.
+-   A feldolgozási sor külön listája a várakozó és futó, illetve a
+    korábbi sikeres és sikertelen feladatokat különítse el. A sor ebből
+    az ablakból is folytatható legyen. Az egyes nem futó feladatok
+    eltávolíthatók, a sikertelenek ismét várakozóvá tehetők legyenek;
+    a feladat eltávolítása az eredeti hangot és az átiratokat nem törli.
 -   Minden új átírás külön átiratverziót hozzon létre akkor is, ha a
     hangnak már van átirata. A korábbi verziók és az eredeti hang
     maradjanak meg.

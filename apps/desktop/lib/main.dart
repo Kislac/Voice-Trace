@@ -188,10 +188,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   List<TranscriptionJob> _jobs = [];
   final ValueNotifier<List<TranscriptionJob>> _jobsNotifier = ValueNotifier([]);
   final ValueNotifier<Map<int, double?>> _queueProgress = ValueNotifier({});
+  int _queueReloadRevision = 0;
   Future<void>? _queueTask;
   bool _isQueueRunning = false;
   bool _isPreparingQueue = false;
   bool _pauseQueue = false;
+  Object? _queueError;
   String _searchQuery = '';
   bool _isImporting = false;
   bool _isExportingFolder = false;
@@ -1221,6 +1223,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     setState(() {
       _isQueueRunning = true;
       _pauseQueue = false;
+      _queueError = null;
+      _jobsNotifier.value = List.of(_jobs);
     });
     final task = _runQueue();
     _queueTask = task;
@@ -1234,6 +1238,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             _activeModelId = null;
             _transcriptionProgress = null;
             _queueProgress.value = {};
+            _jobsNotifier.value = List.of(_jobs);
           });
         }
       }),
@@ -1322,6 +1327,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       ).run();
     } catch (error) {
       if (mounted) {
+        setState(() {
+          _queueError = error;
+          _jobsNotifier.value = List.of(_jobs);
+        });
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(AppLocalizations.of(context)!.queueFailed('$error')),
@@ -1332,9 +1341,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _reloadJobs(ArchiveLibrary archive) async {
+    final revision = ++_queueReloadRevision;
     final jobs = await archive.loadTranscriptionJobs();
     final paths = await archive.transcriptPaths();
-    if (mounted) {
+    if (mounted && revision == _queueReloadRevision) {
       setState(() {
         _jobs = jobs;
         _jobsNotifier.value = jobs;
@@ -1345,60 +1355,134 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
   }
 
+  void _pauseProcessingQueue() {
+    setState(() {
+      _pauseQueue = true;
+      _jobsNotifier.value = List.of(_jobs);
+    });
+  }
+
   Future<void> _showQueue() async {
-    final strings = AppLocalizations.of(context)!;
     await showDialog<void>(
       context: context,
-      builder: (context) => AlertDialog(
+      builder: (dialogContext) => ValueListenableBuilder<List<TranscriptionJob>>(
+            valueListenable: _jobsNotifier,
+            builder: (context, jobs, _) {
+              final strings = AppLocalizations.of(context)!;
+              final pending = jobs.where((job) =>
+                  job.status == TranscriptionJobStatus.waiting ||
+                  job.status == TranscriptionJobStatus.running).toList();
+              final history = jobs.where((job) =>
+                  job.status == TranscriptionJobStatus.completed ||
+                  job.status == TranscriptionJobStatus.failed).toList();
+              Future<void> changeJob(TranscriptionJob job, {required bool retry}) async {
+                try {
+                  final archive = _archiveLibrary!;
+                  if (retry) {
+                    await archive.retryTranscriptionJob(job.id);
+                  } else {
+                    await archive.removeTranscriptionJob(job.id);
+                  }
+                  await _reloadJobs(archive);
+                } catch (error) {
+                  if (dialogContext.mounted) {
+                    await showDialog<void>(
+                      context: dialogContext,
+                      builder: (context) => AlertDialog(
+                        content: Text(strings.queueFailed('$error')),
+                        actions: [TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: Text(strings.close),
+                        )],
+                      ),
+                    );
+                  }
+                }
+              }
+              Widget jobTile(TranscriptionJob job) {
+                final status = switch (job.status) {
+                  TranscriptionJobStatus.waiting => strings.jobWaiting,
+                  TranscriptionJobStatus.running => strings.jobRunning,
+                  TranscriptionJobStatus.completed => strings.jobCompleted,
+                  TranscriptionJobStatus.failed => strings.jobFailed,
+                };
+                return ValueListenableBuilder<Map<int, double?>>(
+                  valueListenable: _queueProgress,
+                  builder: (context, progressByJob, _) {
+                    final progress = progressByJob[job.id];
+                    return ListTile(
+                      title: Text(job.audioPath),
+                      subtitle: Text(
+                        '${job.model} / ${job.language} · $status'
+                        '${job.status == TranscriptionJobStatus.running && progress != null ? ' (${(progress * 100).round()}%)' : ''}'
+                        '${job.error == null ? '' : '\n${job.error}'}',
+                      ),
+                      isThreeLine: job.error != null,
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (job.status == TranscriptionJobStatus.failed)
+                          IconButton(
+                            tooltip: strings.retryJob,
+                            onPressed: () => changeJob(job, retry: true),
+                            icon: const Icon(Icons.refresh),
+                          ),
+                        IconButton(
+                          tooltip: strings.removeJob,
+                          onPressed: job.status == TranscriptionJobStatus.running
+                              ? null
+                              : () => changeJob(job, retry: false),
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                      ]),
+                    );
+                  },
+                );
+              }
+              return AlertDialog(
         title: Text(strings.processingQueue),
         content: SizedBox(
           width: 650,
           height: 400,
-          child: ValueListenableBuilder<List<TranscriptionJob>>(
-            valueListenable: _jobsNotifier,
-            builder: (context, jobs, _) => Column(
+          child: Column(
               children: [
                 Text(_queueSummary(strings, jobs)),
+                Text(strings.queueFileSafetyNote),
+                if (_queueError != null)
+                  Text(strings.queueFailed('$_queueError'),
+                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
                 Expanded(
                   child: ListView.builder(
-                    itemCount: jobs.length,
+                    itemCount: jobs.length + 2,
                     itemBuilder: (context, index) {
-                      final job = jobs[index];
-                      final status = switch (job.status) {
-                        TranscriptionJobStatus.waiting => strings.jobWaiting,
-                        TranscriptionJobStatus.running => strings.jobRunning,
-                        TranscriptionJobStatus.completed =>
-                          strings.jobCompleted,
-                        TranscriptionJobStatus.failed => strings.jobFailed,
-                      };
-                      return ValueListenableBuilder<Map<int, double?>>(
-                        valueListenable: _queueProgress,
-                        builder: (context, progressByJob, _) {
-                          final progress = progressByJob[job.id];
-                          return ListTile(
-                            title: Text(job.audioPath),
-                            subtitle: Text(
-                              '${job.model} / ${job.language} · $status'
-                              '${job.status == TranscriptionJobStatus.running && progress != null ? ' (${(progress * 100).round()}%)' : ''}'
-                              '${job.error == null ? '' : '\n${job.error}'}',
-                            ),
-                            isThreeLine: job.error != null,
-                          );
-                        },
-                      );
+                      if (index == 0) return ListTile(title: Text(strings.queuePending(pending.length)));
+                      if (index <= pending.length) return jobTile(pending[index - 1]);
+                      if (index == pending.length + 1) return ListTile(title: Text(strings.queueHistory(history.length)));
+                      return jobTile(history[index - pending.length - 2]);
                     },
                   ),
                 ),
               ],
             ),
-          ),
         ),
         actions: [
+          if (_isQueueRunning)
+            TextButton(
+              onPressed: _pauseQueue ? null : _pauseProcessingQueue,
+              child: Text(_pauseQueue ? strings.pausingQueue : strings.pauseQueue),
+            )
+          else
+            FilledButton(
+              onPressed: pending.any((job) => job.status == TranscriptionJobStatus.waiting) &&
+                      _transcribingPath == null && !_isPreparingQueue
+                  ? _startQueue : null,
+              child: Text(strings.resumeQueue),
+            ),
           TextButton(
             onPressed: () => Navigator.pop(context),
             child: Text(strings.close),
           ),
         ],
+      );
+            },
       ),
     );
   }
@@ -1776,12 +1860,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                             if (_jobs.isNotEmpty)
                               TextButton(
                                 onPressed: _showQueue,
-                                child: Row(
-                                  mainAxisSize: MainAxisSize.min,
+                                child: Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
                                   children: [
                                     Text(strings.processingQueue),
                                     Text(
-                                      ' (${_jobs.where((job) => job.status == TranscriptionJobStatus.completed || job.status == TranscriptionJobStatus.failed).length} / ${_jobs.length})',
+                                      strings.queueBadge(
+                                        _jobs.where((job) => job.status == TranscriptionJobStatus.completed || job.status == TranscriptionJobStatus.failed).length,
+                                        _jobs.length,
+                                        _jobs.where((job) => job.status == TranscriptionJobStatus.waiting || job.status == TranscriptionJobStatus.running).length,
+                                      ),
                                     ),
                                   ],
                                 ),
@@ -1806,7 +1894,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                               TextButton(
                                 onPressed: _pauseQueue
                                     ? null
-                                    : () => setState(() => _pauseQueue = true),
+                                    : _pauseProcessingQueue,
                                 child: Text(
                                   _pauseQueue
                                       ? strings.pausingQueue

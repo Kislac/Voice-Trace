@@ -233,6 +233,26 @@ class ArchiveLibrary {
     }
   }
 
+  Future<void> removeTranscriptionJob(int id) async {
+    _database.execute(
+      "DELETE FROM transcription_jobs WHERE id = ? AND status != 'running'",
+      [id],
+    );
+    if (_database.updatedRows != 1) {
+      throw StateError('Job $id is running or no longer exists');
+    }
+  }
+
+  Future<void> retryTranscriptionJob(int id) async {
+    _database.execute(
+      "UPDATE transcription_jobs SET status = 'waiting', error = NULL WHERE id = ? AND status = 'failed'",
+      [id],
+    );
+    if (_database.updatedRows != 1) {
+      throw StateError('Job $id is not failed or no longer exists');
+    }
+  }
+
   Future<TranscriptionJob?> claimNextTranscriptionJob() async {
     _database.execute('BEGIN IMMEDIATE');
     try {
