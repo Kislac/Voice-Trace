@@ -137,7 +137,7 @@
   "filesFailed": "{count, plural, other{{count} fájl nem olvasható.}}",
   "importFailed": "Nem sikerült importálni a hangfájlokat: {error}",
   "offlineModels": "Offline Whisper modellek",
-  "modelVerificationNote": "A telepített modellfájlokat a használat kiválasztásakor ellenőrizzük.",
+  "modelVerificationNote": "Az új vagy megváltozott modellfájlokat használat előtt ellenőrizzük.",
   "verifyingModel": "Modell ellenőrzése…",
   "modelDetails": "{size} letöltés · {memory} RAM · CPU",
   "selectModel": "{model} kiválasztása",

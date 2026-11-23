@@ -1333,7 +1333,7 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(
-      find.text('Installed model files are verified when selected for use.'),
+      find.text('New or changed model files are verified when selected for use.'),
       findsOneWidget,
     );
     await tester.tap(find.text('Whisper tiny'));

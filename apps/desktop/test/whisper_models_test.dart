@@ -8,8 +8,18 @@ import 'package:voice_trace/runtime_manager.dart';
 import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
+class _LocalModel extends WhisperModel {
+  const _LocalModel(this.downloadUrl)
+    : super('test', '3 B', 'unknown', 'a9993e364706816aba3e25717850c26c9cd0d89d');
+
+  final Uri downloadUrl;
+
+  @override
+  Uri get url => downloadUrl;
+}
+
 void main() {
-  test('persists and validates the default speech language', () async {
+  test('persists and validates the default sepeech language', () async {
     final directory = await Directory.systemTemp.createTemp(
       'voice_trace_language_',
     );
@@ -69,6 +79,68 @@ void main() {
     expect(await store.isValid(model), isTrue);
     await store.fileFor(model).writeAsString('corrupt');
     expect(await store.isValid(model), isFalse);
+  });
+
+  test('reuses persisted verification and rechecks changed models', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_cache_');
+    addTearDown(() => directory.delete(recursive: true));
+    const model = WhisperModel(
+      'test', '3 B', 'unknown', 'a9993e364706816aba3e25717850c26c9cd0d89d',
+    );
+    final store = WhisperModelStore(directory);
+    final file = store.fileFor(model);
+    final marker = File('${file.path}.verified.json');
+    await file.writeAsString('abc');
+    expect(await store.isValid(model), isTrue);
+    expect(await marker.exists(), isTrue);
+    expect(await WhisperModelStore(directory).isValid(model), isTrue);
+
+    await file.writeAsString('different content');
+    expect(await WhisperModelStore(directory).isValid(model), isFalse);
+    expect(await marker.exists(), isFalse);
+    await file.writeAsString('abc');
+    await marker.writeAsString('{invalid');
+    expect(await store.isValid(model), isTrue);
+    await store.delete(model);
+    expect(await marker.exists(), isFalse);
+  });
+
+  test('matching verification metadata avoids reading model contents', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_cache_');
+    addTearDown(() => directory.delete(recursive: true));
+    const model = WhisperModel(
+      'test', '3 B', 'unknown', 'a9993e364706816aba3e25717850c26c9cd0d89d',
+    );
+    final store = WhisperModelStore(directory);
+    final file = store.fileFor(model);
+    await file.writeAsString('not the expected content');
+    final stat = await file.stat();
+    final marker = File('${file.path}.verified.json');
+    await marker.writeAsString(jsonEncode({
+      'sha1': model.sha1,
+      'size': stat.size,
+      'modified': stat.modified.microsecondsSinceEpoch,
+      'changed': stat.changed.microsecondsSinceEpoch,
+    }));
+    expect(await WhisperModelStore(directory).isValid(model), isTrue);
+    await marker.delete();
+    expect(await store.isValid(model), isFalse);
+  });
+
+  test('download records successful verification for future use', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_download_');
+    addTearDown(() => directory.delete(recursive: true));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => server.close(force: true));
+    server.listen((request) {
+      request.response.write('abc');
+      request.response.close();
+    });
+    final model = _LocalModel(Uri.parse('http://127.0.0.1:${server.port}/model'));
+    final store = WhisperModelStore(directory);
+    await store.download(model, (_) {});
+    expect(await File('${store.fileFor(model).path}.verified.json').exists(), isTrue);
+    expect(await WhisperModelStore(directory).isValid(model), isTrue);
   });
 
   test('deletes only the requested model', () async {
