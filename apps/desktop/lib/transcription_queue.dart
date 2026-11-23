@@ -21,42 +21,48 @@ class TranscriptionQueue {
     required this.transcribe,
     required this.shouldContinue,
     required this.onChanged,
-  });
+    this.concurrency = 1,
+  }) : assert(concurrency > 0);
 
   final ArchiveLibrary archive;
   final Future<QueueTranscriptionResult> Function(TranscriptionJob job)
   transcribe;
   final bool Function() shouldContinue;
   final Future<void> Function() onChanged;
+  final int concurrency;
 
   Future<void> run() async {
     await archive.recoverInterruptedJobs();
     await onChanged();
-    while (shouldContinue()) {
-      final jobs = await archive.loadTranscriptionJobs();
-      final waiting = jobs.where(
-        (job) => job.status == TranscriptionJobStatus.waiting,
-      );
-      if (waiting.isEmpty) return;
-      final job = waiting.first;
-      await archive.startTranscriptionJob(job.id);
-      await onChanged();
-      QueueTranscriptionResult result;
+    var stopped = false;
+    Future<void> worker() async {
       try {
-        result = await transcribe(job);
-      } catch (error) {
-        await archive.failTranscriptionJob(job.id, '$error');
-        await onChanged();
-        continue;
+        while (!stopped && shouldContinue()) {
+          final job = await archive.claimNextTranscriptionJob();
+          if (job == null) return;
+          await onChanged();
+          QueueTranscriptionResult result;
+          try {
+            result = await transcribe(job);
+          } catch (error) {
+            await archive.failTranscriptionJob(job.id, '$error');
+            await onChanged();
+            continue;
+          }
+          await archive.completeTranscriptionJob(
+            id: job.id,
+            engine: result.engine,
+            text: result.text,
+            detectedLanguage: result.detectedLanguage,
+            segments: result.segments,
+          );
+          await onChanged();
+        }
+      } catch (_) {
+        stopped = true;
+        rethrow;
       }
-      await archive.completeTranscriptionJob(
-        id: job.id,
-        engine: result.engine,
-        text: result.text,
-        detectedLanguage: result.detectedLanguage,
-        segments: result.segments,
-      );
-      await onChanged();
     }
+    await Future.wait(List.generate(concurrency, (_) => worker()));
   }
 }

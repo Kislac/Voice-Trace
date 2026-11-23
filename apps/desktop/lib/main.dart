@@ -21,6 +21,7 @@ import 'model_dialog.dart';
 import 'runtime_manager.dart';
 import 'transcription.dart';
 import 'transcription_queue.dart';
+import 'transcription_settings.dart';
 import 'transcript_segment.dart';
 import 'transcript_export.dart';
 import 'whisper_languages.dart';
@@ -186,7 +187,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   final Set<String> _selectedPaths = {};
   List<TranscriptionJob> _jobs = [];
   final ValueNotifier<List<TranscriptionJob>> _jobsNotifier = ValueNotifier([]);
-  final ValueNotifier<double?> _queueProgress = ValueNotifier(null);
+  final ValueNotifier<Map<int, double?>> _queueProgress = ValueNotifier({});
   Future<void>? _queueTask;
   bool _isQueueRunning = false;
   bool _isPreparingQueue = false;
@@ -437,6 +438,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         settingsDirectory: supportDirectory,
         selection: _whisperSelection,
         activeModelId: _activeModelId,
+        activeModelIds: _isQueueRunning
+            ? _jobs
+                  .where(
+                    (job) =>
+                        job.status == TranscriptionJobStatus.waiting ||
+                        job.status == TranscriptionJobStatus.running,
+                  )
+                  .map((job) => job.model)
+                  .toSet()
+            : const {},
         onSelectionRemoved: () async {
           setState(() => _whisperSelection = null);
           final file = File(
@@ -553,6 +564,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       _activeModelId = model.id;
     });
     try {
+      final settings = await TranscriptionSettingsStore(_supportDirectory!)
+          .load();
       if (!await modelStore.isValid(model)) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -566,6 +579,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       final engine = WhisperCppEngine(
         executable: runtimePaths.whisper,
         ffmpeg: runtimePaths.ffmpeg,
+        threads: settings.threadBudget(Platform.numberOfProcessors),
       );
       String? detectedLanguage;
       final result = await engine.transcribe(
@@ -1219,7 +1233,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             _transcribingPath = null;
             _activeModelId = null;
             _transcriptionProgress = null;
-            _queueProgress.value = null;
+            _queueProgress.value = {};
           });
         }
       }),
@@ -1231,48 +1245,79 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     final modelStore = WhisperModelStore(_modelDirectory!);
     final modelMissingMessage = AppLocalizations.of(context)!.modelMissing;
     try {
+      final settings = await TranscriptionSettingsStore(_supportDirectory!)
+          .load();
+      final workers = settings.workerCount(Platform.numberOfProcessors);
+      Future<RuntimePaths>? runtime;
+      Future<void> lastUpdate = Future<void>.value();
+      Future<void> updateJobs() {
+        lastUpdate = lastUpdate.then((_) => _reloadJobs(archive));
+        return lastUpdate;
+      }
+
+      final validating = <String, Future<bool>>{};
       await TranscriptionQueue(
         archive: archive,
+        concurrency: workers,
         shouldContinue: () => mounted && !_pauseQueue,
-        onChanged: () => _reloadJobs(archive),
+        onChanged: updateJobs,
         transcribe: (job) async {
           if (mounted) {
-            setState(() {
-              _transcribingPath = job.audioPath;
-              _activeModelId = job.model;
-              _transcriptionProgress = null;
-              _queueProgress.value = null;
-            });
+            _queueProgress.value = {..._queueProgress.value, job.id: null};
           }
-          final model = whisperModels.where((model) => model.id == job.model);
-          if (model.isEmpty || !await modelStore.isValid(model.first)) {
-            throw StateError('$modelMissingMessage (${job.model})');
-          }
-          final paths = await RuntimeManager(_supportDirectory!)
-              .ensureInstalled((_, _) {});
-          final engine = WhisperCppEngine(
-            executable: paths.whisper,
-            ffmpeg: paths.ffmpeg,
-          );
-          String? detected;
-          final result = await engine.transcribe(
-            audioPath: job.audioPath,
-            modelPath: modelStore.fileFor(model.first).path,
-            language: job.language,
-            onDetectedLanguage: (language) => detected = language,
-            onProgress: (progress) {
-              if (mounted) {
-                _queueProgress.value = progress;
-                setState(() => _transcriptionProgress = progress);
+          try {
+            final model = whisperModels.where((model) => model.id == job.model);
+            if (model.isEmpty) {
+              throw StateError('$modelMissingMessage (${job.model})');
+            }
+            final check = validating.putIfAbsent(
+              job.model,
+              () => modelStore.isValid(model.first),
+            );
+            bool valid;
+            try {
+              valid = await check;
+            } finally {
+              if (identical(validating[job.model], check)) {
+                validating.remove(job.model);
               }
-            },
-          );
-          return QueueTranscriptionResult(
-            engine: engine.id,
-            text: result.text,
-            segments: result.segments,
-            detectedLanguage: detected,
-          );
+            }
+            if (!valid) throw StateError('$modelMissingMessage (${job.model})');
+            final paths = await (runtime ??= RuntimeManager(_supportDirectory!)
+                .ensureInstalled((_, _) {}));
+            final engine = WhisperCppEngine(
+              executable: paths.whisper,
+              ffmpeg: paths.ffmpeg,
+              threads: settings.threadsPerWorker(Platform.numberOfProcessors),
+            );
+            String? detected;
+            final result = await engine.transcribe(
+              audioPath: job.audioPath,
+              modelPath: modelStore.fileFor(model.first).path,
+              language: job.language,
+              onDetectedLanguage: (language) => detected = language,
+              onProgress: (progress) {
+                if (mounted) {
+                  _queueProgress.value = {
+                    ..._queueProgress.value,
+                    job.id: progress,
+                  };
+                }
+              },
+            );
+            return QueueTranscriptionResult(
+              engine: engine.id,
+              text: result.text,
+              segments: result.segments,
+              detectedLanguage: detected,
+            );
+          } finally {
+            if (mounted) {
+              final progress = Map<int, double?>.of(_queueProgress.value)
+                ..remove(job.id);
+              _queueProgress.value = progress;
+            }
+          }
         },
       ).run();
     } catch (error) {
@@ -1311,29 +1356,40 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           height: 400,
           child: ValueListenableBuilder<List<TranscriptionJob>>(
             valueListenable: _jobsNotifier,
-            builder: (context, jobs, _) => ListView.builder(
-              itemCount: jobs.length,
-              itemBuilder: (context, index) {
-                final job = jobs[index];
-                final status = switch (job.status) {
-                  TranscriptionJobStatus.waiting => strings.jobWaiting,
-                  TranscriptionJobStatus.running => strings.jobRunning,
-                  TranscriptionJobStatus.completed => strings.jobCompleted,
-                  TranscriptionJobStatus.failed => strings.jobFailed,
-                };
-                return ValueListenableBuilder<double?>(
-                  valueListenable: _queueProgress,
-                  builder: (context, progress, _) => ListTile(
-                    title: Text(job.audioPath),
-                    subtitle: Text(
-                      '${job.model} / ${job.language} · $status'
-                      '${job.status == TranscriptionJobStatus.running && progress != null ? ' (${(progress * 100).round()}%)' : ''}'
-                      '${job.error == null ? '' : '\n${job.error}'}',
-                    ),
-                    isThreeLine: job.error != null,
+            builder: (context, jobs, _) => Column(
+              children: [
+                Text(_queueSummary(strings, jobs)),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: jobs.length,
+                    itemBuilder: (context, index) {
+                      final job = jobs[index];
+                      final status = switch (job.status) {
+                        TranscriptionJobStatus.waiting => strings.jobWaiting,
+                        TranscriptionJobStatus.running => strings.jobRunning,
+                        TranscriptionJobStatus.completed =>
+                          strings.jobCompleted,
+                        TranscriptionJobStatus.failed => strings.jobFailed,
+                      };
+                      return ValueListenableBuilder<Map<int, double?>>(
+                        valueListenable: _queueProgress,
+                        builder: (context, progressByJob, _) {
+                          final progress = progressByJob[job.id];
+                          return ListTile(
+                            title: Text(job.audioPath),
+                            subtitle: Text(
+                              '${job.model} / ${job.language} · $status'
+                              '${job.status == TranscriptionJobStatus.running && progress != null ? ' (${(progress * 100).round()}%)' : ''}'
+                              '${job.error == null ? '' : '\n${job.error}'}',
+                            ),
+                            isThreeLine: job.error != null,
+                          );
+                        },
+                      );
+                    },
                   ),
-                );
-              },
+                ),
+              ],
             ),
           ),
         ),
@@ -1344,6 +1400,21 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           ),
         ],
       ),
+    );
+  }
+
+  String _queueSummary(AppLocalizations strings, List<TranscriptionJob> jobs) {
+    int count(TranscriptionJobStatus status) =>
+        jobs.where((job) => job.status == status).length;
+    final completed = count(TranscriptionJobStatus.completed);
+    final failed = count(TranscriptionJobStatus.failed);
+    return strings.queueSummary(
+      completed + failed,
+      jobs.length,
+      completed,
+      failed,
+      count(TranscriptionJobStatus.running),
+      count(TranscriptionJobStatus.waiting),
     );
   }
 
@@ -1426,6 +1497,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   Future<void> _showSettings() => showDialog<void>(
     context: context,
+    barrierDismissible: false,
     builder: (context) => _SettingsDialog(
       themeMode: widget.themeMode,
       locale: widget.locale,
@@ -1704,7 +1776,15 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                             if (_jobs.isNotEmpty)
                               TextButton(
                                 onPressed: _showQueue,
-                                child: Text(strings.processingQueue),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(strings.processingQueue),
+                                    Text(
+                                      ' (${_jobs.where((job) => job.status == TranscriptionJobStatus.completed || job.status == TranscriptionJobStatus.failed).length} / ${_jobs.length})',
+                                    ),
+                                  ],
+                                ),
                               ),
                             if (!_isQueueRunning &&
                                 _jobs.any(
@@ -1779,6 +1859,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                                   batchBusy:
                                       _isQueueRunning || _isPreparingQueue,
                                   transcriptionProgress: _transcriptionProgress,
+                                  queueJobs: _jobs,
+                                  queueProgress: _queueProgress,
                                   transcriptPaths: _transcriptPaths,
                                 ),
                         ),
@@ -2365,11 +2447,53 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   late Locale _locale = widget.locale;
   RuntimeOverrides _overrides = const RuntimeOverrides();
   Object? _runtimeError;
+  TranscriptionSettings _transcriptionSettings = const TranscriptionSettings();
+  Object? _transcriptionSettingsError;
+  bool _settingsReady = false;
+  bool _settingsSaving = false;
 
   @override
   void initState() {
     super.initState();
     _loadOverrides();
+    _loadTranscriptionSettings();
+  }
+
+  Future<void> _loadTranscriptionSettings() async {
+    final directory = widget.settingsDirectory;
+    if (directory == null) return;
+    try {
+      final settings = await TranscriptionSettingsStore(directory).load();
+      if (mounted) {
+        setState(() {
+          _transcriptionSettings = settings;
+          _settingsReady = true;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _transcriptionSettingsError = error);
+    }
+  }
+
+  Future<void> _saveTranscriptionSettings(
+    TranscriptionSettings settings,
+  ) async {
+    final directory = widget.settingsDirectory;
+    if (directory == null) return;
+    setState(() => _settingsSaving = true);
+    try {
+      await TranscriptionSettingsStore(directory).save(settings);
+      if (mounted) {
+        setState(() {
+          _transcriptionSettings = settings;
+          _transcriptionSettingsError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _transcriptionSettingsError = error);
+    } finally {
+      if (mounted) setState(() => _settingsSaving = false);
+    }
   }
 
   Future<void> _loadOverrides() async {
@@ -2451,96 +2575,182 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
-    return Theme(
-      data: _appTheme(
-        _themeMode == ThemeMode.dark ? Brightness.dark : Brightness.light,
-      ),
-      child: AlertDialog(
-        title: Text(strings.settings),
-        content: SizedBox(
-          width: 360,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Builder(
-                  builder: (context) => Text(
-                    strings.appearance,
+    return PopScope(
+      canPop: !_settingsSaving,
+      child: Theme(
+        data: _appTheme(
+          _themeMode == ThemeMode.dark ? Brightness.dark : Brightness.light,
+        ),
+        child: AlertDialog(
+          title: Text(strings.settings),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Builder(
+                    builder: (context) => Text(
+                      strings.appearance,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<ThemeMode>(
+                    initialValue: _themeMode,
+                    decoration: InputDecoration(labelText: strings.theme),
+                    items: [
+                      DropdownMenuItem(
+                        value: ThemeMode.light,
+                        child: Text(strings.light),
+                      ),
+                      DropdownMenuItem(
+                        value: ThemeMode.dark,
+                        child: Text(strings.dark),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() => _themeMode = value);
+                      widget.onThemeChanged(value);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<Locale>(
+                    initialValue: _locale,
+                    decoration: InputDecoration(labelText: strings.language),
+                    items: [
+                      for (final locale in AppLocalizations.supportedLocales)
+                        DropdownMenuItem(
+                          value: locale,
+                          child: Text(
+                            lookupAppLocalizations(locale).languageName,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() => _locale = value);
+                      widget.onLocaleChanged(value);
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    strings.transcriptionPerformance,
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<ThemeMode>(
-                  initialValue: _themeMode,
-                  decoration: InputDecoration(labelText: strings.theme),
-                  items: [
-                    DropdownMenuItem(
-                      value: ThemeMode.light,
-                      child: Text(strings.light),
-                    ),
-                    DropdownMenuItem(
-                      value: ThemeMode.dark,
-                      child: Text(strings.dark),
-                    ),
-                  ],
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setState(() => _themeMode = value);
-                    widget.onThemeChanged(value);
-                  },
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<Locale>(
-                  initialValue: _locale,
-                  decoration: InputDecoration(labelText: strings.language),
-                  items: [
-                    for (final locale in AppLocalizations.supportedLocales)
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    key: ValueKey(_transcriptionSettings.threads),
+                    initialValue: _transcriptionSettings.threads ?? 0,
+                    isExpanded: true,
+                    decoration: InputDecoration(labelText: strings.cpuThreads),
+                    items: [
                       DropdownMenuItem(
-                        value: locale,
+                        value: 0,
                         child: Text(
-                          lookupAppLocalizations(locale).languageName,
+                          strings.automaticThreads(
+                            const TranscriptionSettings().threadBudget(
+                              Platform.numberOfProcessors,
+                            ),
+                          ),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                  ],
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setState(() => _locale = value);
-                    widget.onLocaleChanged(value);
-                  },
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  strings.runtimeSettings,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                _runtimeSetting(
-                  strings.whisperExecutable,
-                  _overrides.whisper,
-                  true,
-                ),
-                _runtimeSetting(
-                  strings.ffmpegExecutable,
-                  _overrides.ffmpeg,
-                  false,
-                ),
-                if (_runtimeError != null)
-                  Text(
-                    strings.modelSetupFailed('$_runtimeError'),
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+                      for (var i = 1; i <= Platform.numberOfProcessors; i++)
+                        DropdownMenuItem(value: i, child: Text('$i')),
+                      if ((_transcriptionSettings.threads ?? 0) >
+                          Platform.numberOfProcessors)
+                        DropdownMenuItem(
+                          value: _transcriptionSettings.threads!,
+                          child: Text('${_transcriptionSettings.threads}'),
+                        ),
+                    ],
+                    onChanged: !_settingsReady || _settingsSaving
+                        ? null
+                        : (value) {
+                            if (value == null) return;
+                            _saveTranscriptionSettings(
+                              TranscriptionSettings(
+                                threads: value == 0 ? null : value,
+                                parallelFiles:
+                                    _transcriptionSettings.parallelFiles,
+                              ),
+                            );
+                          },
                   ),
-              ],
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    key: ValueKey(_transcriptionSettings.parallelFiles),
+                    initialValue: _transcriptionSettings.parallelFiles,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: strings.parallelFiles,
+                    ),
+                    items: [
+                      for (
+                        var i = 1;
+                        i <= TranscriptionSettings.maxParallelFiles;
+                        i++
+                      )
+                        DropdownMenuItem(value: i, child: Text('$i')),
+                    ],
+                    onChanged: !_settingsReady || _settingsSaving
+                        ? null
+                        : (value) {
+                            if (value == null) return;
+                            _saveTranscriptionSettings(
+                              TranscriptionSettings(
+                                threads: _transcriptionSettings.threads,
+                                parallelFiles: value,
+                              ),
+                            );
+                          },
+                  ),
+                  Text(strings.parallelFilesNote),
+                  if (_transcriptionSettingsError != null)
+                    Text(
+                      strings.transcriptionSettingsFailed(
+                        '$_transcriptionSettingsError',
+                      ),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  const SizedBox(height: 20),
+                  Text(
+                    strings.runtimeSettings,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  _runtimeSetting(
+                    strings.whisperExecutable,
+                    _overrides.whisper,
+                    true,
+                  ),
+                  _runtimeSetting(
+                    strings.ffmpegExecutable,
+                    _overrides.ffmpeg,
+                    false,
+                  ),
+                  if (_runtimeError != null)
+                    Text(
+                      strings.modelSetupFailed('$_runtimeError'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: _settingsSaving ? null : () => Navigator.pop(context),
+              child: Text(strings.close),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(strings.close),
-          ),
-        ],
       ),
     );
   }
@@ -3238,6 +3448,8 @@ class _RecordingList extends StatelessWidget {
     required this.onShowTranscripts,
     required this.transcribingPath,
     required this.transcriptionProgress,
+    required this.queueJobs,
+    required this.queueProgress,
     required this.batchBusy,
     required this.transcriptPaths,
   });
@@ -3253,6 +3465,8 @@ class _RecordingList extends StatelessWidget {
   final ValueChanged<ImportedAudio> onShowTranscripts;
   final String? transcribingPath;
   final double? transcriptionProgress;
+  final List<TranscriptionJob> queueJobs;
+  final ValueNotifier<Map<int, double?>> queueProgress;
   final bool batchBusy;
   final Set<String> transcriptPaths;
 
@@ -3266,31 +3480,52 @@ class _RecordingList extends StatelessWidget {
           child: ListView.separated(
             itemCount: recordings.length,
             separatorBuilder: (context, index) => const Divider(height: 1),
-            itemBuilder: (context, index) => _RecordingRow(
-              recording: recordings[index],
-              selected: selectedPaths.contains(
-                libraryPathKey(recordings[index].path),
-              ),
-              onSelectionChanged: (selected) =>
-                  onSelectionChanged(recordings[index], selected),
-              relativeFolder: selectedFolder == null
-                  ? null
-                  : p.relative(
-                      p.dirname(recordings[index].path),
-                      from: selectedFolder,
-                    ),
-              onRemove: isFolderRecording(recordings[index])
-                  ? null
-                  : () => onRemove(recordings[index]),
-              onTranscribe: transcribingPath == null && !batchBusy
-                  ? () => onTranscribe(recordings[index])
-                  : null,
-              onPlay: () => onPlay(recordings[index]),
-              onShowTranscripts: () => onShowTranscripts(recordings[index]),
-              isTranscribing: transcribingPath == recordings[index].path,
-              progress: transcriptionProgress,
-              hasTranscript: transcriptPaths.contains(recordings[index].path),
-            ),
+            itemBuilder: (context, index) =>
+                ValueListenableBuilder<Map<int, double?>>(
+                  valueListenable: queueProgress,
+                  builder: (context, progressByJob, _) {
+                    final recording = recordings[index];
+                    final active = queueJobs.where(
+                      (job) =>
+                          job.status == TranscriptionJobStatus.running &&
+                          libraryPathKey(job.audioPath) ==
+                              libraryPathKey(recording.path),
+                    );
+                    final queueJob = active.isEmpty ? null : active.first;
+                    return _RecordingRow(
+                      recording: recordings[index],
+                      selected: selectedPaths.contains(
+                        libraryPathKey(recordings[index].path),
+                      ),
+                      onSelectionChanged: (selected) =>
+                          onSelectionChanged(recordings[index], selected),
+                      relativeFolder: selectedFolder == null
+                          ? null
+                          : p.relative(
+                              p.dirname(recordings[index].path),
+                              from: selectedFolder,
+                            ),
+                      onRemove: isFolderRecording(recordings[index])
+                          ? null
+                          : () => onRemove(recordings[index]),
+                      onTranscribe: transcribingPath == null && !batchBusy
+                          ? () => onTranscribe(recordings[index])
+                          : null,
+                      onPlay: () => onPlay(recordings[index]),
+                      onShowTranscripts: () =>
+                          onShowTranscripts(recordings[index]),
+                      isTranscribing:
+                          transcribingPath == recordings[index].path ||
+                          queueJob != null,
+                      progress: queueJob == null
+                          ? transcriptionProgress
+                          : progressByJob[queueJob.id],
+                      hasTranscript: transcriptPaths.contains(
+                        recordings[index].path,
+                      ),
+                    );
+                  },
+                ),
           ),
         ),
       ],

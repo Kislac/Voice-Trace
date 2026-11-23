@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,56 @@ import 'package:voice_trace/transcription_queue.dart';
 import 'package:voice_trace/transcript_segment.dart';
 
 void main() {
+  test('runs at most the configured workers and pauses after active files', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_parallel_');
+    addTearDown(() => directory.delete(recursive: true));
+    final archive = await ArchiveLibrary.open(directory);
+    addTearDown(archive.close);
+    await archive.enqueueTranscriptions(
+      audioPaths: ['one', 'two', 'three', 'four'], model: 'tiny', language: 'hu',
+    );
+    final started = Completer<void>();
+    final release = Completer<void>();
+    final visited = <int>[];
+    var active = 0;
+    var maximum = 0;
+    var running = true;
+    final task = TranscriptionQueue(
+      archive: archive,
+      concurrency: 2,
+      shouldContinue: () => running,
+      onChanged: () async {},
+      transcribe: (job) async {
+        visited.add(job.id);
+        active++;
+        if (active > maximum) maximum = active;
+        if (active == 2) started.complete();
+        await release.future;
+        active--;
+        return const QueueTranscriptionResult(engine: 'fake', text: 'result');
+      },
+    ).run();
+    await started.future.timeout(const Duration(seconds: 5));
+    expect(visited.toSet(), hasLength(2));
+    expect(maximum, 2);
+    running = false;
+    release.complete();
+    await task;
+    final jobs = await archive.loadTranscriptionJobs();
+    expect(jobs.where((job) => job.status == TranscriptionJobStatus.completed), hasLength(2));
+    expect(jobs.where((job) => job.status == TranscriptionJobStatus.waiting), hasLength(2));
+    await TranscriptionQueue(
+      archive: archive, concurrency: 2, shouldContinue: () => true,
+      onChanged: () async {},
+      transcribe: (job) async {
+        visited.add(job.id);
+        return const QueueTranscriptionResult(engine: 'fake', text: 'resumed');
+      },
+    ).run();
+    expect(visited, hasLength(4));
+    expect(visited.toSet(), hasLength(4));
+  });
+
   test('continues after errors and persists completed versions', () async {
     final directory = await Directory.systemTemp.createTemp(
       'voice_trace_queue_',

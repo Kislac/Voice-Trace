@@ -13,6 +13,7 @@ import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
 import 'package:voice_trace/transcript_export.dart';
 import 'package:voice_trace/transcript_segment.dart';
+import 'package:voice_trace/transcription_settings.dart';
 import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
@@ -706,12 +707,25 @@ void main() {
       archiveDir = Directory(p.join(temporary.path, 'archive'));
       final archive = await ArchiveLibrary.open(archiveDir);
       await archive.enqueueTranscriptions(
-        audioPaths: ['interrupted.wav', 'pending.wav'],
+        audioPaths: [
+          'interrupted.wav',
+          'pending.wav',
+          'done.wav',
+          'failed.wav',
+        ],
         model: 'tiny',
         language: 'auto',
       );
-      final job = (await archive.loadTranscriptionJobs()).first;
-      await archive.startTranscriptionJob(job.id);
+      final jobs = await archive.loadTranscriptionJobs();
+      await archive.startTranscriptionJob(jobs[0].id);
+      await archive.startTranscriptionJob(jobs[2].id);
+      await archive.completeTranscriptionJob(
+        id: jobs[2].id,
+        engine: 'test',
+        text: 'done',
+      );
+      await archive.startTranscriptionJob(jobs[3].id);
+      await archive.failTranscriptionJob(jobs[3].id, 'failure');
       await archive.close();
     });
     addTearDown(() async {
@@ -732,9 +746,16 @@ void main() {
       await tester.pump();
     }
     expect(find.text('Resume queue'), findsOneWidget);
-    expect(find.text('Pause after current file'), findsNothing);
+    expect(find.text('Pause after active files'), findsNothing);
+    expect(find.text(' (2 / 4)'), findsOneWidget);
     await tester.tap(find.text('Processing queue'));
     await tester.pumpAndSettle();
+    expect(
+      find.text(
+        '2 / 4 processed · 1 succeeded · 1 failed · 0 running · 2 waiting',
+      ),
+      findsOneWidget,
+    );
     expect(find.text('interrupted.wav'), findsOneWidget);
     expect(find.text('pending.wav'), findsOneWidget);
     expect(find.textContaining('Waiting'), findsNWidgets(2));
@@ -1333,7 +1354,9 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(
-      find.text('New or changed model files are verified when selected for use.'),
+      find.text(
+        'New or changed model files are verified when selected for use.',
+      ),
       findsOneWidget,
     );
     await tester.tap(find.text('Whisper tiny'));
@@ -1583,6 +1606,58 @@ void main() {
       Theme.of(tester.element(find.text('No matching files'))).brightness,
       Brightness.light,
     );
+  });
+
+  testWidgets('persists transcription performance settings from the dialog', (tester) async {
+    final temporary = Directory.systemTemp.createTempSync('voice_trace_performance_ui_');
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(VoiceTraceApp(
+      archiveDirectory: Directory(p.join(temporary.path, 'archive')),
+      supportDirectory: temporary,
+    ));
+    final openLibrary = find.widgetWithText(OutlinedButton, 'Open library');
+    for (var i = 0; i < 50 &&
+        tester.widget<OutlinedButton>(openLibrary).onPressed == null; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    await tester.tap(find.text('Settings'));
+    final parallel = find.byWidgetPredicate((widget) =>
+        widget is DropdownButtonFormField<int> &&
+        widget.decoration.labelText == 'Files processed simultaneously');
+    for (var i = 0; i < 50 &&
+        (parallel.evaluate().isEmpty ||
+         tester.widget<DropdownButtonFormField<int>>(parallel).onChanged == null); i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.pumpAndSettle();
+    await tester.ensureVisible(parallel);
+    await tester.tap(parallel);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('2').last);
+    await tester.pump();
+    for (var i = 0; i < 50 &&
+        tester.widget<DropdownButtonFormField<int>>(parallel).initialValue != 2; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    final saved = await tester.runAsync(() => TranscriptionSettingsStore(temporary).load());
+    expect(saved!.parallelFiles, 2);
+    await tester.tap(find.text('Close').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Settings'));
+    await tester.pump();
+    for (var i = 0; i < 50 &&
+        tester.widget<DropdownButtonFormField<int>>(parallel).initialValue != 2; i++) {
+      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+      await tester.pump();
+    }
+    expect(tester.widget<DropdownButtonFormField<int>>(parallel).initialValue, 2);
   });
 
   testWidgets('localizes the model dialog in Hungarian', (tester) async {

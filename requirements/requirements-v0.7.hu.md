@@ -483,10 +483,25 @@ cél a Windows; a közös működés ne zárja ki a későbbi platformokat.
 
 -   A kijelölt fájlok vagy a kiválasztott mappahatókör átírása egy
     művelettel indítható legyen. A modell és a beszéd nyelve egyszer
-    választható a kötegre; a fájlok sorban dolgozódjanak fel.
+    választható a kötegre; alapértelmezésben a fájlok sorban
+    dolgozódjanak fel, a felhasználó pedig párhuzamos feldolgozást is
+    beállíthasson.
 -   Az állapot és a haladás fájlonként követhető legyen; egy fájl hibája
     ne állítsa le a többi feladatot. A sikerek és hibák legyenek
-    egyértelműen láthatók.
+    egyértelműen láthatók. A főnézet és a feldolgozási sor mutassa a
+    feldolgozott és az összes feladat számát a teljes megőrzött sorra;
+    a sikeres, sikertelen, futó és várakozó feladatok külön is
+    követhetők legyenek. A feldolgozott szám a sikeres és sikertelen
+    feladatokat egyaránt tartalmazza.
+-   A beállításokban legyen automatikus vagy kézi CPU-szálkeret, valamint
+    külön állítható egyidejű fájlszám. Automatikus módban a logikai
+    processzorok száma alapján egy szál lehetőleg szabadon marad;
+    alapértelmezésben egy fájl fusson. A párhuzamos folyamatok osztozzanak
+    a szálkereten, számuk ne haladja meg azt, és a nagyobb memóriaigényre
+    figyelmeztetni kell. Az új beállítás a következő futásra érvényes.
+-   Szüneteltetéskor a már futó fájlok befejeződhetnek, de új fájl ne
+    induljon. A futó és várakozó feladatok modelljei feldolgozás közben
+    ne legyenek törölhetők vagy felülírhatók.
 -   Minden új átírás külön átiratverziót hozzon létre akkor is, ha a
     hangnak már van átirata. A korábbi verziók és az eredeti hang
     maradjanak meg.

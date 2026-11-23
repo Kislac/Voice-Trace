@@ -8,6 +8,18 @@ import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  test('passes the configured thread count to the Whisper CLI', () {
+    final args = WhisperCppEngine(executable: 'whisper', threads: 7).argumentsFor(
+      modelPath: 'model', wav: 'audio', language: 'hu', output: 'output',
+    );
+    expect(args, containsAllInOrder(['-m', 'model', '-f', 'audio', '-l', 'hu', '-t', '7', '-otxt']));
+    expect(
+      WhisperCppEngine(executable: 'whisper').argumentsFor(
+        modelPath: 'model', wav: 'audio', language: 'auto', output: 'output',
+      ),
+      isNot(contains('-t')),
+    );
+  });
   test(
     'transcribes local sample with real managed tools and stores timestamps',
     () async {

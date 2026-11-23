@@ -15,10 +15,26 @@ abstract class TranscriptionEngine {
 }
 
 class WhisperCppEngine implements TranscriptionEngine {
-  WhisperCppEngine({required this.executable, this.ffmpeg = 'ffmpeg'});
+  WhisperCppEngine({
+    required this.executable,
+    this.ffmpeg = 'ffmpeg',
+    this.threads,
+  }) : assert(threads == null || threads > 0);
 
   final String executable;
   final String ffmpeg;
+  final int? threads;
+
+  List<String> argumentsFor({
+    required String modelPath,
+    required String wav,
+    required String language,
+    required String output,
+  }) => [
+    '-m', modelPath, '-f', wav, '-l', language,
+    if (threads != null) ...['-t', '$threads'],
+    '-otxt', '-oj', '-of', output, '-pp',
+  ];
 
   @override
   String get id => 'whisper.cpp';
@@ -88,19 +104,9 @@ class WhisperCppEngine implements TranscriptionEngine {
       if (conversion.exitCode != 0) {
         throw StateError('Audio conversion failed: ${conversion.stderr}');
       }
-      final process = await Process.start(executable, [
-        '-m',
-        modelPath,
-        '-f',
-        wav,
-        '-l',
-        language,
-        '-otxt',
-        '-oj',
-        '-of',
-        output,
-        '-pp',
-      ]);
+      final process = await Process.start(executable, argumentsFor(
+        modelPath: modelPath, wav: wav, language: language, output: output,
+      ));
       final errors = StringBuffer();
       final stderrDone = process.stderr
           .transform(utf8.decoder)

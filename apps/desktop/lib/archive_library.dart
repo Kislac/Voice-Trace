@@ -233,6 +233,37 @@ class ArchiveLibrary {
     }
   }
 
+  Future<TranscriptionJob?> claimNextTranscriptionJob() async {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      final rows = _database.select(
+        "SELECT * FROM transcription_jobs WHERE status = 'waiting' ORDER BY id LIMIT 1",
+      );
+      if (rows.isEmpty) {
+        _database.execute('COMMIT');
+        return null;
+      }
+      final row = rows.single;
+      final job = TranscriptionJob(
+        id: row['id'] as int,
+        audioPath: row['audio_path'] as String,
+        model: row['model'] as String,
+        language: row['language'] as String,
+        status: TranscriptionJobStatus.running,
+      );
+      _database.execute(
+        "UPDATE transcription_jobs SET status = 'running', error = NULL WHERE id = ? AND status = 'waiting'",
+        [job.id],
+      );
+      if (_database.updatedRows != 1) throw StateError('Job ${job.id} is not waiting');
+      _database.execute('COMMIT');
+      return job;
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
   Future<void> failTranscriptionJob(int id, String error) async {
     _database.execute(
       "UPDATE transcription_jobs SET status = 'failed', error = ? WHERE id = ? AND status = 'running'",
