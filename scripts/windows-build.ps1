@@ -4,6 +4,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
+if (-not (Get-Command flutter -ErrorAction SilentlyContinue)) {
+  $env:Path = "$( [Environment]::GetEnvironmentVariable('Path', 'User') );$env:Path"
+}
+
 $branch = (git branch --show-current).Trim()
 if ([string]::IsNullOrWhiteSpace($branch)) {
   $branch = 'unknown'
