@@ -210,6 +210,18 @@ de ekkor a PR és a kapcsolódó feladat ne állítsa azt, hogy a funkció már
 minden platformon kész. A későbbi platformmunka külön PR-ekben végezhető el,
 ugyanahhoz a funkcióhoz és követelményhez kapcsolódva.
 
+A VS Code `Voice Trace: PR Summary` task a feature branch és a helyi
+`origin/main` közötti commitokból és diffből készít PR-anyagot. A `Template`
+opció létrehozza a PR-sablont, de nem írja felül a meglévő kézi leírást.
+A `Template + AI summary` opció a GitHub Copilot CLI-vel helyi vázlatot készít;
+ehhez előbb a `copilot` indítása után a `/login` paranccsal be kell jelentkezni. A leírást és az
+ellenőrzések valódi eredményét publikálás előtt át kell nézni. A külön
+`PR create/update` opció csak a szerkesztett, címmel ellátott leírást teszi
+közzé a `main` célágra; ehhez `gh auth login` és az aktuális commit pusholása
+szükséges. A task nem pushol, és a branch-enkénti helyi anyagokat a Git által
+figyelmen kívül hagyott `.pr-summary/` könyvtárban tartja. A SIA webes
+screenshot/GIF opciói nem részei a Windows Flutter alkalmazás PR-taskjának.
+
 Ez csak fejlesztési köztes állapot. Amikor egy új platformot hivatalosan
 bevonunk, a már meglévő közös funkciókhoz is készíteni kell az adott platform
 adapterét, tesztjét és szükség esetén UI-illesztését. Egy funkció csak akkor
