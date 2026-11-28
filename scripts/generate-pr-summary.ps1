@@ -34,35 +34,49 @@ function Publish-Pr {
     throw 'Push the current commit to origin before publishing the PR.'
   }
 
-  $bodyPath = $summaryPath
-  if ($body -match [regex]::Escape('![Voice Trace app](preview.png)')) {
-    if (-not (Test-Path $screenshotPath)) { throw 'The PR screenshot is missing.' }
-    Write-Host "Review the screenshot before upload: $screenshotPath"
-    if ((Read-Host 'Does it show only safe, intended content? Type yes to upload') -ne 'yes') {
-      throw 'Screenshot was not approved; the PR was not changed.'
-    }
-    $imageUrl = & (Join-Path $PSScriptRoot 'upload-pr-screenshot.ps1') -ImagePath $screenshotPath
-    if (-not $imageUrl -or $imageUrl -notmatch '^https://github\.com/') {
-      throw 'The screenshot upload failed; the PR was not changed.'
-    }
-    $bodyPath = Join-Path $outputDir 'published-summary.md'
-    $body.Replace('![Voice Trace app](preview.png)', "![Voice Trace app]($imageUrl)") |
-      Set-Content -Path $bodyPath -Encoding utf8
+  $origin = & git -C $repoRoot config --local --get remote.origin.url
+  if ($LASTEXITCODE -ne 0) { throw 'Could not read the origin remote.' }
+  $originUri = [uri]$origin
+  $repository = $originUri.AbsolutePath.Trim('/') -replace '\.git$', ''
+  if ($originUri.Scheme -ne 'https' -or $originUri.Host -ne 'github.com' -or
+      -not $originUri.UserInfo -or $repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$') {
+    throw 'Publishing requires a github.com origin URL with a repository PAT.'
   }
+  $previousToken = $env:GH_TOKEN
+  try {
+    $env:GH_TOKEN = [uri]::UnescapeDataString(($originUri.UserInfo -split ':')[-1])
+    $bodyPath = $summaryPath
+    if ($body -match [regex]::Escape('![Voice Trace app](preview.png)')) {
+      if (-not (Test-Path $screenshotPath)) { throw 'The PR screenshot is missing.' }
+      Write-Host "Review the screenshot before upload: $screenshotPath"
+      if ((Read-Host 'Does it show only safe, intended content? Type yes to upload') -ne 'yes') {
+        throw 'Screenshot was not approved; the PR was not changed.'
+      }
+      $imageUrl = & (Join-Path $PSScriptRoot 'upload-pr-screenshot.ps1') -ImagePath $screenshotPath
+      if (-not $imageUrl -or $imageUrl -notmatch '^https://github\.com/') {
+        throw 'The screenshot upload failed; the PR was not changed.'
+      }
+      $bodyPath = Join-Path $outputDir 'published-summary.md'
+      $body.Replace('![Voice Trace app](preview.png)', "![Voice Trace app]($imageUrl)") |
+        Set-Content -Path $bodyPath -Encoding utf8
+    }
 
-  $prNumber = & gh pr list --head $branch --base main --state open --json number --jq '.[0].number'
-  if ($LASTEXITCODE -ne 0) { throw 'Could not look up the PR.' }
-  if ($prNumber) {
-    & gh pr edit $prNumber --title $title --body-file $bodyPath | Out-Null
-  } else {
-    & gh pr create --base main --head $branch --title $title --body-file $bodyPath | Out-Null
+    $prNumber = & gh pr list --repo $repository --head $branch --base main --state open --json number --jq '.[0].number'
+    if ($LASTEXITCODE -ne 0) { throw 'Could not look up the PR.' }
+    if ($prNumber) {
+      & gh pr edit $prNumber --repo $repository --title $title --body-file $bodyPath | Out-Null
+    } else {
+      & gh pr create --repo $repository --base main --head $branch --title $title --body-file $bodyPath | Out-Null
+    }
+    if ($LASTEXITCODE -ne 0) { throw 'Could not publish the PR description.' }
+    $prUrl = & gh pr view $branch --repo $repository --json url --jq .url
+    if ($LASTEXITCODE -ne 0 -or $prUrl -notmatch '^https://github\.com/') {
+      throw 'The PR was published, but its URL could not be retrieved.'
+    }
+    Write-Host "PR URL: $prUrl"
+  } finally {
+    $env:GH_TOKEN = $previousToken
   }
-  if ($LASTEXITCODE -ne 0) { throw 'Could not publish the PR description.' }
-  $prUrl = & gh pr view $branch --json url --jq .url
-  if ($LASTEXITCODE -ne 0 -or $prUrl -notmatch '^https://github\.com/') {
-    throw 'The PR was published, but its URL could not be retrieved.'
-  }
-  Write-Host "PR URL: $prUrl"
 }
 
 if ($Mode -eq 'PR create/update') {

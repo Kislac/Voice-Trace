@@ -222,8 +222,12 @@ személyes adatot tartalmazó vagy félrevezető képet nem szabad jóváhagyni.
 Az alapértelmezett opció a sablont, AI-leírást, szükség szerinti képet és a
 `main` célágú PR létrehozását/frissítését egy futásban végzi. A külön
 `PR create/update` opció a már szerkesztett helyi leírást teszi közzé.
-A közzétételhez `gh auth login` és az aktuális commit pusholása szükséges;
-a task nem pushol. A jóváhagyott PNG-ket a távoli `voice-trace-pr-media`
+A közzétételhez az `origin` helyi Git-konfigurációjában lévő GitHub PAT és
+az aktuális commit pusholása szükséges; a task nem pushol. A PAT-et csak
+a PR- és képfeltöltési hívások idejére adja át a GitHub CLI-nek, így az
+AI-leírás továbbra is a céges Copilot-belépést használja. Az URL-be írt PAT
+helyben olvasható titok: nem kerülhet naplóba vagy commitba, és elvesztése
+esetén vissza kell vonni. A jóváhagyott PNG-ket a távoli `voice-trace-pr-media`
 branchre tölti fel, a helyi Git branch váltása nélkül, a PR URL-jét pedig
 kiírja a terminálra. A branch-enkénti leírások és képek a Git által figyelmen
 kívül hagyott `.pr-summary/` könyvtárban maradnak. A SIA webes GIF-felvételi
