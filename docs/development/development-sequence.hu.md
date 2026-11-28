@@ -2,9 +2,9 @@
 
 **Állapot:** első, felülvizsgálható sorrendjavaslat  
 **Időbecslés:** nincs  
-**Első cél:** telepíthető PC-s alkalmazás Windowsra és Linuxra.
+**Első cél:** első használható Windows-alkalmazás, utána Android, majd a többi célplatform.
 
-A sorrend a függőségeket mutatja, nem naptári ütemterv. Flutter/Dart mellett döntöttünk a közös appréteghez; a felhőszinkronizáció és a nyílt forráskódú licenc továbbra sincs eldöntve.
+A sorrend a függőségeket mutatja, nem naptári ütemterv. Az első Windows-kör elkészülési határát a [v0.7-es követelmények PC-fejezete](../../requirements/requirements-v0.7.hu.md#az-első-windows-alkalmazás-elkészülési-határa) rögzíti: a rögzítés, hangaktiválás, online és offline átírás, élő és kötegelt feldolgozás, időbélyegek és összefoglaló is része. Flutter/Dart mellett döntöttünk a közös appréteghez; a felhőszinkronizáció és a nyílt forráskódú licenc továbbra sincs eldöntve.
 
 ## 0. Windowsos Flutter alap
 
@@ -12,17 +12,18 @@ A sorrend a függőségeket mutatja, nem naptári ütemterv. Flutter/Dart mellet
 - A jelenleg ellenőrzött Windows fejlesztői környezet felállításához lásd a [Windows setup útmutatót](windows-setup.hu.md).
 - A Flutter/Dart platformdöntést a [0001-es ADR](../decisions/0001-flutter-dart-platform.hu.md) rögzíti.
 - A Windows SDK, Visual C++ build eszközök és VS Code setup a [Windows setup útmutatóban](windows-setup.hu.md) van leírva.
-- Következő technikai próbák: Windows/Linux fájlkezelés, hangdekódolás, hosszú rögzítés folyamatos mentése és offline STT-futtathatóság.
+- Következő technikai próbák: Windowsos lejátszás, hosszú rögzítés folyamatos mentése és hanggal aktivált szakaszok helyreállítása.
 - A platformfüggetlen domain-/alkalmazási réteg Dart package-ekben, OS-integrációk adapterekben maradjanak.
 
 **Kilépési feltétel:** Windows Flutter app fut és buildel, a Linux/macOS desktop scaffold megmarad; a platformhatárok és első ADR dokumentáltak.
 
-## 1. Hangfájl-import és munkamenet-könyvtár
+## 1. Hangfájl-import és helyi könyvtár
 
 - Egy vagy több meglévő hangfájl kiválasztása Windows fájlválasztóval.
 - Fájlnév, formátum és méret megjelenítése; duplikált kiválasztás kihagyása.
 - A forrásfájlhoz csak olvasó hivatkozás; import és listából eltávolítás nem írhat vagy törölhet eredetit.
-- Első körben a lista csak futás közbeni állapot, amíg a tartós tárolási döntés nincs meghozva.
+- A [0002-es ADR](../decisions/0002-local-archive-storage.hu.md) alapján a mappahivatkozások és az átiratok SQLite-ban maradnak; az egyedi fájlimport listája jelenleg csak futás közbeni állapot.
+- A felvétel és az átirat összekapcsolását stabil belső azonosítóhoz kell kötni; az átnevezés, áthelyezés és bizonytalan újracsatolás pontos módja még nyitott.
 - Hibás/olvashatatlan fájl izolálása; személyes felvételek ne kerüljenek repositoryba.
 
 **Kilépési feltétel:** több fájl behozható, a források változatlanok, az alap-metaadatok látszanak, a tesztek és Windows build sikeresek.
@@ -41,7 +42,7 @@ A sorrend a függőségeket mutatja, nem naptári ütemterv. Flutter/Dart mellet
 - A magyar offline modelljelölteket a [STT-modellkutatási jegyzet](../research/free-stt-models.hu.md) foglalja össze.
 - Közös STT-kérés/eredmény és capability leírás; a hiányzó képesség ne blokkolja az alapátírást.
 - Modellkatalógus-metaadatok, hivatalos forrás, licenc, integritás-ellenőrzés és letöltési állapot.
-- Egy kiválasztott offline motor referencia-integrációja. A konkrét modell és futtatókörnyezet még döntést igényel.
+- Windowsos whisper.cpp referencia-integráció már működik; a többi motor, modell és platform támogatását külön kell tisztázni.
 - Letöltött modell kezelése, feldolgozási állapotok, hibák és megszakítás.
 
 **Kilépési feltétel:** egy helyi felvétel offline átírható, a motor és modell az eredményhez rögzül, az eredeti hang változatlan.
@@ -57,44 +58,49 @@ A sorrend a függőségeket mutatja, nem naptári ütemterv. Flutter/Dart mellet
 
 ## 5. Automatikus feldolgozási sor és kötegelt PC-folyamatok
 
-- Importált és rögzített anyag automatikus átírásra sorba állítása a felhasználó által beállított alapértelmezett motorral.
-- Több fájl feldolgozása háttérsorban, látható állapotokkal és újrapróbálással.
+- Importált és rögzített anyag feldolgozási szabályainak tisztázása. Javasolt, még nem jóváhagyott alap: lezárás után automatikus offline sorba állítás; online küldés csak kifejezett engedélyezés alapján.
+- Több fájl feldolgozása látható, újraindítás után is megmaradó feladatokban; offline és online munkák párhuzamosan is futhassanak.
 - Egy fájl hibája ne állítsa le a többi feladatot.
+- A félbeszakadt feladat újraindításkor ne vesszen el és ne fusson le észrevétlenül kétszer; újrapróbálási szabály még tisztázandó.
 - Internet nélküli helyzetben az online feladat várjon; letöltött offline motor használata a beállított működés szerint történhet.
 
 **Kilépési feltétel:** a PC-s felhasználó követni tudja a köteg minden elemét, és az alkalmazás újraindítása után sincs elveszett feladat vagy hanganyag.
 
-## 6. OpenAI online STT, költség- és adatvédelmi kapukkal
+## 6. Külső API-s STT, költség- és adatvédelmi kapukkal
 
 - Saját API-kulcs biztonságos, operációs rendszerhez illeszkedő tárolása.
 - Közvetlen kliensoldali API-hívás; saját proxy/backend nem része az induló iránynak.
+- Legalább egy jó minőségű külső API első Windows-körben; az első jelölt OpenAI, a minőségi kiválasztás szempontjai nyitottak.
 - Költségbecslés, előzetes engedélyezés és automatikus küldés szabályainak előzetes tisztázása.
 - Online feldolgozás külön átiratverzióként; hiba vagy szolgáltatói kiesés nem érintheti az eredeti hangot.
 
 **Kilépési feltétel:** a fizetős feldolgozás csak átlátható, felhasználó által beállított szabály szerint indul.
 
-## 7. Windows/Linux terjesztés és PC-s minőség
+## 7. Windowsos rögzítés, élő átírás és összefoglaló
 
-- Telepíthető csomag Windowsra és Linuxra.
-- Frissítés, hibajelzés, naplózás és adatvédelmi ellenőrzés.
-- Telepített csomag tesztjei, hosszú rögzítés és kötegelt feldolgozás valós körülmények között.
+- Kézi és hanggal aktivált mikrofonrögzítés, folyamatos biztonságos írás, megszakítás utáni helyreállítás; a hangaktiválás részletszabályai nyitottak.
+- Saját felvétel alapmappával, beállítható célmappával, dátum/óra szerinti almappázással és névmintával; alapértékek és ütközéskezelés tisztázandó.
+- Képességtől függő élő átírás offline, online vagy mindkét motorral; a részleges és lezárt eredmény különüljön el, az átírás hibája ne állítsa le a rögzítést.
+- Időbélyeges szegmensek hangra ugrással, opcionális beszélőazonosítóval; becsült időadat ne tűnjön mértnek.
+- Átiratverzióhoz kötött összefoglaló; első motorja és offline/online módja még tisztázandó.
+
+**Kilépési feltétel:** saját és importált hangból elérhető a visszahallgatás, az időbélyeges átirat és az összefoglaló; a hangaktivált szakaszok és a megszakított felvétel eredeti hangja megmarad.
+
+## 8. Windowsos terjesztés és minőség
+
+- Telepíthető Windows-csomag; frissítés, hibajelzés, naplózás és adatvédelmi ellenőrzés.
+- A katalógus és az eredeti hangok együttes mentésének és helyreállításának ellenőrzése, beleértve a külső helyen maradó importált fájlokat.
+- Telepített csomag próbái hosszú rögzítéssel, tárhelyhiánnyal, váratlan leállással és offline/online kötegelt feldolgozással.
 - Nyilvános GitHub és kiadások; hangfelvételek, személyes adatok, API-kulcsok és modellbinárisok nélkül.
 
-**Kilépési feltétel:** tiszta telepítésből használható PC-s kiadás, amely az alapvető rögzítési, importálási, átírási és keresési folyamatokat teljesíti.
+**Kilépési feltétel:** tiszta telepítésből teljesülnek a [Windows első körös követelményei](../../requirements/requirements-v0.7.hu.md#az-első-windows-alkalmazás-elkészülési-határa); a biztonsági és adatvesztési próbák nem veszélyeztetik az eredeti hangot.
 
-## 8. Windowsos rögzítés és felvétel-visszaállítás
+## 9. Android, majd a többi platform
 
-- Mikrofonrögzítés, szünet/leállítás, lejátszás és helyi felvétellista.
-- Rendszeres, biztonságos írás és helyreállítás váratlan leállás után.
-- Az eredeti felvétel elkülönítése az átiratoktól és dekódolt feldolgozási példányoktól.
-
-**Kilépési feltétel:** megszakított vagy lezárt felvétel után az elmentett hang visszaállítható és lejátszható.
-
-## 9. Mobilplatformok
-
-- Android, majd iOS platformréteg kialakítása a közös domain- és alkalmazáslogika fölött.
+- A Windows első használható körét Android első használható köre kövesse; utána a többi célplatform (iOS, Linux, később macOS) fejlesztése következzen.
+- A közös domain- és alkalmazáslogika fölött platformonkénti adapterek készüljenek; a Windowsos megoldás ne feltételezze, hogy minden motor és funkció minden platformon ugyanúgy működik.
 - Mikrofonengedélyek, háttérrögzítés, fájltárolás, kulcstár és offline modellfuttatás platformonkénti ellenőrzése.
-- A macOS desktop-cél támogatása az alkalmazás keretrendszerének és OS-adaptereinek ellenőrzésével.
+- Az első használható körök után a további fejlesztés párhuzamosan folytatható; ez nem jelenti a nyitott részletszabályok automatikus lezárását.
 
 Ezek a sorrendek és a kiadási elvárások a technológiai próbák eredménye és a felhasználói prioritások alapján módosulhatnak.
 

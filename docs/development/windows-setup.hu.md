@@ -1,7 +1,7 @@
 # Windows fejlesztői környezet
 
 **Cél:** a Voice Trace Flutter-alapú Windows desktop változatának fejlesztése, futtatása és buildelése VS Code-ból.  
-**Utolsó ellenőrzés:** 2026-11-22.
+**Utolsó ellenőrzés:** 2026-11-28.
 
 Ez az útmutató az aktuálisan sikeresen ellenőrzött környezetet és egy új Windows gépen reprodukálható beállításokat írja le. Nem telepíti az Android SDK-t vagy iOS/macOS eszközöket; azok külön platform setupot igényelnek.
 
@@ -22,6 +22,8 @@ Ez az útmutató az aktuálisan sikeresen ellenőrzött környezetet és egy új
 | Git for Windows | Már telepítve volt; ellenőrzés: `git --version` |
 
 Ezzel a környezettel a `flutter doctor -v` a Windows fejlesztési célt rendben találta, a Windows desktop eszköz felismerődött, és egy próbaalkalmazás release buildje sikeres lett. A Flutter telepítése felhasználói szintű volt; a Flutter bin könyvtára bekerült a felhasználói `PATH`-ba.
+
+2026-11-28-án egy másik Windows 11 25H2 gépen a Flutter 3.50.1 a Visual Studio Build Tools 2022 (17.14.45) és a Windows SDK 10.0.26100.0 telepítést is megfelelőnek találta. A Voice Trace Windows release buildje ezen a környezeten sikeres volt.
 
 ## Szükséges eszközök
 
@@ -117,6 +119,17 @@ flutter devices
 ```
 
 A Windows buildhez a Flutter és a `Visual Studio - develop Windows apps` résznél ne legyen hiba. A Windows desktop eszköznek meg kell jelennie a `flutter devices` listájában. Az app mappájában ellenőrizd a függőségek feloldását is `flutter pub get` paranccsal. Az Android SDK-ra és Xcode-ra vonatkozó figyelmeztetések ezen a Windows-only setup lépésen kívül esnek.
+
+Vállalati proxy mögött a Flutter tesztfuttató helyi WebSocket-kapcsolata HTTP 403-at
+kaphat, ha a `NO_PROXY` nem tartalmazza pontosan a `127.0.0.1` címet. A VS Code
+`Voice Trace: Test` task ezt a kivételt az `::1` címmel együtt hozzáadja a
+meglévő beállításokhoz. Kézi terminálos teszteléshez az aktuális PowerShell
+munkamenetben használd:
+
+```powershell
+$env:NO_PROXY = (@($env:NO_PROXY, '127.0.0.1', '::1') | Where-Object { $_ }) -join ','
+flutter test
+```
 
 ## Offline átírás előfeltételei
 

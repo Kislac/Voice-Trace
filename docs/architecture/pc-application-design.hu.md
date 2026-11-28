@@ -1,19 +1,19 @@
 # PC-s alkalmazás: első tervezési vázlat
 
 **Célplatformok:** Windows és Linux; a macOS későbbi portját az architektúra vegye figyelembe.  
-**Első használati cél:** meglévő hangfájlok importálása és átírása letölthető offline STT-modellekkel.  
-**Státusz:** Flutter/Dart desktop scaffold elkészült; az alábbiak a következő viselkedési és felelősségi célokat írják le.
+**Első használati cél:** a [Windows első körös követelményeiben](../../requirements/requirements-v0.7.hu.md#az-első-windows-alkalmazás-elkészülési-határa) meghatározott rögzítési, importálási, átírási és összefoglalási munkafolyamat.\
+**Státusz:** Windows Flutter-alkalmazás helyi importtal, mappahivatkozásokkal, modellkezeléssel és kézi offline Whisper-átírással; az alábbiak tervezett célok, nem mind megvalósult funkciók.
 
 ## 1. Első PC-s munkafolyamat
 
-1. A felhasználó egy vagy több hangfájlt választ ki, vagy behúzza azokat az alkalmazásba.
+1. A felhasználó kézzel vagy hangaktiválással rögzít, illetve egy vagy több meglévő hangfájlt választ ki vagy húz be az alkalmazásba.
 2. Az alkalmazás ellenőrzi a fájlokat, kiolvassa az alap-metaadatokat, és megőrzi az eredeti fájlt változatlanul.
 3. A fájlok felvételekként megjelennek a könyvtárban; a felhasználó feldolgozási motort választhat, vagy használhatja az előre beállított alapértelmezettet.
-4. Minden átírás önálló, állapotkövetett feladat a sorban. Egy fájl hibája nem állítja le a többi feldolgozását.
+4. Minden offline vagy online átírás önálló, állapotkövetett feladat. A köteg feldolgozása és a két mód párhuzamos működése nem állhat le egyetlen fájl hibája miatt; az online adatküldés és költség kapui még tisztázandók.
 5. Az eredmény új átiratverzióként mentődik, az engine/model azonosítójával, verziójával, nyelvével és időbélyegeivel.
-6. A felhasználó lejátszhatja a hangot, javíthatja a szöveget, megtekintheti a korábbi verziókat, és kereshet az archívum átirataiban.
+6. A felhasználó lejátszhatja a hangot, a szegmensekből a megfelelő időpontra ugorhat, javíthatja a szöveget, megtekintheti a korábbi verziókat, kereshet az átiratokban és összefoglalót készíthet egy kiválasztott átiratverzióból.
 
-A felvétel közbeni rögzítés, a felhőszinkronizáció, a generatív összefoglalók és az online STT nem szükségesek ahhoz, hogy az első importálási-átírási folyamat használható legyen. Ezek későbbi, külön engedélyezett bővítések; a meglévő követelményalapokat nem törlik.
+A rögzítés, a hangaktiválás, az élő átírás, az online STT és az összefoglaló az első Windows-kör része. A felhőszinkronizáció továbbra is nyitott, nem előfeltétel. Az összefoglalás konkrét offline/online módja és a hangaktiválás részletes szabályai nincsenek lezárva.
 
 ## 2. Ablak és nézetek
 
@@ -75,16 +75,17 @@ A `domain` és az `application` ne függjön Windows-, Linux- vagy későbbi mac
 
 A platformkötött kód a capability-adapterek platformváltozataiba kerüljön. A mobilalkalmazás később ugyanazokat a domain- és alkalmazási szerződéseket használhatja, miközben saját mikrofon-, háttérfeladat-, fájl- és titoktárolási adaptereket ad hozzá.
 
-A jelenlegi importlista csak futás közbeni állapot: app újraindításakor kiürül, és még nincs STT-feldolgozás. Ez szándékos kezdő lépés, nem teljes archívumfunkció.
+A jelenlegi egyedi fájlimport listája futás közbeni állapot; a mappahivatkozások és a szöveges átiratverziók SQLite-ban megmaradnak. A Windowsos Whisper-átírás kézzel indítható. Az átiratok még nem tartalmaznak időbélyeges szegmenseket, és a kapcsolat jelenleg a fájl útvonalától függ; ez nem teljesíti az első körös archívumkövetelményt.
 
 ## 4. Eredeti hang és feldolgozott példányok
 
 - Az eredeti fájl legyen változatlan forrás; STT előtt csak átmeneti dekódolt/normalizált példány készülhet.
-- A feladatok és az átiratok az eredeti felvételhez kapcsolódjanak, de soha ne írják felül a hangot.
+- A feladatok és az átiratok stabil felvételazonosítóhoz kapcsolódjanak, ne fájlnévhez vagy pusztán útvonalhoz, és soha ne írják felül a hangot. Külső átnevezés vagy áthelyezés után bizonytalan egyezésből ne keletkezzen téves kapcsolat.
+- A saját rögzítéseknek legyen alapértelmezett helyi célmappájuk, beállítható helyük, dátum/óra szerinti almappázásuk és fájlnévmintájuk; az alapértékek és a névütközés szabályai nyitottak.
 - Importálás közben az alkalmazás jelezze az olvashatatlan vagy nem támogatott formátumot, és izolálja a hibát az adott fájlra.
 - Ne tároljon felvételt vagy személyes tesztadatot a Git-repositoryban.
 
-**Nyitott döntés:** importáláskor az alkalmazás másolja-e az eredetit a saját archívumába, vagy alapértelmezésben a külső fájl helyére hivatkozzon. A másolás biztonságosabb az áthelyezés/törlés ellen, a hivatkozás kevesebb tárhelyet igényel; a választást adatvesztési és hordozhatósági próbával kell meghozni.
+A [0002-es ADR](../decisions/0002-local-archive-storage.hu.md) alapján az importált hang helyben marad, az archívum útvonalhivatkozást tárol. A stabil azonosítás és a külsőleg áthelyezett vagy eltűnt fájl újracsatolásának módja, valamint a katalógus és a hangfájlok együttes mentési folyamata még kidolgozandó.
 
 ## 5. Hibatűrés és kötegelt feldolgozás
 
@@ -92,26 +93,28 @@ A jelenlegi importlista csak futás közbeni állapot: app újraindításakor ki
 - Minden feladat kapjon önálló állapotot és diagnosztikai hibát.
 - Modellbetöltési hiba, nem támogatott audio, kevés szabad tárhely és megszakított folyamat külön kezelendő.
 - Az újrapróbálás ne készítsen észrevétlenül duplikált vagy felülírt átiratot.
-- A köteg feldolgozási sorrendje és párhuzamossága legyen konfigurálható, de alapértelmezés csak teszt után választható.
+- A kötegben offline és online munkák párhuzamosan is futhassanak. A sorrend, a párhuzamosság korlátai, a sorba állítás és az újrapróbálás alapértelmezései még tesztet és döntést igényelnek.
 
-## 6. Első használható PC-s változat ellenőrzési feltételei
+## 6. Első használható Windows-változat ellenőrzési feltételei
 
 - Több audiofájl behozható fájlválasztóval és drag and drop-pal.
-- Az eredeti fájl bitazonosan megmarad, és az alkalmazás képes lejátszani.
+- Kézi és hangaktivált rögzítés biztonságosan ment; váratlan leállás után az addig megőrzött hang helyreállítható és lejátszható.
+- Az eredeti importált fájl bitazonosan megmarad; átnevezése nem szakítja el észrevétlenül az átirattól.
 - A felhasználó választhat telepített offline modellt, vagy láthatóan letölthet egy katalógusból.
-- Több fájl feldolgozása során egyetlen fájl hibája nem állítja le a többit.
+- Egy külső API is használható engedélyezett online átíráshoz; több fájl feldolgozása és az offline/online párhuzamos futás során egy fájl hibája nem állítja le a többit.
 - A feladatok állapota alkalmazás-újraindítás után is megmarad.
-- Az átirat és a motor/modell metaadata külön verzióként mentődik; a korábbi eredmény visszanézhető.
-- A magyar tesztfájl átirata a hang idővonalán megnyitható és lejátszható.
+- A képességekkel összhangban rögzítés közben offline, online vagy mindkét módon elérhető élő átírás; az átírás hibája nem szakítja meg a rögzítést.
+- Az átirat és a motor/modell metaadata külön verzióként mentődik; az időbélyeges szegmensek hangra ugorhatók, a beszélő csak rendelkezésre álló adatként jelenik meg.
+- Egy kiválasztott átiratverzióból összefoglaló készülhet; a katalógus és a hangok együtt menthetők és visszaállíthatók.
 
 ## 7. A további megvalósítás előtt tisztázandó PC-s döntések
 
-- Tartós metaadat-adatbázis, hangfájlok alkalmazásarchívumba másolása vagy külső útvonalra hivatkozása.
+- A stabil felvételazonosítás, külső áthelyezés felismerése, újracsatolás és közös mentési folyamat részletei.
 - Windows/Linux csomagolás és frissítési mód.
 - Natív audio- és fájlhozzáférési adapterek, illetve a Windows/Linux/macOS pluginképességek megosztása.
-- Első offline modell és futtatókörnyezet; javasolt összehasonlító jelöltek a [modell-összefoglalóban](../research/free-stt-models.hu.md).
+- A Windowsos whisper.cpp referencia-integráció után további offline motorok és modellek; jelöltek a [modell-összefoglalóban](../research/free-stt-models.hu.md).
 - A támogatott importformátumok végleges listája és a dekódolási/normalizálási réteg.
-- Fizetős OpenAI STT későbbi bekapcsolásának költség- és adatküldési jóváhagyása.
-- PC-s mikrofonos felvétel az importközpontú első használható verzió része legyen-e, vagy külön vertikális lépés.
+- A külső STT minőségi kiválasztása, online adatküldés jóváhagyása és költségvédelme.
+- Hangaktiválás, élő feldolgozás és összefoglalás részletszabályai; a funkciók első Windows-körös célok, nem későbbi opcionális bővítések.
 
 A pontos technológiai döntéseket ne tekintsük a jelen tervből automatikusan elfogadottnak.

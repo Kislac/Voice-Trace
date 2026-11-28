@@ -3,6 +3,7 @@
 **Dokumentumverzió:** 0.7\
 **Állapot:** követelményfeltárás / technikai tervezés\
 **Dátum:** 2026-11-22\
+**Utolsó pontosítás:** 2026-11-28\
 **Cél:** Kiinduló projektbrief a GitHub repositoryhoz és a GitHub
 Copilot munkájához.
 
@@ -135,11 +136,12 @@ szolgáltatók, szinkronizálási szabályok, konfliktuskezelés, titkosítás
 -   Váratlan alkalmazásleállás esetén a lehető legtöbb rögzített
     hanganyag legyen visszaállítható.
 
-### Hanggal aktivált rögzítés -- hosszú távú funkció
+### Hanggal aktivált rögzítés -- az első Windows-kör része
 
-A hagyományos rögzítés mellett hosszú távon legyen hanggal aktivált
-rögzítési lehetőség, különösen több órás vagy akár több napos
-megfigyelési időszakokra.
+A hagyományos rögzítés mellett az első Windows-alkalmazásban legyen
+hanggal aktivált rögzítési lehetőség. A hosszabb, akár több napos
+megfigyelési időszakok pontos működési és platformkorlátai még
+tisztázandók.
 
 -   Az aktiválást állítható hangküszöb vezérelje: az alkalmazás ne
     rögzítse folyamatosan az egész megfigyelési időszakot.
@@ -157,8 +159,8 @@ megfigyelési időszakokra.
 
 Az aktiválás és a csend pontos szabályai, az előpuffer kezelése, a
 szakaszok rendszerezése és a platformkorlátok még tisztázandók; lásd a
-12. fejezetet. A funkció hosszú távú igény, nem meghatározott kiadási
-vagy fejlesztési ütem.
+12. fejezetet. A funkció első Windows-körös cél, de ezek a részletek
+nem tekinthetők lezárt követelménynek.
 
 ### Hangformátumok
 
@@ -423,13 +425,67 @@ még tervezendők.
 További viselkedési elvárások:
 
 -   Importáláskor az eredeti fájl maradjon meg.
--   Több fájl feldolgozása háttérben, sorban történhessen.
+-   Több fájl feldolgozása háttérben, követhető feladatokként
+    történhessen; az offline és online munkák párhuzamos futtatása is
+    legyen lehetséges.
 -   Egy fájl hibája ne állítsa le a teljes köteget.
 -   A feldolgozási sor és az egyes feladatok állapota legyen követhető.
 -   Keresési találatra kattintva megnyitható legyen a felvétel és a
     megfelelő átiratrészlet.
 -   A PC-s alkalmazás legyen alkalmas nagyobb offline modellek
     kezelésére is.
+
+### Az első Windows-alkalmazás elkészülési határa
+
+Az első használható Windows-alkalmazáshoz az import és az offline
+átírás önmagában nem elegendő. A következő célok is a Windows első
+köréhez tartoznak; a pontos működési szabályok és a külső szolgáltatások
+használatának feltételei a 12. fejezetben jelzett nyitott kérdések.
+
+-   Mikrofonos rögzítés és hanggal aktivált rögzítés, folyamatos
+    lemezre írással, az eredeti hang megőrzésével és megszakítás utáni
+    helyreállíthatósággal. A hangaktiválás részletes érzékelési,
+    előpuffer- és csendkezelési szabályai még nyitottak.
+-   A saját felvételek alapértelmezett helyi mappába kerüljenek. A
+    rögzítési hely, a sima mappa vagy dátum/óra szerinti almappázás,
+    valamint a fájlnév prefixe, suffixe és dátum-/időelemei legyenek
+    beállíthatók. A kezdő értékek és a névütközések kezelése még
+    tisztázandó.
+-   Az importált és saját hangok offline átírása mellett legalább egy
+    jó minőségű külső STT API is legyen használható. A szolgáltató
+    minőségi kiválasztási szempontjai, adatküldési engedélye és
+    költségvédelmi szabályai külön tisztázandók; az első jelölt OpenAI.
+-   Több felvétel kötegelt átírása, valamint online és offline
+    feladatok párhuzamos futtatása legyen lehetséges. Az eredmények
+    külön verziók, nem írhatják felül egymást vagy az eredeti hangot.
+-   Rögzítés közben legyen elérhető élő átírás offline, online vagy a
+    két mód egyidejű használatával, az adott motorok tényleges
+    képességeihez igazodva. A részleges eredmény különüljön el a
+    lezárt átirattól; az átírás hibája ne szakítsa meg a hangrögzítést.
+-   Legyen időbélyeges, értelmes szakaszokra bontott, kereshető
+    átirat, a megfelelő hangrészhez ugrással. Mondatszintű
+    időbélyegzés a cél; a hiányzó vagy becsült időadatot nem szabad
+    mért, pontos időbélyegként megjeleníteni. A beszélőazonosító
+    opcionális adat, ha a motor támogatja.
+-   Készülhessen összefoglaló az azonosítható átiratverzióból. Az
+    összefoglalás első körben használt motorja és offline/online módja
+    még tisztázandó; az alapvető rögzítés és átírás ettől függetlenül
+    működjön.
+-   A felvétel, az átiratverziók és a feldolgozási feladatok
+    összerendelése ne fájlnéven vagy pusztán útvonalon alapuljon.
+    Külső átnevezés vagy áthelyezés ne szakítsa el észrevétlenül a
+    kapcsolatot; bizonytalan egyezésnél ne történjen téves automatikus
+    hozzárendelés. A pontos azonosítási és újracsatolási módszer nyitott.
+-   A hangok és a katalógus együtt legyenek menthetők és
+    helyreállíthatók; egy hibás fájl ne állítsa le a többi feldolgozását.
+    Az első kör használhatóságát telepített Windows-alkalmazáson,
+    hosszabb felvétellel és megszakítás utáni helyreállítással is
+    ellenőrizni kell.
+
+Az első Windows-kör után az Android következik, majd a többi
+célplatform; ha mindegyik elérte a saját első használható állapotát,
+a további fejlesztés párhuzamosan folytatható. Ez függőségi irány,
+nem naptári fejlesztési ütemterv.
 
 ### PC-s felület -- eddigi koncepció
 
@@ -523,6 +579,10 @@ Felmerült funkciók:
 
 A szolgáltató, a modellek, az API-kulcs kezelése és az AI-funkciók
 pontos köre még tisztázandó.
+Az első Windows-körben összefoglaló készítése cél; hogy ez offline,
+online vagy mindkét módon történjen, és melyik modell készítse,
+egyelőre nyitott. Az összefoglaló kapcsolódjon a forrásul használt
+átiratverzióhoz, és ne legyen előfeltétele a rögzítésnek vagy átírásnak.
 
 ## 12. Nyitott kérdések
 
@@ -543,6 +603,8 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 -   Helyi fájlok titkosítása szükséges-e?
 -   Felhasználó által megadott titkosítási kulcs?
 -   Törlési és visszaállítási szabályok?
+-   Hogyan menthető és állítható vissza együtt a helyi katalógus,
+    a saját rögzítés és a külső helyen maradó importált hang?
 -   API-kulcsok és hozzáférési tokenek tárolása.
 -   Naplózás és diagnosztika adatvédelmi korlátai.
 
@@ -550,11 +612,21 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 
 -   A valós idejű átirat hogyan kapcsolódjon az utólagos, pontosabb
     átirathoz?
+-   Mely offline és online motorok szolgáltatnak élő, illetve
+    utólagos átírást? Hogyan jelenjen meg a két párhuzamos élő
+    eredmény, és hogyan kezeljük a csak utólagos feldolgozásra képes
+    motorokat?
 -   A véglegesnek jelölt vagy kézzel javított szöveg hogyan védhető az
     újrafeldolgozás felülírásától?
--   Pontos időbélyeg-formátum és alignment megoldás.
+-   Pontos időbélyeg-formátum, alignment megoldás és a hiányzó vagy
+    becsült időadat jelölése.
 -   Diarizáció és beszélőnevek szerkesztése.
 -   Nyelvfelismerés és többnyelvű, kódváltásos beszéd kezelése.
+-   Mikor kerüljön egy importált vagy lezárt saját felvétel a sorba,
+    milyen legyen az újraindítás utáni folytatás és a hiba utáni
+    újrapróbálás? Javaslat: lezárás után automatikus offline sorba
+    állítás, tartós feladatállapot és látható, felhasználó által
+    indított újrapróbálás; ez még nem jóváhagyott szabály.
 
 ### STT-modellek
 
@@ -573,6 +645,12 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 -   Hang normalizálása, csatornák, mintavételi frekvencia.
 -   Felvétel szüneteltetése és folytatása.
 -   Sérült vagy részleges felvételek helyreállítása.
+-   Mi legyen a saját rögzítések alapmappája, az almappázás és
+    fájlnévminta alapértéke? Hogyan kezeljük a névütközést és a
+    beállítások módosítását meglévő felvételek mellett?
+-   Milyen stabil felvételazonosító és ellenőrzési módszer alapján
+    találjuk meg a külsőleg átnevezett vagy áthelyezett fájlokat?
+    Mi történjen, ha a fájl hiányzik vagy több egyezés is lehetséges?
 
 ### Hanggal aktivált rögzítés
 

@@ -10,3 +10,6 @@
 .env.*
 !.env.example
 recordings
+
+# Local pull request drafts and branch diffs
+/.pr-summary/
