@@ -73,7 +73,10 @@
       "command": "flutter",
       "args": ["test"],
       "options": {
-        "cwd": "${workspaceFolder}/apps/desktop"
+        "cwd": "${workspaceFolder}/apps/desktop",
+        "env": {
+          "NO_PROXY": "${env:NO_PROXY},127.0.0.1,::1"
+        }
       },
       "problemMatcher": []
     },

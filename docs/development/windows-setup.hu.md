@@ -118,6 +118,17 @@ flutter devices
 
 A Windows buildhez a Flutter és a `Visual Studio - develop Windows apps` résznél ne legyen hiba. A Windows desktop eszköznek meg kell jelennie a `flutter devices` listájában. Az app mappájában ellenőrizd a függőségek feloldását is `flutter pub get` paranccsal. Az Android SDK-ra és Xcode-ra vonatkozó figyelmeztetések ezen a Windows-only setup lépésen kívül esnek.
 
+Vállalati proxy mögött a Flutter tesztfuttató helyi WebSocket-kapcsolata HTTP 403-at
+kaphat, ha a `NO_PROXY` nem tartalmazza pontosan a `127.0.0.1` címet. A VS Code
+`Voice Trace: Test` task ezt a kivételt az `::1` címmel együtt hozzáadja a
+meglévő beállításokhoz. Kézi terminálos teszteléshez az aktuális PowerShell
+munkamenetben használd:
+
+```powershell
+$env:NO_PROXY = (@($env:NO_PROXY, '127.0.0.1', '::1') | Where-Object { $_ }) -join ','
+flutter test
+```
+
 ## Offline átírás előfeltételei
 
 Windows x64 alatt az első modell letöltésekor vagy kiválasztásakor az alkalmazás letölti és az alkalmazásadat-könyvtárba telepíti a whisper.cpp b5454 és a Gyan.dev FFmpeg 9.0.2 essentials csomagot. Internet csak az első letöltéshez szükséges. A futtatócsomagok SHA-256, a modellfájlok a whisper.cpp által közzétett SHA-1 összeg alapján ellenőrzöttek. A csomagok verziója az alkalmazásban rögzített, és alkalmazásfrissítéssel változik. A modellekhez, a futtatókhoz és az átmeneti hangkonverzióhoz elegendő szabad hely szükséges.
