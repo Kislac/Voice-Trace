@@ -31,6 +31,7 @@ Kezdetben csak a következő branch-típusok szükségesek:
 ```text
 main
 feature/<rovid-leiras>
+feature/Vxxx-<rovid-leiras>
 fix/<rovid-leiras>
 chore/<rovid-leiras>
 docs/<rovid-leiras>
@@ -41,6 +42,7 @@ Példák:
 
 ```text
 feature/transcript-versioning
+feature/V001-transcript-versioning
 fix/windows-file-picker
 chore/update-dependencies
 docs/release-process
@@ -51,6 +53,13 @@ Minden fejlesztési branch a `main` aktuális állapotából indul:
 ```text
 main -> feature/transcript-versioning
 ```
+
+A VS Code `Voice Trace: New Feature Branch` task a megadott, kisbetűs ASCII
+nevet használja, fetcheli az `origin` távoli repositoryt, majd az
+`origin/main` állapotából létrehozza a következő
+`feature/Vxxx-<név>` branchet. A sorszám a helyi és távoli ilyen feature
+branchek között közös, és nem az alkalmazás verziószáma. Sikertelen fetch
+vagy nem tiszta munkakönyvtár esetén nem hoz létre branchet.
 
 Elkészülés után Pull Request készül a `main` branch-re. A PR ellenőrzései
 legalább a formázást, a statikus elemzést, a teszteket és az elsődleges

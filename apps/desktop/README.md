@@ -48,6 +48,11 @@ From the repository workspace, open **Terminal > Run Task...** and choose one of
 
 - `Voice Trace: Build Windows (Release)` creates the release executable.
 - `Voice Trace: Run Windows (Debug)` builds and launches the app for development.
+- `Voice Trace: Analyze` and `Voice Trace: Test` run Flutter checks from this directory.
+- `Voice Trace: Verify` runs both checks in sequence.
+- `Voice Trace: New Feature Branch` asks for a lowercase hyphenated name, fetches
+	`origin`, and creates the next `feature/Vxxx-<name>` branch from `origin/main`.
+	It requires a clean working tree and working GitHub authentication.
 
 The build task is also the default build task, available with **Ctrl+Shift+B**. Both tasks expect `flutter` to be available on `PATH`.
 
