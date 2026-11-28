@@ -118,9 +118,11 @@
       "options": [
         "Template",
         "Template + AI summary",
+        "Template + AI summary + Screenshot (if needed)",
+        "Template + AI summary + Screenshot (if needed) + PR create/update",
         "PR create/update"
       ],
-      "default": "Template"
+      "default": "Template + AI summary + Screenshot (if needed) + PR create/update"
     }
   ]
 }

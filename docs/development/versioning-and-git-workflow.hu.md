@@ -214,13 +214,20 @@ A VS Code `Voice Trace: PR Summary` task a feature branch és a helyi
 `origin/main` közötti commitokból és diffből készít PR-anyagot. A `Template`
 opció létrehozza a PR-sablont, de nem írja felül a meglévő kézi leírást.
 A `Template + AI summary` opció a GitHub Copilot CLI-vel helyi vázlatot készít;
-ehhez előbb a `copilot` indítása után a `/login` paranccsal be kell jelentkezni. A leírást és az
-ellenőrzések valódi eredményét publikálás előtt át kell nézni. A külön
-`PR create/update` opció csak a szerkesztett, címmel ellátott leírást teszi
-közzé a `main` célágra; ehhez `gh auth login` és az aktuális commit pusholása
-szükséges. A task nem pushol, és a branch-enkénti helyi anyagokat a Git által
-figyelmen kívül hagyott `.pr-summary/` könyvtárban tartja. A SIA webes
-screenshot/GIF opciói nem részei a Windows Flutter alkalmazás PR-taskjának.
+ehhez a `copilot` indítása után a `/login` paranccsal be kell jelentkezni.
+A képernyőképes mód csak akkor rögzíti a futó Windows app kliensfelületét,
+ha az AI a branch változásai alapján indokoltnak tartja. A képet feltöltés
+előtt helyben meg kell nézni, és a terminálban külön jóvá kell hagyni;
+személyes adatot tartalmazó vagy félrevezető képet nem szabad jóváhagyni.
+Az alapértelmezett opció a sablont, AI-leírást, szükség szerinti képet és a
+`main` célágú PR létrehozását/frissítését egy futásban végzi. A külön
+`PR create/update` opció a már szerkesztett helyi leírást teszi közzé.
+A közzétételhez `gh auth login` és az aktuális commit pusholása szükséges;
+a task nem pushol. A jóváhagyott PNG-ket a távoli `voice-trace-pr-media`
+branchre tölti fel, a helyi Git branch váltása nélkül, a PR URL-jét pedig
+kiírja a terminálra. A branch-enkénti leírások és képek a Git által figyelmen
+kívül hagyott `.pr-summary/` könyvtárban maradnak. A SIA webes GIF-felvételi
+lépése nem része ennek a Windows Flutter munkafolyamatnak.
 
 Ez csak fejlesztési köztes állapot. Amikor egy új platformot hivatalosan
 bevonunk, a már meglévő közös funkciókhoz is készíteni kell az adott platform
