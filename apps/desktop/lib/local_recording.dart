@@ -5,6 +5,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 
 class RecordingProfile {
@@ -683,5 +684,65 @@ class WavFileWriter {
     output.writeFromSync(header.buffer.asUint8List());
     output.setPositionSync(44 + audioBytes);
     output.flushSync();
+  }
+}
+
+Future<File?> recoverWavRecording(File source) async {
+  final input = await source.open();
+  try {
+    final header = await input.read(44);
+    if (header.length != 44 ||
+        String.fromCharCodes(header.sublist(0, 4)) != 'RIFF' ||
+        String.fromCharCodes(header.sublist(8, 16)) != 'WAVEfmt ' ||
+        String.fromCharCodes(header.sublist(36, 40)) != 'data') {
+      throw const FormatException('Not a Voice Trace PCM WAV recording.');
+    }
+    final fields = ByteData.sublistView(header);
+    if (fields.getUint32(16, Endian.little) != 16 ||
+        fields.getUint16(20, Endian.little) != 1 ||
+        fields.getUint16(22, Endian.little) != WavRecording.channels ||
+        fields.getUint32(24, Endian.little) != WavRecording.sampleRate ||
+        fields.getUint32(28, Endian.little) !=
+          WavRecording.sampleRate * WavRecording.channels * 2 ||
+        fields.getUint16(32, Endian.little) != WavRecording.channels * 2 ||
+        fields.getUint16(34, Endian.little) != 16) {
+      throw const FormatException('Unsupported WAV recording format.');
+    }
+    final fileBytes = await input.length();
+    final audioBytes = (fileBytes - 44) & ~1;
+    if (audioBytes == 0) {
+      throw const FormatException('No complete audio samples to recover.');
+    }
+    if (audioBytes > 0xFFFFFFFF - 36) {
+      throw const FormatException('WAV recording exceeds the format limit.');
+    }
+    if (audioBytes == fileBytes - 44 &&
+        fields.getUint32(4, Endian.little) == 36 + audioBytes &&
+        fields.getUint32(40, Endian.little) == audioBytes) {
+      return null;
+    }
+    final recovered = _reserveWavFile(
+      source.parent,
+      '${p.basenameWithoutExtension(source.path)}-recovered',
+    );
+    final output = await recovered.open(mode: FileMode.write);
+    try {
+      final writer = WavFileWriter(output);
+      output.writeFromSync(Uint8List(44));
+      writer.write(Uint8List(0));
+      await input.setPosition(44);
+      var remaining = audioBytes;
+      while (remaining > 0) {
+        final bytes = await input.read(remaining < 65536 ? remaining : 65536);
+        if (bytes.isEmpty) throw StateError('Recording ended during recovery.');
+        writer.write(bytes);
+        remaining -= bytes.length;
+      }
+    } finally {
+      await output.close();
+    }
+    return recovered;
+  } finally {
+    await input.close();
   }
 }

@@ -418,6 +418,56 @@ void main() {
     },
   );
 
+  test('recovers truncated WAV to a separate file without changing the source',
+      () async {
+    final root = await Directory.systemTemp.createTemp('voice_trace_recover_');
+    addTearDown(() => root.delete(recursive: true));
+    final source = File('${root.path}/take.wav');
+    final output = await source.open(mode: FileMode.write);
+    final writer = WavFileWriter(output);
+    output.writeFromSync(Uint8List(44));
+    writer.write(Uint8List.fromList([1, 2, 3, 4]));
+    await output.writeFrom([5, 6, 7]);
+    await output.close();
+    final original = await source.readAsBytes();
+
+    final first = await recoverWavRecording(source);
+    expect(first, isNotNull);
+    expect(first!.path, endsWith('take-recovered.wav'));
+    final bytes = await first.readAsBytes();
+    expect(ByteData.sublistView(bytes).getUint32(4, Endian.little), 42);
+    expect(ByteData.sublistView(bytes).getUint32(40, Endian.little), 6);
+    expect(bytes.sublist(44), [1, 2, 3, 4, 5, 6]);
+    expect(await source.readAsBytes(), original);
+    expect(await recoverWavRecording(first), isNull);
+
+    final second = await recoverWavRecording(source);
+    expect(second!.path, endsWith('take-recovered-2.wav'));
+    expect(await source.readAsBytes(), original);
+  });
+
+  test('does not recover complete or unrecognized recordings', () async {
+    final root = await Directory.systemTemp.createTemp('voice_trace_valid_');
+    addTearDown(() => root.delete(recursive: true));
+    final source = File('${root.path}/take.wav');
+    final output = await source.open(mode: FileMode.write);
+    output.writeFromSync(Uint8List(44));
+    WavFileWriter(output).write(Uint8List.fromList([1, 2]));
+    await output.close();
+    expect(await recoverWavRecording(source), isNull);
+
+    final original = await source.readAsBytes();
+    final malformed = Uint8List.fromList(original);
+    malformed[34] = 8;
+    await source.writeAsBytes(malformed);
+    await expectLater(
+      recoverWavRecording(source),
+      throwsA(isA<FormatException>()),
+    );
+    expect(await source.readAsBytes(), malformed);
+    expect(await root.list().length, 1);
+  });
+
   test(
     'recording directory defaults locally and persists an override',
     () async {

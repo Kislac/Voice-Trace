@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -150,7 +151,8 @@ class AudioLibraryPage extends StatefulWidget {
   State<AudioLibraryPage> createState() => _AudioLibraryPageState();
 }
 
-class _AudioLibraryPageState extends State<AudioLibraryPage> {
+class _AudioLibraryPageState extends State<AudioLibraryPage>
+  with WidgetsBindingObserver {
   static const _audioTypes = <String>[
     'aac',
     'aif',
@@ -221,6 +223,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.initializeStorage) _initializeFolders();
   }
 
@@ -1156,6 +1159,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _folderRefreshTimer?.cancel();
     _recordingTimer?.cancel();
     final recording = _activeRecording;
@@ -1174,6 +1178,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       }
     }
     super.dispose();
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    if (_recordingBusy) return AppExitResponse.cancel;
+    if (_activeRecording != null) await _stopRecording();
+    if (_activeVarRecording != null) await _stopVarRecording();
+    return AppExitResponse.exit;
   }
 
   List<ImportedAudio> get _allRecordings {
@@ -1635,6 +1647,51 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       if (mounted) {
         setState(() => _isImporting = false);
       }
+    }
+  }
+
+  Future<void> _recoverAudio() async {
+    final strings = AppLocalizations.of(context)!;
+    final selected = await openFile(
+      acceptedTypeGroups: [
+        XTypeGroup(label: strings.audioFiles, extensions: ['wav']),
+      ],
+    );
+    if (selected == null || !mounted) return;
+    setState(() => _isImporting = true);
+    try {
+      final recovered = await recoverWavRecording(File(selected.path));
+      if (recovered == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(strings.recoveryNotNeeded)),
+          );
+        }
+        return;
+      }
+      final library = _archiveLibrary;
+      if (library == null) throw StateError('Library is not ready');
+      await library.addIndividualFiles([recovered.path]);
+      if (!mounted) return;
+      setState(() {
+        _individualFiles.add(recovered.path);
+        _libraryRevision++;
+        _selectedFolder = p.dirname(recovered.path);
+      });
+      await _refreshFolders();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(strings.recoverySaved(recovered.path))),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(strings.recoveryFailed('$error'))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isImporting = false);
     }
   }
 
@@ -2297,6 +2354,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
               children: [
                 _TopBar(
                   onImport: _importAudio,
+                  onRecover: _recoverAudio,
                   onAddFolder: _addFolder,
                   onSelectModel: _selectModel,
                   onOpenLibrary: _openLibrary,
@@ -2307,6 +2365,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                       _whisperSelection?.model.languages ?? whisperLanguages,
                   onDefaultLanguageChanged: _setDefaultLanguage,
                   isImporting: _isImporting,
+                    recordingActive:
+                      _activeRecording != null || _activeVarRecording != null,
                   libraryReady: _archiveLibrary != null,
                 ),
                 Expanded(
@@ -3965,6 +4025,7 @@ class _FolderTree extends StatelessWidget {
 class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.onImport,
+    required this.onRecover,
     required this.onAddFolder,
     required this.onSelectModel,
     required this.onOpenLibrary,
@@ -3974,10 +4035,12 @@ class _TopBar extends StatelessWidget {
     required this.availableLanguages,
     required this.onDefaultLanguageChanged,
     required this.isImporting,
+    required this.recordingActive,
     required this.libraryReady,
   });
 
   final VoidCallback onImport;
+  final VoidCallback onRecover;
   final VoidCallback onAddFolder;
   final VoidCallback onSelectModel;
   final VoidCallback onOpenLibrary;
@@ -3987,6 +4050,7 @@ class _TopBar extends StatelessWidget {
   final List<WhisperLanguage> availableLanguages;
   final ValueChanged<String> onDefaultLanguageChanged;
   final bool isImporting;
+  final bool recordingActive;
   final bool libraryReady;
 
   @override
@@ -4057,6 +4121,11 @@ class _TopBar extends StatelessWidget {
                   onPressed: onImport,
                   leadingIcon: const Icon(Icons.audio_file_outlined),
                   child: Text(strings.importAudio),
+                ),
+                MenuItemButton(
+                  onPressed: libraryReady && !recordingActive ? onRecover : null,
+                  leadingIcon: const Icon(Icons.healing_outlined),
+                  child: Text(strings.recoverRecording),
                 ),
                 MenuItemButton(
                   onPressed: onAddFolder,
