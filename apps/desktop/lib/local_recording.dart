@@ -600,12 +600,12 @@ class VoiceActivatedRecording {
     if (output != null) {
       lastSegmentPath = currentPath;
       lastSegmentDuration = currentDuration;
+      output.closeSync();
     }
     _output = null;
     _writer = null;
     currentPath = null;
     if (output != null) {
-      output.closeSync();
       onSegmentChanged?.call();
     }
   }

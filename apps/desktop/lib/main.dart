@@ -1182,10 +1182,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
-    if (_recordingBusy) return AppExitResponse.cancel;
-    if (_activeRecording != null) await _stopRecording();
-    if (_activeVarRecording != null) await _stopVarRecording();
-    return AppExitResponse.exit;
+    return requestRecordingExit(
+      busy: _recordingBusy,
+      stopNormal: _activeRecording == null ? null : _stopRecording,
+      stopVar: _activeVarRecording == null ? null : _stopVarRecording,
+    );
   }
 
   List<ImportedAudio> get _allRecordings {
@@ -1915,21 +1916,21 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     }
   }
 
-  Future<void> _stopVarRecording() async {
+  Future<bool> _stopVarRecording() async {
     final active = _activeVarRecording;
-    if (_recordingBusy || active == null) return;
+    if (_recordingBusy || active == null) return false;
     setState(() => _recordingBusy = true);
     try {
       try {
         await active.stop();
       } finally {
         _recordingTimer?.cancel();
-        _activeVarRecording = null;
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
         _recordingStartedAt = null;
         try {
           await active.dispose();
+          _activeVarRecording = null;
         } finally {
           await _refreshFolders();
         }
@@ -1947,6 +1948,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           ),
         );
       }
+      return true;
     } catch (error) {
       if (mounted) {
         final strings = AppLocalizations.of(context)!;
@@ -1960,6 +1962,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           ),
         );
       }
+      return false;
     } finally {
       if (mounted) setState(() => _recordingBusy = false);
     }
@@ -2169,22 +2172,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     }
   }
 
-  Future<void> _stopRecording() async {
+  Future<bool> _stopRecording() async {
     final active = _activeRecording;
-    if (_recordingBusy || active == null) return;
+    if (_recordingBusy || active == null) return false;
     setState(() => _recordingBusy = true);
     try {
       try {
         await active.stop();
       } finally {
         _recordingTimer?.cancel();
-        _activeRecording = null;
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
         _recordingStartedAt = null;
         _recordingPaused = false;
         try {
           await active.dispose();
+          _activeRecording = null;
         } finally {
           await _refreshFolders();
         }
@@ -2202,6 +2205,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           ),
         );
       }
+      return true;
     } catch (error) {
       if (mounted) {
         final strings = AppLocalizations.of(context)!;
@@ -2215,6 +2219,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           ),
         );
       }
+      return false;
     } finally {
       if (mounted) setState(() => _recordingBusy = false);
     }
@@ -4020,6 +4025,17 @@ class _FolderTree extends StatelessWidget {
     }
     return ListView(children: rows);
   }
+}
+
+Future<AppExitResponse> requestRecordingExit({
+  required bool busy,
+  Future<bool> Function()? stopNormal,
+  Future<bool> Function()? stopVar,
+}) async {
+  if (busy) return AppExitResponse.cancel;
+  if (stopNormal != null && !await stopNormal()) return AppExitResponse.cancel;
+  if (stopVar != null && !await stopVar()) return AppExitResponse.cancel;
+  return AppExitResponse.exit;
 }
 
 class _TopBar extends StatelessWidget {

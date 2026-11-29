@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,6 +23,50 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  test('exit waits for recording shutdown and cancels on failure', () async {
+    final closing = Completer<bool>();
+    var stoppedVar = false;
+    expect(
+      await requestRecordingExit(
+        busy: true,
+        stopNormal: () async => true,
+      ),
+      AppExitResponse.cancel,
+    );
+
+    final decision = requestRecordingExit(
+      busy: false,
+      stopNormal: () => closing.future,
+      stopVar: () async {
+        stoppedVar = true;
+        return true;
+      },
+    );
+    expect(stoppedVar, isFalse);
+    closing.complete(true);
+    expect(await decision, AppExitResponse.exit);
+    expect(stoppedVar, isTrue);
+
+    expect(
+      await requestRecordingExit(
+        busy: false,
+        stopNormal: () async => false,
+        stopVar: () async => throw StateError('VAR must not stop'),
+      ),
+      AppExitResponse.cancel,
+    );
+    expect(
+      await requestRecordingExit(busy: false, stopVar: () async => false),
+      AppExitResponse.cancel,
+    );
+  });
+
+  testWidgets('idle application responds to exit request', (tester) async {
+    await tester.pumpWidget(const VoiceTraceApp(initializeStorage: false));
+    expect(await tester.binding.handleRequestAppExit(), AppExitResponse.exit);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   testWidgets('VAR monitoring settings apply threshold and silence live', (
     tester,
   ) async {
