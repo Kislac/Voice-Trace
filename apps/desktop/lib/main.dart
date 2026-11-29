@@ -152,7 +152,7 @@ class AudioLibraryPage extends StatefulWidget {
 }
 
 class _AudioLibraryPageState extends State<AudioLibraryPage>
-  with WidgetsBindingObserver {
+    with WidgetsBindingObserver {
   static const _audioTypes = <String>[
     'aac',
     'aif',
@@ -209,15 +209,17 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   VarProfile? _savedVarProfile;
   WavRecording? _activeRecording;
   VoiceActivatedRecording? _activeVarRecording;
+  final LiveRecordingWaveform _liveWaveform = LiveRecordingWaveform();
+  BuildContext? _recordingDialogContext;
+  bool _recordingDialogOpen = false;
   double _varThreshold = 0.15;
   int _varSilenceSeconds = 3;
+  Future<void> _varSettingsSave = Future<void>.value();
   bool _recordingBusy = false;
   String? _activeRecordingPath;
   String? _activeMicrophoneName;
   bool _recordingPaused = false;
   DateTime? _recordingStartedAt;
-  Duration _recordingElapsed = Duration.zero;
-  Timer? _recordingTimer;
   bool _isExportingFolder = false;
 
   @override
@@ -1161,11 +1163,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _folderRefreshTimer?.cancel();
-    _recordingTimer?.cancel();
     final recording = _activeRecording;
     if (recording != null) unawaited(recording.dispose());
     final varRecording = _activeVarRecording;
     if (varRecording != null) unawaited(varRecording.dispose());
+    if (recording == null && varRecording == null) _liveWaveform.dispose();
     _jobsNotifier.dispose();
     _queueProgress.dispose();
     final archive = _archiveLibrary;
@@ -1182,11 +1184,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
 
   @override
   Future<AppExitResponse> didRequestAppExit() async {
-    return requestRecordingExit(
+    final response = await requestRecordingExit(
       busy: _recordingBusy,
       stopNormal: _activeRecording == null ? null : _stopRecording,
       stopVar: _activeVarRecording == null ? null : _stopVarRecording,
     );
+    if (response == AppExitResponse.exit) await _varSettingsSave;
+    return response;
   }
 
   List<ImportedAudio> get _allRecordings {
@@ -1445,123 +1449,163 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => ValueListenableBuilder<List<TranscriptionJob>>(
-            valueListenable: _jobsNotifier,
-            builder: (context, jobs, _) {
-              final strings = AppLocalizations.of(context)!;
-              final pending = jobs.where((job) =>
-                  job.status == TranscriptionJobStatus.waiting ||
-                  job.status == TranscriptionJobStatus.running).toList();
-              final history = jobs.where((job) =>
-                  job.status == TranscriptionJobStatus.completed ||
-                  job.status == TranscriptionJobStatus.failed).toList();
-              Future<void> changeJob(TranscriptionJob job, {required bool retry}) async {
-                try {
-                  final archive = _archiveLibrary!;
-                  if (retry) {
-                    await archive.retryTranscriptionJob(job.id);
-                  } else {
-                    await archive.removeTranscriptionJob(job.id);
-                  }
-                  await _reloadJobs(archive);
-                } catch (error) {
-                  if (dialogContext.mounted) {
-                    await showDialog<void>(
-                      context: dialogContext,
-                      builder: (context) => AlertDialog(
-                        content: Text(strings.queueFailed('$error')),
-                        actions: [TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: Text(strings.close),
-                        )],
-                      ),
-                    );
-                  }
-                }
+        valueListenable: _jobsNotifier,
+        builder: (context, jobs, _) {
+          final strings = AppLocalizations.of(context)!;
+          final pending = jobs
+              .where(
+                (job) =>
+                    job.status == TranscriptionJobStatus.waiting ||
+                    job.status == TranscriptionJobStatus.running,
+              )
+              .toList();
+          final history = jobs
+              .where(
+                (job) =>
+                    job.status == TranscriptionJobStatus.completed ||
+                    job.status == TranscriptionJobStatus.failed,
+              )
+              .toList();
+          Future<void> changeJob(
+            TranscriptionJob job, {
+            required bool retry,
+          }) async {
+            try {
+              final archive = _archiveLibrary!;
+              if (retry) {
+                await archive.retryTranscriptionJob(job.id);
+              } else {
+                await archive.removeTranscriptionJob(job.id);
               }
-              Widget jobTile(TranscriptionJob job) {
-                final status = switch (job.status) {
-                  TranscriptionJobStatus.waiting => strings.jobWaiting,
-                  TranscriptionJobStatus.running => strings.jobRunning,
-                  TranscriptionJobStatus.completed => strings.jobCompleted,
-                  TranscriptionJobStatus.failed => strings.jobFailed,
-                };
-                return ValueListenableBuilder<Map<int, double?>>(
-                  valueListenable: _queueProgress,
-                  builder: (context, progressByJob, _) {
-                    final progress = progressByJob[job.id];
-                    return ListTile(
-                      title: Text(job.audioPath),
-                      subtitle: Text(
-                        '${job.model} / ${job.language} · $status'
-                        '${job.status == TranscriptionJobStatus.running && progress != null ? ' (${(progress * 100).round()}%)' : ''}'
-                        '${job.error == null ? '' : '\n${job.error}'}',
+              await _reloadJobs(archive);
+            } catch (error) {
+              if (dialogContext.mounted) {
+                await showDialog<void>(
+                  context: dialogContext,
+                  builder: (context) => AlertDialog(
+                    content: Text(strings.queueFailed('$error')),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: Text(strings.close),
                       ),
-                      isThreeLine: job.error != null,
-                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                        if (job.status == TranscriptionJobStatus.failed)
-                          IconButton(
-                            tooltip: strings.retryJob,
-                            onPressed: () => changeJob(job, retry: true),
-                            icon: const Icon(Icons.refresh),
-                          ),
-                        IconButton(
-                          tooltip: strings.removeJob,
-                          onPressed: job.status == TranscriptionJobStatus.running
-                              ? null
-                              : () => changeJob(job, retry: false),
-                          icon: const Icon(Icons.delete_outline),
-                        ),
-                      ]),
-                    );
-                  },
+                    ],
+                  ),
                 );
               }
-              return AlertDialog(
-        title: Text(strings.processingQueue),
-        content: SizedBox(
-          width: 650,
-          height: 400,
-          child: Column(
-              children: [
-                Text(_queueSummary(strings, jobs)),
-                Text(strings.queueFileSafetyNote),
-                if (_queueError != null)
-                  Text(strings.queueFailed('$_queueError'),
-                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: jobs.length + 2,
-                    itemBuilder: (context, index) {
-                      if (index == 0) return ListTile(title: Text(strings.queuePending(pending.length)));
-                      if (index <= pending.length) return jobTile(pending[index - 1]);
-                      if (index == pending.length + 1) return ListTile(title: Text(strings.queueHistory(history.length)));
-                      return jobTile(history[index - pending.length - 2]);
-                    },
+            }
+          }
+
+          Widget jobTile(TranscriptionJob job) {
+            final status = switch (job.status) {
+              TranscriptionJobStatus.waiting => strings.jobWaiting,
+              TranscriptionJobStatus.running => strings.jobRunning,
+              TranscriptionJobStatus.completed => strings.jobCompleted,
+              TranscriptionJobStatus.failed => strings.jobFailed,
+            };
+            return ValueListenableBuilder<Map<int, double?>>(
+              valueListenable: _queueProgress,
+              builder: (context, progressByJob, _) {
+                final progress = progressByJob[job.id];
+                return ListTile(
+                  title: Text(job.audioPath),
+                  subtitle: Text(
+                    '${job.model} / ${job.language} · $status'
+                    '${job.status == TranscriptionJobStatus.running && progress != null ? ' (${(progress * 100).round()}%)' : ''}'
+                    '${job.error == null ? '' : '\n${job.error}'}',
                   ),
+                  isThreeLine: job.error != null,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (job.status == TranscriptionJobStatus.failed)
+                        IconButton(
+                          tooltip: strings.retryJob,
+                          onPressed: () => changeJob(job, retry: true),
+                          icon: const Icon(Icons.refresh),
+                        ),
+                      IconButton(
+                        tooltip: strings.removeJob,
+                        onPressed: job.status == TranscriptionJobStatus.running
+                            ? null
+                            : () => changeJob(job, retry: false),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          }
+
+          return AlertDialog(
+            title: Text(strings.processingQueue),
+            content: SizedBox(
+              width: 650,
+              height: 400,
+              child: Column(
+                children: [
+                  Text(_queueSummary(strings, jobs)),
+                  Text(strings.queueFileSafetyNote),
+                  if (_queueError != null)
+                    Text(
+                      strings.queueFailed('$_queueError'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: jobs.length + 2,
+                      itemBuilder: (context, index) {
+                        if (index == 0) {
+                          return ListTile(
+                            title: Text(strings.queuePending(pending.length)),
+                          );
+                        }
+                        if (index <= pending.length) {
+                          return jobTile(pending[index - 1]);
+                        }
+                        if (index == pending.length + 1) {
+                          return ListTile(
+                            title: Text(strings.queueHistory(history.length)),
+                          );
+                        }
+                        return jobTile(history[index - pending.length - 2]);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              if (_isQueueRunning)
+                TextButton(
+                  onPressed: _pauseQueue ? null : _pauseProcessingQueue,
+                  child: Text(
+                    _pauseQueue ? strings.pausingQueue : strings.pauseQueue,
+                  ),
+                )
+              else
+                FilledButton(
+                  onPressed:
+                      pending.any(
+                            (job) =>
+                                job.status == TranscriptionJobStatus.waiting,
+                          ) &&
+                          _transcribingPath == null &&
+                          !_isPreparingQueue
+                      ? _startQueue
+                      : null,
+                  child: Text(strings.resumeQueue),
                 ),
-              ],
-            ),
-        ),
-        actions: [
-          if (_isQueueRunning)
-            TextButton(
-              onPressed: _pauseQueue ? null : _pauseProcessingQueue,
-              child: Text(_pauseQueue ? strings.pausingQueue : strings.pauseQueue),
-            )
-          else
-            FilledButton(
-              onPressed: pending.any((job) => job.status == TranscriptionJobStatus.waiting) &&
-                      _transcribingPath == null && !_isPreparingQueue
-                  ? _startQueue : null,
-              child: Text(strings.resumeQueue),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(strings.close),
-          ),
-        ],
-      );
-            },
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(strings.close),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1664,9 +1708,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       final recovered = await recoverWavRecording(File(selected.path));
       if (recovered == null) {
         if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(content: Text(strings.recoveryNotNeeded)),
-          );
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(strings.recoveryNotNeeded)));
         }
         return;
       }
@@ -1839,6 +1882,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       late final VoiceActivatedRecording session;
       session = VoiceActivatedRecording(
         profile,
+        onPcm: _liveWaveform.addPcm,
         onSegmentChanged: () {
           if (!mounted || _activeVarRecording != session) return;
           final wasWriting = _activeRecordingPath != null;
@@ -1854,6 +1898,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         },
       );
       try {
+        _liveWaveform.reset();
         await session.start();
         if (!mounted) {
           await session.dispose();
@@ -1866,17 +1911,6 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _activeRecordingPath = session.currentPath;
           _activeMicrophoneName = profile.microphoneName;
           _recordingStartedAt = DateTime.now();
-          _recordingElapsed = Duration.zero;
-        });
-        _recordingTimer?.cancel();
-        _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-          if (mounted) {
-            setState(
-              () => _recordingElapsed = DateTime.now().difference(
-                _recordingStartedAt!,
-              ),
-            );
-          }
         });
       } catch (_) {
         await session.dispose();
@@ -1911,6 +1945,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         setState(() => _recordingBusy = false);
         if (_activeVarRecording?.unexpectedStop != null) {
           unawaited(_stopVarRecording());
+        } else if (_activeVarRecording != null) {
+          unawaited(_showActiveRecordingDialog());
         }
       }
     }
@@ -1924,13 +1960,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       try {
         await active.stop();
       } finally {
-        _recordingTimer?.cancel();
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
         _recordingStartedAt = null;
         try {
           await active.dispose();
           _activeVarRecording = null;
+          _dismissRecordingDialog();
         } finally {
           await _refreshFolders();
         }
@@ -1968,37 +2004,26 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     }
   }
 
-  Future<void> _showVarMonitoringSettings() async {
+  void _updateVarThreshold(double value) {
+    final active = _activeVarRecording;
+    if (active == null) return;
+    active.setThreshold(value);
+    setState(() => _varThreshold = value);
+  }
+
+  void _updateVarSilence(int value) {
+    final active = _activeVarRecording;
+    if (active == null) return;
+    active.setSilenceSeconds(value);
+    setState(() => _varSilenceSeconds = value);
+  }
+
+  void _saveVarMonitoringSettings() {
     final active = _activeVarRecording;
     final archive = _archiveLibrary;
     if (active == null || archive == null) return;
     final previous = _savedVarProfile ?? active.profile;
-    final adjusted = await showDialog<VarProfile>(
-      context: context,
-      barrierDismissible: false,
-      builder: (context) => VarMonitoringDialog(
-        profile: VarProfile(
-          directory: previous.directory,
-          namePattern: previous.namePattern,
-          microphoneId: previous.microphoneId,
-          microphoneName: previous.microphoneName,
-          threshold: _varThreshold,
-          prebufferSeconds: previous.prebufferSeconds,
-          silenceSeconds: _varSilenceSeconds,
-        ),
-        level: active.level,
-        onThresholdChanged: (value) {
-          active.setThreshold(value);
-          if (mounted) setState(() => _varThreshold = value);
-        },
-        onSilenceChanged: (value) {
-          active.setSilenceSeconds(value);
-          if (mounted) setState(() => _varSilenceSeconds = value);
-        },
-      ),
-    );
-    if (!mounted) return;
-    final profile = adjusted ?? VarProfile(
+    final profile = VarProfile(
       directory: previous.directory,
       namePattern: previous.namePattern,
       microphoneId: previous.microphoneId,
@@ -2007,29 +2032,27 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       prebufferSeconds: previous.prebufferSeconds,
       silenceSeconds: _varSilenceSeconds,
     );
-    try {
-      await archive.saveSetting('var_recording_profile', profile.encode());
-      if (mounted) setState(() => _savedVarProfile = profile);
-    } catch (error) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              AppLocalizations.of(context)!.profileSaveFailed('$error'),
+    _varSettingsSave = _varSettingsSave.then((_) async {
+      try {
+        await archive.saveSetting('var_recording_profile', profile.encode());
+        if (mounted) setState(() => _savedVarProfile = profile);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.profileSaveFailed('$error'),
+              ),
             ),
-          ),
-        );
+          );
+        }
       }
-    }
+    });
   }
 
   Future<void> _quickRecord() async {
-    if (_activeVarRecording != null) {
-      await _stopVarRecording();
-      return;
-    }
-    if (_activeRecording != null) {
-      await _stopRecording();
+    if (_activeRecording != null || _activeVarRecording != null) {
+      await _showActiveRecordingDialog();
       return;
     }
     final profile = _savedNormalProfile;
@@ -2037,6 +2060,55 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       await _showNormalRecordingSetup();
     } else {
       await _startRecording(profile);
+    }
+  }
+
+  Future<void> _showActiveRecordingDialog() async {
+    if (_recordingDialogOpen || !mounted) return;
+    final normal = _activeRecording;
+    final voiceActivated = _activeVarRecording;
+    if (normal == null && voiceActivated == null) return;
+    _recordingDialogOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          _recordingDialogContext = dialogContext;
+          return LiveRecordingDialog(
+            waveform: _liveWaveform,
+            startedAt: _recordingStartedAt ?? DateTime.now(),
+            microphoneName: _activeMicrophoneName,
+            normalRecording: normal,
+            varRecording: voiceActivated,
+            currentPath: () => _activeRecordingPath,
+            recordedDuration: () =>
+                normal?.recordedDuration ??
+                (voiceActivated?.currentPath == null
+                    ? voiceActivated?.lastSegmentDuration
+                    : voiceActivated?.currentDuration) ??
+                Duration.zero,
+            isPaused: () => _recordingPaused,
+            isBusy: () => _recordingBusy,
+            onStop: normal != null ? _stopRecording : _stopVarRecording,
+            onPause: _toggleRecordingPause,
+            threshold: _varThreshold,
+            silenceSeconds: _varSilenceSeconds,
+            onThresholdChanged: _updateVarThreshold,
+            onSilenceChanged: _updateVarSilence,
+            onVarSettingsSaved: _saveVarMonitoringSettings,
+          );
+        },
+      );
+    } finally {
+      _recordingDialogContext = null;
+      _recordingDialogOpen = false;
+    }
+  }
+
+  void _dismissRecordingDialog() {
+    final dialogContext = _recordingDialogContext;
+    if (dialogContext != null && dialogContext.mounted) {
+      Navigator.of(dialogContext).removeRoute(ModalRoute.of(dialogContext)!);
     }
   }
 
@@ -2064,6 +2136,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         Directory(profile.directory),
         namePattern: profile.namePattern,
         microphoneId: profile.microphoneId,
+        onPcm: _liveWaveform.addPcm,
         onUnexpectedStop: (_) {
           if (mounted && !_recordingBusy && _activeRecording == recording) {
             unawaited(_stopRecording());
@@ -2071,6 +2144,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         },
       );
       try {
+        _liveWaveform.reset();
         final file = await recording.start();
         if (!mounted) {
           await recording.dispose();
@@ -2081,17 +2155,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _activeRecordingPath = file.path;
           _activeMicrophoneName = profile.microphoneName;
           _recordingStartedAt = DateTime.now();
-          _recordingElapsed = Duration.zero;
           _recordingPaused = false;
-        });
-        _recordingTimer?.cancel();
-        _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-          if (!mounted) return;
-          setState(
-            () => _recordingElapsed = DateTime.now().difference(
-              _recordingStartedAt!,
-            ),
-          );
         });
       } catch (_) {
         await recording.dispose();
@@ -2131,6 +2195,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         setState(() => _recordingBusy = false);
         if (_activeRecording?.unexpectedStop != null) {
           unawaited(_stopRecording());
+        } else if (_activeRecording != null) {
+          unawaited(_showActiveRecordingDialog());
         }
       }
     }
@@ -2180,7 +2246,6 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       try {
         await active.stop();
       } finally {
-        _recordingTimer?.cancel();
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
         _recordingStartedAt = null;
@@ -2188,6 +2253,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         try {
           await active.dispose();
           _activeRecording = null;
+          _dismissRecordingDialog();
         } finally {
           await _refreshFolders();
         }
@@ -2296,21 +2362,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             onRecord: _quickRecord,
             onNormalRecord: _showNormalRecordingSetup,
             onVarRecord: _showVarRecordingSetup,
-            onVarSettings: _showVarMonitoringSettings,
-            onPauseRecording: _toggleRecordingPause,
             activeRecording: _activeRecording,
             activeVarRecording: _activeVarRecording,
-            varThreshold: _varThreshold,
-            activeRecordingPath: _activeRecordingPath,
-            activeMicrophoneName: _activeMicrophoneName,
-            recordingElapsed: _recordingElapsed,
-            recordedDuration:
-                _activeRecording?.recordedDuration ??
-                (_activeVarRecording?.currentPath == null
-                    ? _activeVarRecording?.lastSegmentDuration
-                    : _activeVarRecording?.currentDuration) ??
-                Duration.zero,
-            recordingPaused: _recordingPaused,
             recordingBusy: _recordingBusy,
             libraryReady: _archiveLibrary != null,
           ),
@@ -2370,7 +2423,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                       _whisperSelection?.model.languages ?? whisperLanguages,
                   onDefaultLanguageChanged: _setDefaultLanguage,
                   isImporting: _isImporting,
-                    recordingActive:
+                  recordingActive:
                       _activeRecording != null || _activeVarRecording != null,
                   libraryReady: _archiveLibrary != null,
                 ),
@@ -2524,9 +2577,29 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                     Text(strings.processingQueue),
                                     Text(
                                       strings.queueBadge(
-                                        _jobs.where((job) => job.status == TranscriptionJobStatus.completed || job.status == TranscriptionJobStatus.failed).length,
+                                        _jobs
+                                            .where(
+                                              (job) =>
+                                                  job.status ==
+                                                      TranscriptionJobStatus
+                                                          .completed ||
+                                                  job.status ==
+                                                      TranscriptionJobStatus
+                                                          .failed,
+                                            )
+                                            .length,
                                         _jobs.length,
-                                        _jobs.where((job) => job.status == TranscriptionJobStatus.waiting || job.status == TranscriptionJobStatus.running).length,
+                                        _jobs
+                                            .where(
+                                              (job) =>
+                                                  job.status ==
+                                                      TranscriptionJobStatus
+                                                          .waiting ||
+                                                  job.status ==
+                                                      TranscriptionJobStatus
+                                                          .running,
+                                            )
+                                            .length,
                                       ),
                                     ),
                                   ],
@@ -3222,6 +3295,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
       if (mounted) setState(() => _recordingError = error);
     }
   }
+
   TranscriptionSettings _transcriptionSettings = const TranscriptionSettings();
   Object? _transcriptionSettingsError;
   bool _settingsReady = false;
@@ -3592,16 +3666,8 @@ class _LibrarySidebar extends StatelessWidget {
     required this.onRecord,
     required this.onNormalRecord,
     required this.onVarRecord,
-    required this.onVarSettings,
-    required this.onPauseRecording,
     required this.activeRecording,
     required this.activeVarRecording,
-    required this.varThreshold,
-    required this.activeRecordingPath,
-    required this.activeMicrophoneName,
-    required this.recordingElapsed,
-    required this.recordedDuration,
-    required this.recordingPaused,
     required this.recordingBusy,
     required this.libraryReady,
   });
@@ -3619,16 +3685,8 @@ class _LibrarySidebar extends StatelessWidget {
   final VoidCallback onRecord;
   final VoidCallback onNormalRecord;
   final VoidCallback onVarRecord;
-  final VoidCallback onVarSettings;
-  final VoidCallback onPauseRecording;
   final WavRecording? activeRecording;
   final VoiceActivatedRecording? activeVarRecording;
-  final double varThreshold;
-  final String? activeRecordingPath;
-  final String? activeMicrophoneName;
-  final Duration recordingElapsed;
-  final Duration recordedDuration;
-  final bool recordingPaused;
   final bool recordingBusy;
   final bool libraryReady;
 
@@ -3637,10 +3695,6 @@ class _LibrarySidebar extends StatelessWidget {
     final colors = Theme.of(context).colorScheme;
     final strings = AppLocalizations.of(context)!;
     final isRecording = activeRecording != null || activeVarRecording != null;
-    final elapsed =
-        '${recordingElapsed.inHours.toString().padLeft(2, '0')}:${(recordingElapsed.inMinutes % 60).toString().padLeft(2, '0')}:${(recordingElapsed.inSeconds % 60).toString().padLeft(2, '0')}';
-    final recorded =
-        '${recordedDuration.inHours.toString().padLeft(2, '0')}:${(recordedDuration.inMinutes % 60).toString().padLeft(2, '0')}:${(recordedDuration.inSeconds % 60).toString().padLeft(2, '0')}';
 
     return Container(
       width: width,
@@ -3682,15 +3736,9 @@ class _LibrarySidebar extends StatelessWidget {
           const SizedBox(height: 18),
           FilledButton.icon(
             onPressed: libraryReady && !recordingBusy ? onRecord : null,
-            style: isRecording
-                ? FilledButton.styleFrom(
-                    backgroundColor: colors.errorContainer,
-                    foregroundColor: colors.onErrorContainer,
-                  )
-                : null,
-            icon: Icon(isRecording ? Icons.stop : Icons.mic, size: 18),
+            icon: Icon(isRecording ? Icons.graphic_eq : Icons.mic, size: 18),
             label: Text(
-              isRecording ? strings.stopRecording : strings.quickRecord,
+              isRecording ? strings.returnToRecording : strings.quickRecord,
             ),
           ),
           const SizedBox(height: 8),
@@ -3717,83 +3765,6 @@ class _LibrarySidebar extends StatelessWidget {
               label: Text(strings.newRecording),
             ),
           ),
-          if (isRecording) ...[
-            const SizedBox(height: 12),
-            if (activeVarRecording != null)
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      activeRecordingPath == null
-                          ? strings.varMonitoring
-                          : strings.varSegmentRecording,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: strings.varSettings,
-                    onPressed: recordingBusy ? null : onVarSettings,
-                    icon: const Icon(Icons.tune),
-                  ),
-                ],
-              ),
-            Text(
-              activeRecordingPath == null
-                  ? strings.varRecording
-                  : activeRecordingPath!.split(Platform.pathSeparator).last,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (activeVarRecording?.lastSegmentPath != null &&
-                activeRecordingPath == null)
-              Text(
-                strings.varLastSegment(
-                  activeVarRecording!.lastSegmentPath!
-                      .split(Platform.pathSeparator)
-                      .last,
-                ),
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-              ),
-            Text(
-              activeMicrophoneName ?? strings.defaultMicrophone,
-              maxLines: 2,
-              overflow: TextOverflow.ellipsis,
-            ),
-            if (recordingPaused) Text(strings.recordingPaused),
-            if (activeVarRecording != null) ...[
-              Text(strings.varSegmentsCount(activeVarRecording!.segmentCount)),
-              Text(strings.varThreshold((varThreshold * 100).round())),
-            ],
-            Text(strings.recordingElapsed(elapsed)),
-            Text(strings.recordedDuration(recorded)),
-            const SizedBox(height: 6),
-            Text(strings.inputLevel),
-            ValueListenableBuilder<double>(
-              valueListenable:
-                  activeRecording?.level ?? activeVarRecording!.level,
-              builder: (context, level, child) => Semantics(
-                label: strings.inputLevel,
-                value: '${(level * 100).round()}%',
-                child: LinearProgressIndicator(value: level),
-              ),
-            ),
-            const SizedBox(height: 8),
-            if (activeRecording != null)
-              OutlinedButton.icon(
-                onPressed: recordingBusy ? null : onPauseRecording,
-                icon: Icon(
-                  recordingPaused ? Icons.play_arrow : Icons.pause,
-                  size: 18,
-                ),
-                label: Text(
-                  recordingPaused
-                      ? strings.resumeRecording
-                      : strings.pauseRecording,
-                ),
-              ),
-          ],
           const SizedBox(height: 16),
           _SidebarItem(
             icon: Icons.library_music_outlined,
@@ -4139,7 +4110,9 @@ class _TopBar extends StatelessWidget {
                   child: Text(strings.importAudio),
                 ),
                 MenuItemButton(
-                  onPressed: libraryReady && !recordingActive ? onRecover : null,
+                  onPressed: libraryReady && !recordingActive
+                      ? onRecover
+                      : null,
                   leadingIcon: const Icon(Icons.healing_outlined),
                   child: Text(strings.recoverRecording),
                 ),

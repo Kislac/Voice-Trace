@@ -285,6 +285,7 @@ class WavRecording {
     this.namePattern = RecordingProfile.defaultPattern,
     this.microphoneId,
     this.onUnexpectedStop,
+    this.onPcm,
     AudioRecorder? recorder,
   }) : _recorder = recorder ?? AudioRecorder();
 
@@ -305,6 +306,7 @@ class WavRecording {
   final String namePattern;
   final String? microphoneId;
   final void Function(RecordStop)? onUnexpectedStop;
+  final void Function(Uint8List)? onPcm;
   final ValueNotifier<double> level = ValueNotifier<double>(0);
   final AudioRecorder _recorder;
   RandomAccessFile? _output;
@@ -377,6 +379,7 @@ class WavRecording {
         (bytes) {
           try {
             _writer!.write(bytes);
+            onPcm?.call(bytes);
             final now = DateTime.now();
             if (_lastLevelUpdate == null ||
                 now.difference(_lastLevelUpdate!).inMilliseconds >= 100) {
@@ -452,11 +455,49 @@ class WavRecording {
   }
 }
 
+class LiveRecordingWaveform extends ValueNotifier<List<double>> {
+  LiveRecordingWaveform() : super(const []);
+
+  static const samplesPerColumn = 1600;
+  static const maxColumns = 600;
+  int _samplesInColumn = 0;
+  int _peak = 0;
+  int? _pendingByte;
+
+  void addPcm(Uint8List bytes) {
+    for (final byte in bytes) {
+      if (_pendingByte == null) {
+        _pendingByte = byte;
+        continue;
+      }
+      final sample = (_pendingByte! | (byte << 8)).toSigned(16).abs();
+      _pendingByte = null;
+      if (sample > _peak) _peak = sample;
+      if (++_samplesInColumn == samplesPerColumn) {
+        value = [
+          if (value.length == maxColumns) ...value.skip(1) else ...value,
+          _peak / 32768,
+        ];
+        _peak = 0;
+        _samplesInColumn = 0;
+      }
+    }
+  }
+
+  void reset() {
+    _samplesInColumn = 0;
+    _peak = 0;
+    _pendingByte = null;
+    value = const [];
+  }
+}
+
 class VoiceActivatedRecording {
   VoiceActivatedRecording(
     this.profile, {
     this.onSegmentChanged,
     this.onUnexpectedStop,
+    this.onPcm,
     AudioRecorder? recorder,
   }) : _recorder = recorder ?? AudioRecorder(),
        _segmenter = VarSegmenter(
@@ -468,6 +509,7 @@ class VoiceActivatedRecording {
   final VarProfile profile;
   final void Function()? onSegmentChanged;
   final void Function(RecordStop)? onUnexpectedStop;
+  final void Function(Uint8List)? onPcm;
   final AudioRecorder _recorder;
   final VarSegmenter _segmenter;
   final ValueNotifier<double> level = ValueNotifier<double>(0);
@@ -564,6 +606,7 @@ class VoiceActivatedRecording {
       if (chunk.started) _openSegment();
       if (chunk.bytes != null) _writer!.write(chunk.bytes!);
       if (chunk.ended) _closeSegment();
+      onPcm?.call(bytes);
       final now = DateTime.now();
       if (_lastLevelUpdate == null ||
           now.difference(_lastLevelUpdate!).inMilliseconds >= 100) {
@@ -703,7 +746,7 @@ Future<File?> recoverWavRecording(File source) async {
         fields.getUint16(22, Endian.little) != WavRecording.channels ||
         fields.getUint32(24, Endian.little) != WavRecording.sampleRate ||
         fields.getUint32(28, Endian.little) !=
-          WavRecording.sampleRate * WavRecording.channels * 2 ||
+            WavRecording.sampleRate * WavRecording.channels * 2 ||
         fields.getUint16(32, Endian.little) != WavRecording.channels * 2 ||
         fields.getUint16(34, Endian.little) != 16) {
       throw const FormatException('Unsupported WAV recording format.');

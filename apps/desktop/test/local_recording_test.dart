@@ -302,7 +302,12 @@ void main() {
     );
     addTearDown(() => directory.delete(recursive: true));
     final recorder = _TestAudioRecorder();
-    final recording = WavRecording(directory, recorder: recorder);
+    final captured = <Uint8List>[];
+    final recording = WavRecording(
+      directory,
+      recorder: recorder,
+      onPcm: captured.add,
+    );
     final file = await recording.start();
     recorder.samples.add(Uint8List.fromList([1, 2]));
     await recording.pause();
@@ -312,6 +317,10 @@ void main() {
     await recording.stop();
     await recording.dispose();
     expect(file.readAsBytesSync().sublist(44), [1, 2, 3, 4]);
+    expect(captured, [
+      [1, 2],
+      [3, 4],
+    ]);
     expect(directory.listSync().whereType<File>(), hasLength(1));
   });
 
@@ -347,6 +356,21 @@ void main() {
     expect(WavRecording.peakLevel(Uint8List.fromList([0, 0])), 0);
     expect(WavRecording.peakLevel(Uint8List.fromList([0, 64])), 0.5);
     expect(WavRecording.peakLevel(Uint8List.fromList([0, 128])), 1);
+  });
+
+  test('live waveform retains at most the last 60 seconds of PCM peaks', () {
+    final waveform = LiveRecordingWaveform();
+    addTearDown(waveform.dispose);
+    waveform.addPcm(Uint8List.fromList([0]));
+    waveform.addPcm(Uint8List.fromList([64, ...List.filled(3198, 0)]));
+    expect(waveform.value, [0.5]);
+    for (var index = 0; index < LiveRecordingWaveform.maxColumns; index++) {
+      waveform.addPcm(Uint8List(3200));
+    }
+    expect(waveform.value, hasLength(LiveRecordingWaveform.maxColumns));
+    expect(waveform.value.every((peak) => peak == 0), isTrue);
+    waveform.reset();
+    expect(waveform.value, isEmpty);
   });
 
   test('recording profile names files locally and rejects unsafe paths', () {
@@ -418,33 +442,37 @@ void main() {
     },
   );
 
-  test('recovers truncated WAV to a separate file without changing the source',
-      () async {
-    final root = await Directory.systemTemp.createTemp('voice_trace_recover_');
-    addTearDown(() => root.delete(recursive: true));
-    final source = File('${root.path}/take.wav');
-    final output = await source.open(mode: FileMode.write);
-    final writer = WavFileWriter(output);
-    output.writeFromSync(Uint8List(44));
-    writer.write(Uint8List.fromList([1, 2, 3, 4]));
-    await output.writeFrom([5, 6, 7]);
-    await output.close();
-    final original = await source.readAsBytes();
+  test(
+    'recovers truncated WAV to a separate file without changing the source',
+    () async {
+      final root = await Directory.systemTemp.createTemp(
+        'voice_trace_recover_',
+      );
+      addTearDown(() => root.delete(recursive: true));
+      final source = File('${root.path}/take.wav');
+      final output = await source.open(mode: FileMode.write);
+      final writer = WavFileWriter(output);
+      output.writeFromSync(Uint8List(44));
+      writer.write(Uint8List.fromList([1, 2, 3, 4]));
+      await output.writeFrom([5, 6, 7]);
+      await output.close();
+      final original = await source.readAsBytes();
 
-    final first = await recoverWavRecording(source);
-    expect(first, isNotNull);
-    expect(first!.path, endsWith('take-recovered.wav'));
-    final bytes = await first.readAsBytes();
-    expect(ByteData.sublistView(bytes).getUint32(4, Endian.little), 42);
-    expect(ByteData.sublistView(bytes).getUint32(40, Endian.little), 6);
-    expect(bytes.sublist(44), [1, 2, 3, 4, 5, 6]);
-    expect(await source.readAsBytes(), original);
-    expect(await recoverWavRecording(first), isNull);
+      final first = await recoverWavRecording(source);
+      expect(first, isNotNull);
+      expect(first!.path, endsWith('take-recovered.wav'));
+      final bytes = await first.readAsBytes();
+      expect(ByteData.sublistView(bytes).getUint32(4, Endian.little), 42);
+      expect(ByteData.sublistView(bytes).getUint32(40, Endian.little), 6);
+      expect(bytes.sublist(44), [1, 2, 3, 4, 5, 6]);
+      expect(await source.readAsBytes(), original);
+      expect(await recoverWavRecording(first), isNull);
 
-    final second = await recoverWavRecording(source);
-    expect(second!.path, endsWith('take-recovered-2.wav'));
-    expect(await source.readAsBytes(), original);
-  });
+      final second = await recoverWavRecording(source);
+      expect(second!.path, endsWith('take-recovered-2.wav'));
+      expect(await source.readAsBytes(), original);
+    },
+  );
 
   test('does not recover complete or unrecognized recordings', () async {
     final root = await Directory.systemTemp.createTemp('voice_trace_valid_');

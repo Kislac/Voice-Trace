@@ -23,14 +23,147 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets(
+    'live VAR dialog can hide and reopen while controls remain active',
+    (tester) async {
+      final waveform = LiveRecordingWaveform();
+      final recording = VoiceActivatedRecording(
+        const VarProfile(directory: 'recordings', namePattern: 'VAR'),
+      );
+      recording.level.value = 0.5;
+      addTearDown(waveform.dispose);
+      addTearDown(recording.level.dispose);
+      final thresholds = <double>[];
+      final silenceTimes = <int>[];
+      var stops = 0;
+      var saves = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => LiveRecordingDialog(
+                    waveform: waveform,
+                    startedAt: DateTime.now(),
+                    microphoneName: 'Rapoo Camera',
+                    currentPath: () => null,
+                    recordedDuration: () => Duration.zero,
+                    isPaused: () => false,
+                    isBusy: () => false,
+                    onStop: () async {
+                      stops++;
+                      return true;
+                    },
+                    onPause: () async {},
+                    varRecording: recording,
+                    onThresholdChanged: thresholds.add,
+                    onSilenceChanged: silenceTimes.add,
+                    onVarSettingsSaved: () => saves++,
+                  ),
+                ),
+                child: const Text('Reopen recording'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Reopen recording'));
+      await tester.pumpAndSettle();
+      expect(find.text('Input: 50%'), findsOneWidget);
+      expect(find.text('Live waveform'), findsOneWidget);
+      await tester.ensureVisible(find.byType(Slider).first);
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(Slider).first, const Offset(70, 0));
+      await tester.ensureVisible(find.byType(Slider).last);
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(Slider).last, const Offset(50, 0));
+      await tester.pump();
+      expect(thresholds, isNotEmpty);
+      expect(silenceTimes, isNotEmpty);
+      expect(saves, 2);
+      await tester.ensureVisible(find.byTooltip('Hide recording window'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Hide recording window'));
+      await tester.pumpAndSettle();
+      expect(stops, 0);
+      expect(find.text('Live waveform'), findsNothing);
+      await tester.tap(find.text('Reopen recording'));
+      await tester.pumpAndSettle();
+      expect(find.text('Live waveform'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('normal live dialog keeps pause and stop commands available', (
+    tester,
+  ) async {
+    final waveform = LiveRecordingWaveform();
+    final recording = WavRecording(Directory('recordings'));
+    addTearDown(waveform.dispose);
+    addTearDown(recording.level.dispose);
+    var paused = false;
+    var stops = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (context) => LiveRecordingDialog(
+                  waveform: waveform,
+                  startedAt: DateTime.now(),
+                  microphoneName: 'Rapoo Camera',
+                  currentPath: () => p.join('recordings', 'take.wav'),
+                  recordedDuration: () => Duration.zero,
+                  isPaused: () => paused,
+                  isBusy: () => false,
+                  onStop: () async {
+                    stops++;
+                    return true;
+                  },
+                  onPause: () async => paused = !paused,
+                  normalRecording: recording,
+                ),
+              ),
+              child: const Text('Open recording'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open recording'));
+    await tester.pumpAndSettle();
+    expect(find.text('take.wav'), findsOneWidget);
+    expect(find.text('Live waveform'), findsOneWidget);
+    await tester.ensureVisible(find.text('Pause'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Pause'));
+    await tester.pump();
+    expect(find.text('Resume'), findsOneWidget);
+    await tester.tap(find.text('Stop recording'));
+    await tester.pump();
+    expect(stops, 1);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   test('exit waits for recording shutdown and cancels on failure', () async {
     final closing = Completer<bool>();
     var stoppedVar = false;
     expect(
-      await requestRecordingExit(
-        busy: true,
-        stopNormal: () async => true,
-      ),
+      await requestRecordingExit(busy: true, stopNormal: () async => true),
       AppExitResponse.cancel,
     );
 
@@ -165,6 +298,7 @@ void main() {
         final strings = lookupAppLocalizations(locale);
         expect(find.text(strings.varRecording), findsOneWidget);
         expect(find.text(strings.varThreshold(15)), findsOneWidget);
+        expect(find.text(strings.inputLevelPercent(0)), findsOneWidget);
         expect(find.text(strings.varPrebuffer(2)), findsOneWidget);
         expect(find.text(strings.varSilence(3)), findsOneWidget);
         expect(find.byType(Slider), findsNWidgets(3));
@@ -1015,8 +1149,12 @@ void main() {
     expect(find.text('tiny / auto · Waiting'), findsNWidgets(2));
   });
 
-  testWidgets('queue window removes jobs, retries failures and resumes', (tester) async {
-    final temporary = Directory.systemTemp.createTempSync('voice_trace_queue_actions_');
+  testWidgets('queue window removes jobs, retries failures and resumes', (
+    tester,
+  ) async {
+    final temporary = Directory.systemTemp.createTempSync(
+      'voice_trace_queue_actions_',
+    );
     final archiveDir = Directory(p.join(temporary.path, 'archive'));
     await tester.runAsync(() async {
       final archive = await ArchiveLibrary.open(archiveDir);
@@ -1034,36 +1172,61 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => temporary.delete(recursive: true));
     });
-    await tester.pumpWidget(VoiceTraceApp(
-      archiveDirectory: archiveDir,
-      supportDirectory: temporary,
-    ));
-    for (var i = 0; i < 50 && find.text('Resume queue').evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.pumpWidget(
+      VoiceTraceApp(archiveDirectory: archiveDir, supportDirectory: temporary),
+    );
+    for (
+      var i = 0;
+      i < 50 && find.text('Resume queue').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
     await tester.tap(find.text('Processing queue'));
     await tester.pumpAndSettle();
     expect(find.text('Waiting and running (1)'), findsOneWidget);
     expect(find.text('Completed and failed (1)'), findsOneWidget);
-    await tester.tap(find.descendant(
-      of: find.widgetWithText(ListTile, 'remove.wav'),
-      matching: find.byTooltip('Remove from queue'),
-    ));
-    for (var i = 0; i < 50 && find.text('remove.wav').evaluate().isNotEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    await tester.tap(
+      find.descendant(
+        of: find.widgetWithText(ListTile, 'remove.wav'),
+        matching: find.byTooltip('Remove from queue'),
+      ),
+    );
+    for (
+      var i = 0;
+      i < 50 && find.text('remove.wav').evaluate().isNotEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
     expect(find.text('remove.wav'), findsNothing);
     await tester.tap(find.byTooltip('Return failed job to queue'));
-    for (var i = 0; i < 50 && find.text('Waiting and running (1)').evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    for (
+      var i = 0;
+      i < 50 && find.text('Waiting and running (1)').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
     expect(find.text('Completed and failed (0)'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Resume queue'));
-    for (var i = 0; i < 100 && find.textContaining('missing or corrupted').evaluate().isEmpty; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    for (
+      var i = 0;
+      i < 100 && find.textContaining('missing or corrupted').evaluate().isEmpty;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
     expect(find.textContaining('missing or corrupted'), findsOneWidget);
@@ -1813,7 +1976,10 @@ void main() {
     expect(find.text('No recordings yet'), findsOneWidget);
     expect(find.text('Choose audio files'), findsOneWidget);
     expect(find.widgetWithText(FilledButton, 'Quick Record'), findsOneWidget);
-    expect(find.widgetWithText(OutlinedButton, 'New recording'), findsOneWidget);
+    expect(
+      find.widgetWithText(OutlinedButton, 'New recording'),
+      findsOneWidget,
+    );
     expect(find.text('Open library'), findsOneWidget);
     expect(find.text('About'), findsOneWidget);
     expect(find.byTooltip('Default speech language'), findsOneWidget);
@@ -1919,56 +2085,97 @@ void main() {
     );
   });
 
-  testWidgets('persists transcription performance settings from the dialog', (tester) async {
-    final temporary = Directory.systemTemp.createTempSync('voice_trace_performance_ui_');
+  testWidgets('persists transcription performance settings from the dialog', (
+    tester,
+  ) async {
+    final temporary = Directory.systemTemp.createTempSync(
+      'voice_trace_performance_ui_',
+    );
     addTearDown(() async {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.runAsync(() => temporary.delete(recursive: true));
     });
-    await tester.pumpWidget(VoiceTraceApp(
-      archiveDirectory: Directory(p.join(temporary.path, 'archive')),
-      supportDirectory: temporary,
-    ));
+    await tester.pumpWidget(
+      VoiceTraceApp(
+        archiveDirectory: Directory(p.join(temporary.path, 'archive')),
+        supportDirectory: temporary,
+      ),
+    );
     final openLibrary = find.widgetWithText(OutlinedButton, 'Open library');
-    for (var i = 0; i < 50 &&
-        tester.widget<OutlinedButton>(openLibrary).onPressed == null; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    for (
+      var i = 0;
+      i < 50 && tester.widget<OutlinedButton>(openLibrary).onPressed == null;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
     await tester.tap(find.text('Settings'));
-    final parallel = find.byWidgetPredicate((widget) =>
-        widget is DropdownButtonFormField<int> &&
-        widget.decoration.labelText == 'Files processed simultaneously');
-    for (var i = 0; i < 50 &&
-        (parallel.evaluate().isEmpty ||
-         tester.widget<DropdownButtonFormField<int>>(parallel).onChanged == null); i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    final parallel = find.byWidgetPredicate(
+      (widget) =>
+          widget is DropdownButtonFormField<int> &&
+          widget.decoration.labelText == 'Files processed simultaneously',
+    );
+    for (
+      var i = 0;
+      i < 50 &&
+          (parallel.evaluate().isEmpty ||
+              tester.widget<DropdownButtonFormField<int>>(parallel).onChanged ==
+                  null);
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
-    await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 100)));
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 100)),
+    );
     await tester.pumpAndSettle();
     await tester.ensureVisible(parallel);
     await tester.tap(parallel);
     await tester.pumpAndSettle();
     await tester.tap(find.text('2').last);
     await tester.pump();
-    for (var i = 0; i < 50 &&
-        tester.widget<DropdownButtonFormField<int>>(parallel).initialValue != 2; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    for (
+      var i = 0;
+      i < 50 &&
+          tester.widget<DropdownButtonFormField<int>>(parallel).initialValue !=
+              2;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
-    final saved = await tester.runAsync(() => TranscriptionSettingsStore(temporary).load());
+    final saved = await tester.runAsync(
+      () => TranscriptionSettingsStore(temporary).load(),
+    );
     expect(saved!.parallelFiles, 2);
     await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Settings'));
     await tester.pump();
-    for (var i = 0; i < 50 &&
-        tester.widget<DropdownButtonFormField<int>>(parallel).initialValue != 2; i++) {
-      await tester.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 20)));
+    for (
+      var i = 0;
+      i < 50 &&
+          tester.widget<DropdownButtonFormField<int>>(parallel).initialValue !=
+              2;
+      i++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
       await tester.pump();
     }
-    expect(tester.widget<DropdownButtonFormField<int>>(parallel).initialValue, 2);
+    expect(
+      tester.widget<DropdownButtonFormField<int>>(parallel).initialValue,
+      2,
+    );
   });
 
   testWidgets('localizes the model dialog in Hungarian', (tester) async {
