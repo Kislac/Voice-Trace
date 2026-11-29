@@ -20,4 +20,6 @@ Windows alatt az app induláskor létrehozza a `%USERPROFILE%\Voice Trace` mapp�
 
 A Voice Trace saját adatbázist és alkalmazásadat-könyvtárat használ. Az adatbázis frissítése a benne tárolt korábbi átiratokat megőrzi.
 
+Az új normál és VAR (Voice Activated Recording) profilok alapból a beállított rögzítési gyökér `Normal`, illetve `VAR` almappájába mentenek. A korábban mentett profilok célmappája és a meglévő felvételek változatlanok. A jobb oldali hangtár alapból a legutóbb módosított fájlt mutatja legfelül; a fejlécben idő vagy név szerint, mindkét irányban rendezhető.
+
 A futtatási és ellenőrzési parancsokat az angol [app README](README.md), a környezet felállítását és a futtató fordítását pedig a [Windows setup útmutató](../../docs/development/windows-setup.hu.md) tartalmazza.

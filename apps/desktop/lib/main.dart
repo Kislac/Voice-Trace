@@ -204,6 +204,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   bool _pauseQueue = false;
   Object? _queueError;
   String _searchQuery = '';
+  _RecordingSort _recordingSort = _RecordingSort.newest;
   bool _isImporting = false;
   Directory? _recordingDirectory;
   RecordingProfile? _savedNormalProfile;
@@ -1239,7 +1240,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
 
   List<ImportedAudio> get _visibleRecordings {
     final normalizedQuery = _searchQuery.trim().toLowerCase();
-    return _allRecordings.where((recording) {
+    final visible = _allRecordings.where((recording) {
       if (recording.path == _activeRecordingPath) return false;
       final folder = _selectedFolder;
       final parent = p.dirname(recording.path);
@@ -1250,6 +1251,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
               : libraryPathKey(folder) == libraryPathKey(parent));
       return inFolder && recording.name.toLowerCase().contains(normalizedQuery);
     }).toList();
+    visible.sort((left, right) {
+      final comparison = switch (_recordingSort) {
+        _RecordingSort.newest => right.importedAt.compareTo(left.importedAt),
+        _RecordingSort.oldest => left.importedAt.compareTo(right.importedAt),
+        _RecordingSort.nameAscending => left.name.toLowerCase().compareTo(
+          right.name.toLowerCase(),
+        ),
+        _RecordingSort.nameDescending => right.name.toLowerCase().compareTo(
+          left.name.toLowerCase(),
+        ),
+      };
+      return comparison != 0
+          ? comparison
+          : libraryPathKey(left.path).compareTo(libraryPathKey(right.path));
+    });
+    return visible;
   }
 
   Future<void> _enqueueBatch(
@@ -1907,6 +1924,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     final directory = _recordingDirectory;
     final archive = _archiveLibrary;
     if (directory == null || archive == null) return;
+    final defaultDirectory = recordingModeDirectory(
+      directory,
+      voiceActivated: false,
+    );
     final profile = await showDialog<RecordingProfile>(
       context: context,
       builder: (context) => RecordingSetupDialog(
@@ -1914,12 +1935,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         initialProfile:
             _savedNormalProfile ??
             RecordingProfile(
-              directory: directory.path,
+              directory: defaultDirectory.path,
               namePattern: RecordingProfile.defaultPattern,
             ),
-        defaultDirectory: Directory(
-          '${archive.directory.path}${Platform.pathSeparator}Recordings',
-        ),
+        defaultDirectory: defaultDirectory,
       ),
     );
     if (profile != null && mounted) {
@@ -1931,6 +1950,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     final directory = _recordingDirectory;
     final archive = _archiveLibrary;
     if (directory == null || archive == null) return;
+    final defaultDirectory = recordingModeDirectory(
+      directory,
+      voiceActivated: true,
+    );
     final profile = await showDialog<VarProfile>(
       context: context,
       builder: (context) => RecordingSetupDialog(
@@ -1939,12 +1962,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         initialProfile:
             _savedVarProfile ??
             VarProfile(
-              directory: directory.path,
+              directory: defaultDirectory.path,
               namePattern: 'VAR-[YYYY-MM-DD]_[HH-MM-SS]_[00001]',
             ),
-        defaultDirectory: Directory(
-          '${archive.directory.path}${Platform.pathSeparator}Recordings',
-        ),
+        defaultDirectory: defaultDirectory,
       ),
     );
     if (profile != null && mounted) {
@@ -2566,12 +2587,15 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                 ),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(32, 28, 32, 20),
+                    padding: const EdgeInsets.fromLTRB(32, 16, 32, 12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _LibraryHeader(
                           recordingCount: _visibleRecordings.length,
+                          sort: _recordingSort,
+                          onSortChanged: (sort) =>
+                              setState(() => _recordingSort = sort),
                         ),
                         if (_folderLoadError != null)
                           Text(
@@ -2598,7 +2622,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                               color: Theme.of(context).colorScheme.error,
                             ),
                           ),
-                        const SizedBox(height: 22),
+                        const SizedBox(height: 12),
                         if (_selectedFolder != null)
                           Text(
                             _selectedFolder!,
@@ -2784,7 +2808,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                           onChanged: (value) =>
                               setState(() => _searchQuery = value),
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 10),
                         Expanded(
                           child: visibleRecordings.isEmpty
                               ? _EmptyLibrary(
@@ -2861,6 +2885,8 @@ class ImportedAudio {
   final int sizeBytes;
   final DateTime importedAt;
 }
+
+enum _RecordingSort { newest, oldest, nameAscending, nameDescending }
 
 enum _ExportConflictAction { skip, rename, overwrite }
 
@@ -4444,9 +4470,15 @@ class _AboutValue extends StatelessWidget {
 }
 
 class _LibraryHeader extends StatelessWidget {
-  const _LibraryHeader({required this.recordingCount});
+  const _LibraryHeader({
+    required this.recordingCount,
+    required this.sort,
+    required this.onSortChanged,
+  });
 
   final int recordingCount;
+  final _RecordingSort sort;
+  final ValueChanged<_RecordingSort> onSortChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -4477,6 +4509,52 @@ class _LibraryHeader extends StatelessWidget {
         Text(
           strings.fileCount(recordingCount),
           style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+        ),
+        const SizedBox(width: 12),
+        Semantics(
+          label: strings.sortRecordings,
+          child: SizedBox(
+            width: 156,
+            height: 32,
+            child: DropdownButton<_RecordingSort>(
+              value: sort,
+              isExpanded: true,
+              isDense: true,
+              onChanged: (value) {
+                if (value != null) onSortChanged(value);
+              },
+              items: [
+                DropdownMenuItem(
+                  value: _RecordingSort.newest,
+                  child: Text(
+                    strings.sortNewest,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: _RecordingSort.oldest,
+                  child: Text(
+                    strings.sortOldest,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: _RecordingSort.nameAscending,
+                  child: Text(
+                    strings.sortNameAscending,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: _RecordingSort.nameDescending,
+                  child: Text(
+                    strings.sortNameDescending,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     );

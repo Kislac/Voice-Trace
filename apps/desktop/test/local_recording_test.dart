@@ -4,10 +4,20 @@ import 'dart:typed_data';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 import 'package:voice_trace/local_recording.dart';
 
 void main() {
+  test('new recording modes default to separate subfolders', () {
+    final root = Directory(p.join('library', 'Recordings'));
+    final normal = recordingModeDirectory(root, voiceActivated: false);
+    final varFolder = recordingModeDirectory(root, voiceActivated: true);
+    expect(normal.path, p.join(root.path, 'Normal'));
+    expect(varFolder.path, p.join(root.path, 'VAR'));
+    expect(normal.path, isNot(varFolder.path));
+  });
+
   test('VAR keeps two seconds before trigger and three seconds of trailing silence', () {
     final segmenter = VarSegmenter(
       threshold: 0.1,

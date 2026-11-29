@@ -1591,6 +1591,153 @@ void main() {
   );
 
   testWidgets(
+    'audio library sorts newest by default and switches to name or time',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      late Directory temporary;
+      late Directory archiveDir;
+      await tester.runAsync(() async {
+        temporary = await Directory.systemTemp.createTemp(
+          'voice_trace_sort_ui_',
+        );
+        archiveDir = Directory(p.join(temporary.path, 'archive'));
+        final audio = await Directory(p.join(temporary.path, 'audio')).create();
+        final archive = await ArchiveLibrary.open(archiveDir);
+        for (final (name, year) in [
+          ('zeta.wav', 2024),
+          ('alpha.wav', 2025),
+          ('beta.wav', 2026),
+        ]) {
+          final file = File(p.join(audio.path, name));
+          await file.writeAsString('audio');
+          await file.setLastModified(DateTime(year));
+          await archive.addIndividualFiles([file.path]);
+        }
+        await archive.close();
+      });
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => temporary.delete(recursive: true));
+      });
+      await tester.pumpWidget(
+        VoiceTraceApp(
+          archiveDirectory: archiveDir,
+          supportDirectory: temporary,
+        ),
+      );
+      for (
+        var index = 0;
+        index < 80 && find.text('beta.wav').evaluate().isEmpty;
+        index++
+      ) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      void expectOrder(List<String> names) {
+        final positions = names
+            .map((name) => tester.getTopLeft(find.text(name)).dy)
+            .toList();
+        expect(positions, orderedEquals(positions.toList()..sort()));
+      }
+
+      expect(find.text('Newest first'), findsOneWidget);
+      expectOrder(['beta.wav', 'alpha.wav', 'zeta.wav']);
+      Future<void> selectSort(String current, String next) async {
+        await tester.tap(find.text(current));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text(next).last);
+        await tester.pumpAndSettle();
+      }
+
+      await selectSort('Newest first', 'Oldest first');
+      expectOrder(['zeta.wav', 'alpha.wav', 'beta.wav']);
+      await selectSort('Oldest first', 'Name A-Z');
+      expectOrder(['alpha.wav', 'beta.wav', 'zeta.wav']);
+      await selectSort('Name A-Z', 'Name Z-A');
+      expectOrder(['zeta.wav', 'beta.wav', 'alpha.wav']);
+    },
+  );
+
+  testWidgets(
+    'new normal and VAR recording setup show distinct default folders',
+    (tester) async {
+      tester.view.physicalSize = const Size(1200, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      late Directory temporary;
+      late Directory archiveDir;
+      await tester.runAsync(() async {
+        temporary = await Directory.systemTemp.createTemp(
+          'voice_trace_mode_ui_',
+        );
+        archiveDir = Directory(p.join(temporary.path, 'archive'));
+      });
+      addTearDown(() async {
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.runAsync(() => temporary.delete(recursive: true));
+      });
+      await tester.pumpWidget(
+        VoiceTraceApp(
+          archiveDirectory: archiveDir,
+          supportDirectory: temporary,
+        ),
+      );
+      for (
+        var index = 0;
+        index < 80 &&
+            tester
+                    .widget<OutlinedButton>(
+                      find.widgetWithText(OutlinedButton, 'New recording'),
+                    )
+                    .onPressed ==
+                null;
+        index++
+      ) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      await tester.tap(find.text('New recording'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Normal recording').last);
+      for (
+        var index = 0;
+        index < 20 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
+        index++
+      ) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(
+        find.text(p.join(archiveDir.path, 'Recordings', 'Normal')),
+        findsOneWidget,
+      );
+      await tester.tap(find.text('Cancel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('New recording'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('VAR (Voice Activated Recording)').last);
+      for (
+        var index = 0;
+        index < 20 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
+        index++
+      ) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      expect(
+        find.text(p.join(archiveDir.path, 'Recordings', 'VAR')),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
     'default language dialog confirms changes and supports cancellation',
     (tester) async {
       String? result;

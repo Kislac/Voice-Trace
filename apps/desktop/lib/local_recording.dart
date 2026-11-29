@@ -8,6 +8,11 @@ import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
 
+Directory recordingModeDirectory(
+  Directory root, {
+  required bool voiceActivated,
+}) => Directory(p.join(root.path, voiceActivated ? 'VAR' : 'Normal'));
+
 class RecordingProfile {
   const RecordingProfile({
     required this.directory,
