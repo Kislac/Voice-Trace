@@ -21,6 +21,7 @@ class ModelDialog extends StatefulWidget {
     required this.settingsDirectory,
     this.selection,
     this.activeModelId,
+    this.activeModelIds = const {},
     this.onSelectionRemoved,
   });
 
@@ -28,6 +29,7 @@ class ModelDialog extends StatefulWidget {
   final Directory settingsDirectory;
   final WhisperSelection? selection;
   final String? activeModelId;
+  final Set<String> activeModelIds;
   final Future<void> Function()? onSelectionRemoved;
 
   @override
@@ -49,6 +51,7 @@ class _ModelDialogState extends State<ModelDialog> {
   double? _progress;
   bool _loading = true;
   bool _removing = false;
+  bool _verifying = false;
   String _languageFilter = 'all';
 
   @override
@@ -61,12 +64,12 @@ class _ModelDialogState extends State<ModelDialog> {
   Future<void> _load() async {
     try {
       for (final model in whisperModels) {
+        if (!mounted) return;
         final present = await _store.fileFor(model).exists();
-        final valid = present && await _store.isValid(model);
         if (mounted) {
           setState(() {
             if (present) _present.add(model.id);
-            if (valid) _available.add(model.id);
+            if (present) _available.add(model.id);
           });
         }
       }
@@ -204,24 +207,38 @@ class _ModelDialogState extends State<ModelDialog> {
   }
 
   Future<void> _useModel() async {
+    final strings = AppLocalizations.of(context)!;
+    final model = whisperModels.firstWhere((model) => model.id == _selected);
     setState(() {
-      _busy = 'runtime';
+      _busy = model.id;
       _error = null;
+      _verifying = true;
     });
     try {
+      if (!await _store.isValid(model)) {
+        if (mounted) {
+          setState(() {
+            _available.remove(model.id);
+            _error = strings.modelMissing;
+          });
+        }
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _verifying = false);
       await _prepare();
       if (mounted) {
-        Navigator.pop(
-          context,
-          WhisperSelection(
-            whisperModels.firstWhere((model) => model.id == _selected),
-          ),
-        );
+        Navigator.pop(context, WhisperSelection(model));
       }
     } catch (error) {
       if (mounted) setState(() => _error = error);
     } finally {
-      if (mounted) setState(() => _busy = null);
+      if (mounted) {
+        setState(() {
+          _busy = null;
+          _verifying = false;
+        });
+      }
     }
   }
 
@@ -275,12 +292,20 @@ class _ModelDialogState extends State<ModelDialog> {
                 enabled: _busy == null,
                 onSelected: (value) => setState(() => _languageFilter = value),
               ),
+              Text(
+                strings.modelVerificationNote,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              if (widget.activeModelId != null || widget.activeModelIds.isNotEmpty)
+                Text(strings.modelsBusyNote),
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
                   onPressed:
                       !_loading &&
                           _busy == null &&
+                          widget.activeModelId == null &&
+                          widget.activeModelIds.isEmpty &&
                           _available.length < whisperModels.length
                       ? _downloadAll
                       : null,
@@ -299,7 +324,9 @@ class _ModelDialogState extends State<ModelDialog> {
               ))
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  onTap: () => _showLanguages(model),
+                  onTap: _available.contains(model.id) && _busy == null
+                      ? () => setState(() => _selected = model.id)
+                      : null,
                   title: Row(
                     children: [
                       Expanded(child: Text(strings.whisperModel(model.id))),
@@ -325,7 +352,9 @@ class _ModelDialogState extends State<ModelDialog> {
                     ),
                   ),
                   trailing: _busy == model.id
-                      ? _removing
+                      ? _verifying
+                            ? Text(strings.verifyingModel)
+                            : _removing
                             ? SizedBox(
                                 width: 80,
                                 child: LinearProgressIndicator(
@@ -342,7 +371,10 @@ class _ModelDialogState extends State<ModelDialog> {
                                 onPressed:
                                     !_loading &&
                                         _busy == null &&
-                                        widget.activeModelId != model.id
+                                        widget.activeModelId == null &&
+                                        widget.activeModelIds.isEmpty &&
+                                        widget.activeModelId != model.id &&
+                                        !widget.activeModelIds.contains(model.id)
                                     ? () => _downloadModels([model])
                                     : null,
                                 icon: const Icon(Icons.download),
@@ -352,7 +384,8 @@ class _ModelDialogState extends State<ModelDialog> {
                                 tooltip: strings.removeModel,
                                 onPressed:
                                     _busy == null &&
-                                        widget.activeModelId != model.id
+                                        widget.activeModelId != model.id &&
+                                        !widget.activeModelIds.contains(model.id)
                                     ? () => _remove(model)
                                     : null,
                                 icon: const Icon(Icons.delete_outline),
@@ -375,7 +408,10 @@ class _ModelDialogState extends State<ModelDialog> {
           child: Text(strings.cancel),
         ),
         FilledButton(
-          onPressed: _busy == null && _available.contains(_selected)
+          onPressed: _busy == null &&
+                  widget.activeModelId == null &&
+                  widget.activeModelIds.isEmpty &&
+                  _available.contains(_selected)
               ? _useModel
               : null,
           child: Text(strings.useModel),

@@ -1,8 +1,8 @@
 # Helyi Whisper benchmark
 
-Ez a könyvtár a `recordings` alatt marad, és nem kerül a repositoryba. A mérés a szomszédos `auto_download` mappa MP3-fájljait csak olvassa; sem az eredeti felvételeket, sem a feliratokat nem módosítja.
+Ez a benchmarkkönyvtár a `docs/research/benchmark-20261122` útvonalon található. A mérés bemenetei továbbra is a helyi [`recordings/other/auto_download`](../../../recordings/other/auto_download) mappában vannak; a mérés a hangfájlokat és a feliratokat csak olvassa, nem módosítja őket.
 
-Az eredménymappa átiratokat és a feliratok szövegét is tartalmazhatja. Ezeket ne commitold; megosztásuk előtt ellenőrizd az adatvédelmi és felhasználási jogosultságokat.
+A benchmark dokumentációja és nem érzékeny mérési adatai verziózhatók. Az eredménymappa átiratokat és a feliratok szövegét is tartalmazhatja: felvételeket, személyes adatokat és jogosulatlanul terjesztett tartalmakat ne commitolj; megosztás előtt ellenőrizd a jogosultságokat.
 
 ## Felfüggesztett mérés: 2026-11-22
 
@@ -36,6 +36,8 @@ A százalékok az adott felirat szavaihoz viszonyított WER-ek; alacsonyabb ért
 ## Módszer és futtatás
 
 A futtatáshoz Python, a `jiwer` és `webvtt-py` csomagok és a Voice Trace által letöltött Windows x64 Whisper- és FFmpeg-futtatók szükségesek. A script az alkalmazás által használt, `1.9.5` verziót jelentő CPU-s whisper.cpp futtatót és a Voice Trace modellkönyvtárát használja. Az eredményt új, időbélyeges almappába írja. A korábbi, `1.9.5-dev` binárissal indított `run_20261122_143627` részfutás 28 mentett eredménnyel külön mappában megmaradt, de nem keverjük az alkalmazási futtató eredményeivel:
+
+**Áthelyezés utáni teendő:** a mérőprogram jelenleg még a régi elhelyezéshez viszonyítva keresi az `auto_download` mappát. Az alábbi parancsok futtatása vagy a mérés folytatása előtt a program bemeneti útvonalát külön javítani kell; az áthelyezés a korábbi naplók és metaadatok történeti útvonalait nem változtatta meg.
 
 ```powershell
 py -m pip install jiwer webvtt-py

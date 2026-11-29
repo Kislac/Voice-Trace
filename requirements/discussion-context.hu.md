@@ -1,6 +1,7 @@
 # Követelményfeltárási összefoglaló
 
-**Forrás:** [A teljes ChatGPT-beszélgetés nyers exportja](../docs/history/chatgpt-export-raw.hu.md)  
+**Forrás:** [A korábbi ChatGPT-beszélgetés nyers exportja](../docs/history/chatgpt-export-raw.hu.md), valamint a későbbi követelményegyeztetések.
+
 **Állapot:** háttéranyag; a jóváhagyott követelményeket a [requirements-v0.7.hu.md](requirements-v0.7.hu.md) tartalmazza.
 
 Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit rendezi. A beszélgetésben szereplő asszisztensi javaslatok, terméknevek, árak és technológiai ötletek önmagukban nem jóváhagyott követelmények.
@@ -54,6 +55,20 @@ A későbbi Windows-elsőkörös pontosításokat a [követelményalap PC-fejeze
 - Telepíthető Windows- és Linux-alkalmazás, későbbi macOS-port lehetőségével.
 - Külső hangfájlok egyenként és tömegesen importálhatók, többek között drag and drop használatával.
 - Több fájl feldolgozható háttérsorban; egy fájl hibája nem állíthatja le a többit.
+- A 2026-11-22-i egyeztetés alapján közös hozzáadási menü, tartós
+  fájl- és mappahivatkozások, átméretezhető mappafa, közvetlen vagy
+  rekurzív fájllista és kijelölés, valamint mappahatókörű kötegelt
+  átírás szükséges. Egyedileg hozzáadott fájl esetén a szülőmappa más
+  fájljai nem kerülnek automatikusan a könyvtárba.
+- A köteg újraindítás után megmarad, folytatásáról a felhasználó dönt;
+  az új átírás új verziót hoz létre. A lejátszóhoz hullámforma és a
+  rendelkezésre álló időzítéssel követhető átirat tartozik; a régi,
+  időzítés nélküli átiratok megmaradnak.
+- Egyedi és tömeges átiratexport szükséges TXT, SRT, VTT és
+  gépi feldolgozásra alkalmas, verziózott JSON formátumban. A
+  felhasználó a legfrissebb, az összes vagy fájlonként kiválasztott
+  átiratverziókat exportálhatja; az ütközésekről dönthet. Az időzítés
+  nélküli átirat nem exportálható kitalált időkkel SRT/VTT-be.
 - A teljes átiratállományban lehessen keresni, és a találat nyissa meg a megfelelő felvételt és szövegrészt.
 - Későbbi PC-s funkcióként billentyűkombinációval indítható diktálás
   legyen egy adott jegyzetbe, a felhasználó által választott STT-motorral
@@ -89,13 +104,16 @@ A későbbi Windows-elsőkörös pontosításokat a [követelményalap PC-fejeze
 - Átiratverziók kapcsolata az élő, utólagos és kézzel javított szöveg között.
 - A diktálás célja, gyorsbillentyűjének hatóköre, szövegbevitele,
   hangjának megőrzése és platformonkénti lehetőségei.
-- Exportformátumok, mappák, címkék, jegyzetek és további keresési szűrők.
+- A jóváhagyott exportformátumokon túli formátumok, a JSON pontos
+  sémája, a hang és átirat együttes exportja, valamint a jóváhagyott
+  mappakezelésen túli rendszerezés, címkék, jegyzetek és keresési
+  szűrők.
 - A téma alapértelmezése, rendszerbeállításhoz igazítása, megőrzése és
   szinkronizálása, valamint a későbbi egyéni témák létrehozásának módja.
 - A felületi nyelv kiválasztása és megőrzése, a rendszernyelv opcionális
   követése és a hiányzó fordítások kezelése.
 - Nyílt forráskódú licenc.
-- A stabil felvételazonosítás és újracsatolás, közös mentési folyamat, Windows/Linux csomagolás, natív audio/fájl adapterek és további offline STT runtime-ok részletei. A helyi SQLite-katalógust és a külső importfájlokra mutató hivatkozásokat a 0002-es ADR már rögzíti.
+- A helyi SQLite-katalógust és a külső importfájlokra mutató hivatkozásokat a [0002-es ADR](../docs/decisions/0002-local-archive-storage.hu.md) már rögzíti; a stabil felvételazonosítás és újracsatolás, a közös mentési folyamat, a Windows/Linux csomagolás, a natív audio/fájl adapterek és a további offline STT runtime-ok részletei nyitottak.
 
 ## Nem tekintendő eldöntöttnek
 

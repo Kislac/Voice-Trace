@@ -1,9 +1,11 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'transcript_segment.dart';
+
 abstract class TranscriptionEngine {
   String get id;
-  Future<String> transcribe({
+  Future<TranscriptionResult> transcribe({
     required String audioPath,
     required String modelPath,
     String language = 'auto',
@@ -13,10 +15,26 @@ abstract class TranscriptionEngine {
 }
 
 class WhisperCppEngine implements TranscriptionEngine {
-  WhisperCppEngine({required this.executable, this.ffmpeg = 'ffmpeg'});
+  WhisperCppEngine({
+    required this.executable,
+    this.ffmpeg = 'ffmpeg',
+    this.threads,
+  }) : assert(threads == null || threads > 0);
 
   final String executable;
   final String ffmpeg;
+  final int? threads;
+
+  List<String> argumentsFor({
+    required String modelPath,
+    required String wav,
+    required String language,
+    required String output,
+  }) => [
+    '-m', modelPath, '-f', wav, '-l', language,
+    if (threads != null) ...['-t', '$threads'],
+    '-otxt', '-oj', '-of', output, '-pp',
+  ];
 
   @override
   String get id => 'whisper.cpp';
@@ -26,8 +44,37 @@ class WhisperCppEngine implements TranscriptionEngine {
           .firstMatch(line)
           ?.group(1);
 
+  static List<TranscriptSegment> segmentsFromJson(String json) {
+    final decoded = jsonDecode(json);
+    if (decoded is! Map<String, dynamic> || decoded['transcription'] is! List) {
+      throw const FormatException('Missing Whisper transcription segments');
+    }
+    final segments = <TranscriptSegment>[];
+    for (final entry in decoded['transcription'] as List) {
+      if (entry is! Map<String, dynamic> ||
+          entry['offsets'] is! Map<String, dynamic> ||
+          entry['text'] is! String) {
+        throw const FormatException('Invalid Whisper transcription segment');
+      }
+      final offsets = entry['offsets'] as Map<String, dynamic>;
+      final start = offsets['from'];
+      final end = offsets['to'];
+      if (start is! int || end is! int || start < 0 || end < start) {
+        throw const FormatException('Invalid Whisper segment timestamps');
+      }
+      segments.add(
+        TranscriptSegment(
+          startMs: start,
+          endMs: end,
+          text: entry['text'] as String,
+        ),
+      );
+    }
+    return segments;
+  }
+
   @override
-  Future<String> transcribe({
+  Future<TranscriptionResult> transcribe({
     required String audioPath,
     required String modelPath,
     String language = 'auto',
@@ -57,18 +104,9 @@ class WhisperCppEngine implements TranscriptionEngine {
       if (conversion.exitCode != 0) {
         throw StateError('Audio conversion failed: ${conversion.stderr}');
       }
-      final process = await Process.start(executable, [
-        '-m',
-        modelPath,
-        '-f',
-        wav,
-        '-l',
-        language,
-        '-otxt',
-        '-of',
-        output,
-        '-pp',
-      ]);
+      final process = await Process.start(executable, argumentsFor(
+        modelPath: modelPath, wav: wav, language: language, output: output,
+      ));
       final errors = StringBuffer();
       final stderrDone = process.stderr
           .transform(utf8.decoder)
@@ -91,7 +129,16 @@ class WhisperCppEngine implements TranscriptionEngine {
       if (exitCode != 0) {
         throw StateError('Whisper failed: $errors');
       }
-      return await File('$output.txt').readAsString();
+      final text = await File('$output.txt').readAsString();
+      final segments = segmentsFromJson(
+        await File('$output.json').readAsString(),
+      );
+      if (segments.isEmpty && text.trim().isNotEmpty) {
+        throw const FormatException(
+          'Whisper returned text without timestamped segments',
+        );
+      }
+      return TranscriptionResult(text: text, segments: segments);
     } finally {
       await temporary.delete(recursive: true);
     }

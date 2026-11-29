@@ -1,26 +1,53 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'package:file_selector/file_selector.dart';
 import 'package:intl/intl.dart';
+import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_build_info.dart';
 import 'archive_library.dart';
+import 'audio_player_dialog.dart';
 import 'folder_library.dart';
+import 'folder_transcript_export.dart';
 import 'l10n/app_localizations.dart';
 import 'language_dropdown.dart';
 import 'model_dialog.dart';
 import 'runtime_manager.dart';
 import 'transcription.dart';
+import 'transcription_queue.dart';
+import 'transcription_settings.dart';
+import 'transcript_segment.dart';
+import 'transcript_export.dart';
 import 'whisper_languages.dart';
 import 'whisper_models.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(const VoiceTraceApp());
+}
+
+typedef ExportDestinationPicker = Future<String?> Function(
+  TranscriptExportFormat format,
+  String suggestedName,
+);
+
+Future<String?> _defaultExportDestination(
+  TranscriptExportFormat format,
+  String suggestedName,
+) async {
+  final location = await getSaveLocation(
+    suggestedName: suggestedName,
+    acceptedTypeGroups: [
+      XTypeGroup(label: format.name.toUpperCase(), extensions: [format.name]),
+    ],
+  );
+  return location?.path;
 }
 
 ThemeData _appTheme(Brightness brightness) {
@@ -37,9 +64,20 @@ ThemeData _appTheme(Brightness brightness) {
 }
 
 class VoiceTraceApp extends StatefulWidget {
-  const VoiceTraceApp({super.key, this.initializeStorage = true});
+  const VoiceTraceApp({
+    super.key,
+    this.initializeStorage = true,
+    this.archiveDirectory,
+    this.supportDirectory,
+    this.exportDestinationPicker,
+    this.exportFolderPicker,
+  });
 
   final bool initializeStorage;
+  final Directory? archiveDirectory;
+  final Directory? supportDirectory;
+  final ExportDestinationPicker? exportDestinationPicker;
+  final Future<String?> Function()? exportFolderPicker;
 
   @override
   State<VoiceTraceApp> createState() => _VoiceTraceAppState();
@@ -65,6 +103,10 @@ class _VoiceTraceAppState extends State<VoiceTraceApp> {
       themeMode: _themeMode,
       home: AudioLibraryPage(
         initializeStorage: widget.initializeStorage,
+        archiveDirectory: widget.archiveDirectory,
+        supportDirectory: widget.supportDirectory,
+        exportDestinationPicker: widget.exportDestinationPicker,
+        exportFolderPicker: widget.exportFolderPicker,
         themeMode: _themeMode,
         locale: _locale,
         onThemeChanged: (value) => setState(() => _themeMode = value),
@@ -78,6 +120,10 @@ class AudioLibraryPage extends StatefulWidget {
   const AudioLibraryPage({
     super.key,
     this.initializeStorage = true,
+    this.archiveDirectory,
+    this.supportDirectory,
+    this.exportDestinationPicker,
+    this.exportFolderPicker,
     required this.themeMode,
     required this.locale,
     required this.onThemeChanged,
@@ -85,6 +131,10 @@ class AudioLibraryPage extends StatefulWidget {
   });
 
   final bool initializeStorage;
+  final Directory? archiveDirectory;
+  final Directory? supportDirectory;
+  final ExportDestinationPicker? exportDestinationPicker;
+  final Future<String?> Function()? exportFolderPicker;
   final ThemeMode themeMode;
   final Locale locale;
   final ValueChanged<ThemeMode> onThemeChanged;
@@ -111,12 +161,20 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   final List<ImportedAudio> _recordings = [];
   final List<ImportedAudio> _folderRecordings = [];
   final List<String> _folders = [];
+  final List<String> _individualFiles = [];
+  final List<String> _discoveredFolders = [];
+  final Set<String> _expandedFolders = {};
   ArchiveLibrary? _archiveLibrary;
   final FolderLibrary _folderScanner = FolderLibrary();
   Timer? _folderRefreshTimer;
   bool _isRefreshingFolders = false;
+  bool _refreshAgain = false;
+  int _libraryRevision = 0;
   Object? _folderLoadError;
   List<String> _unavailableFolders = [];
+  String? _selectedFolder;
+  bool _includeSubfolders = false;
+  double _sidebarWidth = 236;
   Directory? _supportDirectory;
   Directory? _modelDirectory;
   WhisperSelection? _whisperSelection;
@@ -126,8 +184,19 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   String? _activeModelId;
   double? _transcriptionProgress;
   final Set<String> _transcriptPaths = {};
+  final Set<String> _selectedPaths = {};
+  List<TranscriptionJob> _jobs = [];
+  final ValueNotifier<List<TranscriptionJob>> _jobsNotifier = ValueNotifier([]);
+  final ValueNotifier<Map<int, double?>> _queueProgress = ValueNotifier({});
+  int _queueReloadRevision = 0;
+  Future<void>? _queueTask;
+  bool _isQueueRunning = false;
+  bool _isPreparingQueue = false;
+  bool _pauseQueue = false;
+  Object? _queueError;
   String _searchQuery = '';
   bool _isImporting = false;
+  bool _isExportingFolder = false;
 
   @override
   void initState() {
@@ -137,13 +206,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   Future<void> _initializeFolders() async {
     try {
-      final archive = await ArchiveLibrary.openDefault();
+      final archive = widget.archiveDirectory == null
+          ? await ArchiveLibrary.openDefault()
+          : await ArchiveLibrary.open(widget.archiveDirectory!);
       if (!mounted) {
         await archive.close();
         return;
       }
       _archiveLibrary = archive;
-      final supportDirectory = await getApplicationSupportDirectory();
+      final supportDirectory =
+          widget.supportDirectory ?? await getApplicationSupportDirectory();
       _supportDirectory = supportDirectory;
       _modelDirectory = WhisperModelStore.directoryForApplicationData(
         Platform.isWindows ? archive.directory : supportDirectory,
@@ -175,10 +247,17 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         await languagePreference.save(_defaultLanguage);
       }
       final folders = await archive.loadFolders();
+      final individualFiles = await archive.loadIndividualFiles();
       final transcriptPaths = await archive.transcriptPaths();
+      await archive.recoverInterruptedJobs();
+      final jobs = await archive.loadTranscriptionJobs();
+      if (!mounted) return;
       setState(() {
         _folders.addAll(folders);
+        _individualFiles.addAll(individualFiles);
         _transcriptPaths.addAll(transcriptPaths);
+        _jobs = jobs;
+        _jobsNotifier.value = jobs;
       });
       await _refreshFolders();
       if (!mounted) return;
@@ -194,55 +273,98 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _refreshFolders() async {
-    if (_archiveLibrary == null || _isRefreshingFolders) return;
+    if (_archiveLibrary == null) return;
+    if (_isRefreshingFolders) {
+      _refreshAgain = true;
+      return;
+    }
     _isRefreshingFolders = true;
+    final revision = _libraryRevision;
     final recordings = <ImportedAudio>[];
     final unavailable = <String>[];
+    final discovered = <String, String>{};
+    final individualRecordings = <ImportedAudio>[];
     try {
       for (final folder in List<String>.of(_folders)) {
-        try {
-          final files = await _folderScanner.audioFiles(
-            folder,
-            _audioTypes.toSet(),
-          );
-          for (final file in files) {
-            try {
-              final stat = await file.stat();
-              final name = file.uri.pathSegments.last;
-              recordings.add(
-                ImportedAudio(
-                  path: file.path,
-                  name: name,
-                  extension: _extensionOf(name),
-                  sizeBytes: stat.size,
-                  importedAt: stat.modified,
-                ),
-              );
-            } on FileSystemException {
-              continue;
-            }
+        final scan = await _folderScanner.scan(folder, _audioTypes.toSet());
+        for (final path in scan.folders) {
+          discovered[libraryPathKey(path)] = path;
+        }
+        unavailable.addAll(scan.errors.keys);
+        for (final file in scan.files) {
+          try {
+            recordings.add(await _recordingFor(file));
+          } on FileSystemException {
+            unavailable.add(file.path);
           }
-        } on FileSystemException {
-          unavailable.add(folder);
         }
       }
-      if (mounted) {
+      for (final path in List<String>.of(_individualFiles)) {
+        final parent = p.dirname(path);
+        discovered.putIfAbsent(libraryPathKey(parent), () => parent);
+        try {
+          individualRecordings.add(await _recordingFor(File(path)));
+        } on FileSystemException {
+          unavailable.add(path);
+        }
+      }
+      if (mounted && revision == _libraryRevision) {
         setState(() {
           _folderRecordings
             ..clear()
             ..addAll(recordings);
+          _recordings
+            ..clear()
+            ..addAll(individualRecordings);
+          final availableKeys = [
+            ...recordings,
+            ...individualRecordings,
+          ].map((recording) => libraryPathKey(recording.path)).toSet();
+          _selectedPaths.removeWhere((path) => !availableKeys.contains(path));
+          _discoveredFolders
+            ..clear()
+            ..addAll(discovered.values);
+          if (_selectedFolder != null &&
+              !discovered.containsKey(libraryPathKey(_selectedFolder!))) {
+            _selectedFolder = null;
+          }
           _unavailableFolders = unavailable;
         });
       }
     } finally {
       _isRefreshingFolders = false;
+      if (_refreshAgain && mounted) {
+        _refreshAgain = false;
+        unawaited(_refreshFolders());
+      }
     }
+  }
+
+  Future<ImportedAudio> _recordingFor(File file) async {
+    final stat = await file.stat();
+    if (stat.type != FileSystemEntityType.file) {
+      throw FileSystemException('File is unavailable', file.path);
+    }
+    final name = p.basename(file.path);
+    return ImportedAudio(
+      path: file.path,
+      name: name,
+      extension: _extensionOf(name),
+      sizeBytes: stat.size,
+      importedAt: stat.modified,
+    );
   }
 
   Future<void> _addFolder() async {
     try {
       final folder = await getDirectoryPath();
-      if (folder == null || !mounted || _folders.contains(folder)) return;
+      if (folder == null ||
+          !mounted ||
+          _folders.any(
+            (item) => libraryPathKey(item) == libraryPathKey(folder),
+          )) {
+        return;
+      }
       final library = _archiveLibrary;
       if (library == null) {
         if (mounted) {
@@ -257,7 +379,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       final updated = [..._folders, folder];
       await library.saveFolders(updated);
       if (!mounted) return;
-      setState(() => _folders.add(folder));
+      setState(() {
+        _folders.add(folder);
+        _libraryRevision++;
+        _selectedFolder = folder;
+        _expandedFolders.add(libraryPathKey(folder));
+      });
       await _refreshFolders();
     } catch (error) {
       if (mounted) {
@@ -313,6 +440,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         settingsDirectory: supportDirectory,
         selection: _whisperSelection,
         activeModelId: _activeModelId,
+        activeModelIds: _isQueueRunning
+            ? _jobs
+                  .where(
+                    (job) =>
+                        job.status == TranscriptionJobStatus.waiting ||
+                        job.status == TranscriptionJobStatus.running,
+                  )
+                  .map((job) => job.model)
+                  .toSet()
+            : const {},
         onSelectionRemoved: () async {
           setState(() => _whisperSelection = null);
           final file = File(
@@ -395,6 +532,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _transcribe(ImportedAudio recording) async {
+    if (_isQueueRunning || _isPreparingQueue) return;
     final modelDirectory = _modelDirectory;
     final archive = _archiveLibrary;
     if (archive == null || modelDirectory == null) {
@@ -428,6 +566,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       _activeModelId = model.id;
     });
     try {
+      final settings = await TranscriptionSettingsStore(_supportDirectory!)
+          .load();
       if (!await modelStore.isValid(model)) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -441,9 +581,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       final engine = WhisperCppEngine(
         executable: runtimePaths.whisper,
         ffmpeg: runtimePaths.ffmpeg,
+        threads: settings.threadBudget(Platform.numberOfProcessors),
       );
       String? detectedLanguage;
-      final text = await engine.transcribe(
+      final result = await engine.transcribe(
         audioPath: recording.path,
         modelPath: modelStore.fileFor(model).path,
         language: selectedLanguage,
@@ -456,7 +597,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         audioPath: recording.path,
         engine: engine.id,
         model: model.id,
-        text: text,
+        text: result.text,
+        segments: result.segments,
         selectedLanguage: selectedLanguage,
         detectedLanguage: detectedLanguage,
       );
@@ -485,7 +627,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                     ),
                   ),
                   const SizedBox(height: 12),
-                  SelectableText(text),
+                  _TranscriptContent(
+                    text: result.text,
+                    segments: result.segments,
+                  ),
                 ],
               ),
             ),
@@ -529,6 +674,42 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
   }
 
+  Future<void> _showPlayer(ImportedAudio recording) async {
+    final archive = _archiveLibrary;
+    List<Map<String, dynamic>> transcripts = [];
+    if (archive != null) {
+      try {
+        transcripts = await archive.loadTranscriptsFor(recording.path);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.loadTranscriptsFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
+    }
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AudioPlayerDialog(
+        path: recording.path,
+        name: recording.name,
+        transcripts: transcripts,
+        ffmpeg: () async {
+          final support = _supportDirectory;
+          if (support == null) {
+            throw StateError('Application storage unavailable');
+          }
+          return RuntimeManager(support).existingFfmpeg();
+        },
+      ),
+    );
+  }
+
   Future<void> _showTranscripts(ImportedAudio recording) async {
     final archive = _archiveLibrary;
     if (archive == null) return;
@@ -563,8 +744,30 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                             children: [
                               Padding(
                                 padding: const EdgeInsets.all(12),
-                                child: SelectableText(
-                                  transcript['text'] as String,
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    _TranscriptContent(
+                                      text: transcript['text'] as String,
+                                      segments:
+                                          transcript['segments']
+                                              as List<TranscriptSegment>,
+                                    ),
+                                    const SizedBox(height: 8),
+                                    OutlinedButton.icon(
+                                      onPressed: () => _exportTranscript(
+                                        recording,
+                                        transcript,
+                                      ),
+                                      icon: const Icon(
+                                        Icons.file_download_outlined,
+                                      ),
+                                      label: Text(
+                                        AppLocalizations.of(context)!
+                                            .exportTranscript,
+                                      ),
+                                    ),
+                                  ],
                                 ),
                               ),
                             ],
@@ -594,6 +797,267 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
   }
 
+  Future<void> _exportTranscript(
+    ImportedAudio recording,
+    Map<String, dynamic> transcript,
+  ) async {
+    final strings = AppLocalizations.of(context)!;
+    final segments = transcript['segments'] as List<TranscriptSegment>;
+    final format = await showDialog<TranscriptExportFormat>(
+      context: context,
+      builder: (context) =>
+          TranscriptExportDialog(hasTiming: segments.isNotEmpty),
+    );
+    if (format == null || !mounted) return;
+    try {
+      final export = ExportTranscript.fromArchive(recording.path, transcript);
+      final content = renderTranscript(export, format);
+      final selectedPath =
+          await (widget.exportDestinationPicker ?? _defaultExportDestination)(
+            format,
+            '${recording.name}.v${export.id}.${format.name}',
+          );
+      if (selectedPath == null || !mounted) return;
+      var path = selectedPath;
+      if (p.extension(path).toLowerCase() != '.${format.name}') {
+        path = '$path.${format.name}';
+      }
+      final parentPath = await Directory(p.dirname(path))
+          .resolveSymbolicLinks();
+      for (final protected in [_archiveLibrary?.directory, _supportDirectory]) {
+        if (protected != null && await protected.exists()) {
+          final protectedPath = await protected.resolveSymbolicLinks();
+          if (libraryPathWithin(protectedPath, parentPath)) {
+            throw StateError(strings.exportProtectedLocation);
+          }
+        }
+      }
+      final target = File(path);
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type == FileSystemEntityType.link) {
+        throw StateError(strings.exportLinkNotAllowed);
+      }
+      if (type != FileSystemEntityType.notFound) {
+        if (type != FileSystemEntityType.file) {
+          throw FileSystemException('Target is not a regular file', path);
+        }
+        if (!mounted) return;
+        final action = await showDialog<_ExportConflictAction>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: Text(strings.exportConflictTitle),
+            content: Text(strings.exportConflictMessage(path)),
+            actions: [
+              TextButton(
+                onPressed: () =>
+                    Navigator.pop(context, _ExportConflictAction.skip),
+                child: Text(strings.exportSkip),
+              ),
+              TextButton(
+                onPressed: () =>
+                    Navigator.pop(context, _ExportConflictAction.rename),
+                child: Text(strings.exportRename),
+              ),
+              FilledButton(
+                onPressed: () =>
+                    Navigator.pop(context, _ExportConflictAction.overwrite),
+                child: Text(strings.exportOverwrite),
+              ),
+            ],
+          ),
+        );
+        if (action == null || action == _ExportConflictAction.skip) return;
+        if (action == _ExportConflictAction.rename) {
+          var suffix = 1;
+          final extension = p.extension(path);
+          final base = path.substring(0, path.length - extension.length);
+          do {
+            path = '$base ($suffix)$extension';
+            suffix++;
+          } while (await FileSystemEntity.type(path, followLinks: false) !=
+              FileSystemEntityType.notFound);
+          await writeNewTranscriptFile(path, content);
+        } else {
+          await replaceTranscriptFile(target.path, content);
+        }
+      } else {
+        await writeNewTranscriptFile(path, content);
+      }
+      if (mounted) await _showExportMessage(strings.exportSaved(path));
+    } catch (error) {
+      if (mounted) await _showExportMessage(strings.exportFailed('$error'));
+    }
+  }
+
+  Future<void> _showExportMessage(String message) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text(AppLocalizations.of(context)!.exportTranscript),
+      content: SelectableText(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(AppLocalizations.of(context)!.close),
+        ),
+      ],
+    ),
+  );
+
+  Future<void> _exportFolder(String folder, bool recursive) async {
+    final strings = AppLocalizations.of(context)!;
+    final recordings = _allRecordings.where((recording) {
+      final parent = p.dirname(recording.path);
+      return recursive
+          ? libraryPathWithin(folder, parent)
+          : libraryPathKey(folder) == libraryPathKey(parent);
+    }).toList();
+    await _exportBatch(
+      recordings,
+      recursive
+          ? strings.folderRecursiveScope(folder)
+          : strings.folderDirectScope(folder),
+      sourceFolder: folder,
+    );
+  }
+
+  Future<void> _exportBatch(
+    List<ImportedAudio> recordings,
+    String scope, {
+    String? sourceFolder,
+  }) async {
+    if (_isExportingFolder) return;
+    final strings = AppLocalizations.of(context)!;
+    final archive = _archiveLibrary;
+    if (archive == null) {
+      await _showExportMessage(strings.libraryNotReady);
+      return;
+    }
+    setState(() => _isExportingFolder = true);
+    try {
+      final sources = <BatchExportSource>[];
+      for (final recording in recordings) {
+        try {
+          final versions = await archive.loadTranscriptsFor(recording.path);
+          sources.add(
+            BatchExportSource(
+              audioPath: recording.path,
+              versions: versions
+                  .map(
+                    (row) => ExportTranscript.fromArchive(recording.path, row),
+                  )
+                  .toList(),
+            ),
+          );
+        } catch (error) {
+          sources.add(
+            BatchExportSource(
+              audioPath: recording.path,
+              versions: const [],
+              error: error,
+            ),
+          );
+        }
+      }
+      if (!mounted) return;
+      final selection = await showDialog<BatchExportSelection>(
+        context: context,
+        builder: (context) => FolderExportDialog(
+          scope: scope,
+          sources: sources,
+          selectedFiles: sourceFolder == null,
+        ),
+      );
+      if (selection == null || !mounted) return;
+      final destination =
+          await (widget.exportFolderPicker ?? () => getDirectoryPath())();
+      if (destination == null || !mounted) return;
+      final results = await exportFolderTranscripts(
+        sourceFolder: sourceFolder,
+        destinationFolder: destination,
+        items: selection.items,
+        format: selection.format,
+        protectedDirectories: [archive.directory, ?_supportDirectory],
+        resolveConflict: (path) async {
+          if (!mounted) return null;
+          return showDialog<ExportConflictAction>(
+            context: context,
+            builder: (context) => AlertDialog(
+              title: Text(strings.exportConflictTitle),
+              content: Text(strings.exportConflictMessage(path)),
+              actions: [
+                TextButton(
+                  onPressed: () =>
+                      Navigator.pop(context, ExportConflictAction.skip),
+                  child: Text(strings.exportSkip),
+                ),
+                TextButton(
+                  onPressed: () =>
+                      Navigator.pop(context, ExportConflictAction.rename),
+                  child: Text(strings.exportRename),
+                ),
+                FilledButton(
+                  onPressed: () =>
+                      Navigator.pop(context, ExportConflictAction.overwrite),
+                  child: Text(strings.exportOverwrite),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+      if (!mounted) return;
+      final saved = results
+          .where((item) => item.status == FolderExportStatus.saved)
+          .length;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: Text(
+            sourceFolder == null
+                ? strings.batchExportResultTitle
+                : strings.folderExportResultTitle,
+          ),
+          content: SizedBox(
+            width: 600,
+            child: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    saved == 0
+                        ? strings.folderExportNone
+                        : strings.folderExportSavedCount(saved),
+                  ),
+                  for (final result in results)
+                    SelectableText(
+                      '${result.audioPath}${result.transcriptId == null ? '' : ' (v${result.transcriptId})'}: ${switch (result.status) {
+                        FolderExportStatus.saved => strings.folderExportSaved(result.path!),
+                        FolderExportStatus.noTranscript => strings.folderExportNoTranscript,
+                        FolderExportStatus.noTiming => strings.folderExportNoTiming,
+                        FolderExportStatus.skipped => strings.folderExportSkipped,
+                        FolderExportStatus.failed => strings.folderExportError('${result.error}'),
+                      }}',
+                    ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(strings.close),
+            ),
+          ],
+        ),
+      );
+    } catch (error) {
+      if (mounted) await _showExportMessage(strings.exportFailed('$error'));
+    } finally {
+      if (mounted) setState(() => _isExportingFolder = false);
+    }
+  }
+
   Future<void> _removeFolder(String folder) async {
     try {
       final library = _archiveLibrary;
@@ -614,6 +1078,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         _folders
           ..clear()
           ..addAll(updated);
+        _libraryRevision++;
       });
       await _refreshFolders();
     } catch (error) {
@@ -632,27 +1097,409 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   @override
   void dispose() {
     _folderRefreshTimer?.cancel();
+    _jobsNotifier.dispose();
+    _queueProgress.dispose();
     final archive = _archiveLibrary;
-    if (archive != null) unawaited(archive.close());
+    if (archive != null) {
+      final queueTask = _queueTask;
+      if (queueTask == null) {
+        unawaited(archive.close());
+      } else {
+        unawaited(queueTask.whenComplete(archive.close));
+      }
+    }
     super.dispose();
+  }
+
+  List<ImportedAudio> get _allRecordings {
+    final recordingsByPath = <String, ImportedAudio>{
+      for (final recording in _folderRecordings)
+        libraryPathKey(recording.path): recording,
+      for (final recording in _recordings)
+        libraryPathKey(recording.path): recording,
+    };
+    return recordingsByPath.values.toList();
   }
 
   List<ImportedAudio> get _visibleRecordings {
     final normalizedQuery = _searchQuery.trim().toLowerCase();
-    final recordingsByPath = <String, ImportedAudio>{
-      for (final recording in _folderRecordings) recording.path: recording,
-      for (final recording in _recordings) recording.path: recording,
-    };
-    final recordings = recordingsByPath.values.toList();
-    if (normalizedQuery.isEmpty) {
-      return recordings;
-    }
+    return _allRecordings.where((recording) {
+      final folder = _selectedFolder;
+      final parent = p.dirname(recording.path);
+      final inFolder =
+          folder == null ||
+          (_includeSubfolders
+              ? libraryPathWithin(folder, parent)
+              : libraryPathKey(folder) == libraryPathKey(parent));
+      return inFolder && recording.name.toLowerCase().contains(normalizedQuery);
+    }).toList();
+  }
 
-    return recordings
-        .where(
-          (recording) => recording.name.toLowerCase().contains(normalizedQuery),
-        )
-        .toList();
+  Future<void> _enqueueBatch(
+    List<ImportedAudio> recordings,
+    String scope,
+  ) async {
+    if (_isPreparingQueue || _isQueueRunning || _transcribingPath != null) {
+      return;
+    }
+    final archive = _archiveLibrary;
+    final modelDirectory = _modelDirectory;
+    if (archive == null || modelDirectory == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.libraryNotReady)),
+      );
+      return;
+    }
+    if (recordings.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(AppLocalizations.of(context)!.noBatchFiles)),
+      );
+      return;
+    }
+    if (_jobs.any(
+      (job) =>
+          job.status == TranscriptionJobStatus.waiting ||
+          job.status == TranscriptionJobStatus.running,
+    )) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(AppLocalizations.of(context)!.resumeExistingQueue),
+        ),
+      );
+      return;
+    }
+    setState(() => _isPreparingQueue = true);
+    try {
+      final modelStore = WhisperModelStore(modelDirectory);
+      final available = <WhisperModel>[];
+      for (final model in whisperModels) {
+        if (await modelStore.fileFor(model).exists()) available.add(model);
+      }
+      if (!mounted) return;
+      if (available.isEmpty) {
+        await _selectModel();
+        if (!mounted) return;
+        for (final model in whisperModels) {
+          if (await modelStore.fileFor(model).exists()) available.add(model);
+        }
+        if (available.isEmpty || !mounted) return;
+      }
+      final selected = await _chooseSpeechLanguage(
+        available.contains(_whisperSelection?.model)
+            ? _whisperSelection!.model
+            : available.first,
+        available,
+        AppLocalizations.of(context)!.batchScope(scope, recordings.length),
+      );
+      if (selected == null || !mounted) return;
+      await archive.enqueueTranscriptions(
+        audioPaths: recordings.map((item) => item.path).toList(),
+        model: selected.model.id,
+        language: selected.language,
+      );
+      final jobs = await archive.loadTranscriptionJobs();
+      if (!mounted) return;
+      setState(() {
+        _jobs = jobs;
+        _jobsNotifier.value = jobs;
+        _selectedPaths.clear();
+      });
+      _startQueue();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.queueFailed('$error')),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isPreparingQueue = false);
+    }
+  }
+
+  void _startQueue() {
+    if (_queueTask != null || _transcribingPath != null) return;
+    setState(() {
+      _isQueueRunning = true;
+      _pauseQueue = false;
+      _queueError = null;
+      _jobsNotifier.value = List.of(_jobs);
+    });
+    final task = _runQueue();
+    _queueTask = task;
+    unawaited(
+      task.whenComplete(() {
+        _queueTask = null;
+        if (mounted) {
+          setState(() {
+            _isQueueRunning = false;
+            _transcribingPath = null;
+            _activeModelId = null;
+            _transcriptionProgress = null;
+            _queueProgress.value = {};
+            _jobsNotifier.value = List.of(_jobs);
+          });
+        }
+      }),
+    );
+  }
+
+  Future<void> _runQueue() async {
+    final archive = _archiveLibrary!;
+    final modelStore = WhisperModelStore(_modelDirectory!);
+    final modelMissingMessage = AppLocalizations.of(context)!.modelMissing;
+    try {
+      final settings = await TranscriptionSettingsStore(_supportDirectory!)
+          .load();
+      final workers = settings.workerCount(Platform.numberOfProcessors);
+      Future<RuntimePaths>? runtime;
+      Future<void> lastUpdate = Future<void>.value();
+      Future<void> updateJobs() {
+        lastUpdate = lastUpdate.then((_) => _reloadJobs(archive));
+        return lastUpdate;
+      }
+
+      final validating = <String, Future<bool>>{};
+      await TranscriptionQueue(
+        archive: archive,
+        concurrency: workers,
+        shouldContinue: () => mounted && !_pauseQueue,
+        onChanged: updateJobs,
+        transcribe: (job) async {
+          if (mounted) {
+            _queueProgress.value = {..._queueProgress.value, job.id: null};
+          }
+          try {
+            final model = whisperModels.where((model) => model.id == job.model);
+            if (model.isEmpty) {
+              throw StateError('$modelMissingMessage (${job.model})');
+            }
+            final check = validating.putIfAbsent(
+              job.model,
+              () => modelStore.isValid(model.first),
+            );
+            bool valid;
+            try {
+              valid = await check;
+            } finally {
+              if (identical(validating[job.model], check)) {
+                validating.remove(job.model);
+              }
+            }
+            if (!valid) throw StateError('$modelMissingMessage (${job.model})');
+            final paths = await (runtime ??= RuntimeManager(_supportDirectory!)
+                .ensureInstalled((_, _) {}));
+            final engine = WhisperCppEngine(
+              executable: paths.whisper,
+              ffmpeg: paths.ffmpeg,
+              threads: settings.threadsPerWorker(Platform.numberOfProcessors),
+            );
+            String? detected;
+            final result = await engine.transcribe(
+              audioPath: job.audioPath,
+              modelPath: modelStore.fileFor(model.first).path,
+              language: job.language,
+              onDetectedLanguage: (language) => detected = language,
+              onProgress: (progress) {
+                if (mounted) {
+                  _queueProgress.value = {
+                    ..._queueProgress.value,
+                    job.id: progress,
+                  };
+                }
+              },
+            );
+            return QueueTranscriptionResult(
+              engine: engine.id,
+              text: result.text,
+              segments: result.segments,
+              detectedLanguage: detected,
+            );
+          } finally {
+            if (mounted) {
+              final progress = Map<int, double?>.of(_queueProgress.value)
+                ..remove(job.id);
+              _queueProgress.value = progress;
+            }
+          }
+        },
+      ).run();
+    } catch (error) {
+      if (mounted) {
+        setState(() {
+          _queueError = error;
+          _jobsNotifier.value = List.of(_jobs);
+        });
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(AppLocalizations.of(context)!.queueFailed('$error')),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _reloadJobs(ArchiveLibrary archive) async {
+    final revision = ++_queueReloadRevision;
+    final jobs = await archive.loadTranscriptionJobs();
+    final paths = await archive.transcriptPaths();
+    if (mounted && revision == _queueReloadRevision) {
+      setState(() {
+        _jobs = jobs;
+        _jobsNotifier.value = jobs;
+        _transcriptPaths
+          ..clear()
+          ..addAll(paths);
+      });
+    }
+  }
+
+  void _pauseProcessingQueue() {
+    setState(() {
+      _pauseQueue = true;
+      _jobsNotifier.value = List.of(_jobs);
+    });
+  }
+
+  Future<void> _showQueue() async {
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => ValueListenableBuilder<List<TranscriptionJob>>(
+            valueListenable: _jobsNotifier,
+            builder: (context, jobs, _) {
+              final strings = AppLocalizations.of(context)!;
+              final pending = jobs.where((job) =>
+                  job.status == TranscriptionJobStatus.waiting ||
+                  job.status == TranscriptionJobStatus.running).toList();
+              final history = jobs.where((job) =>
+                  job.status == TranscriptionJobStatus.completed ||
+                  job.status == TranscriptionJobStatus.failed).toList();
+              Future<void> changeJob(TranscriptionJob job, {required bool retry}) async {
+                try {
+                  final archive = _archiveLibrary!;
+                  if (retry) {
+                    await archive.retryTranscriptionJob(job.id);
+                  } else {
+                    await archive.removeTranscriptionJob(job.id);
+                  }
+                  await _reloadJobs(archive);
+                } catch (error) {
+                  if (dialogContext.mounted) {
+                    await showDialog<void>(
+                      context: dialogContext,
+                      builder: (context) => AlertDialog(
+                        content: Text(strings.queueFailed('$error')),
+                        actions: [TextButton(
+                          onPressed: () => Navigator.pop(context),
+                          child: Text(strings.close),
+                        )],
+                      ),
+                    );
+                  }
+                }
+              }
+              Widget jobTile(TranscriptionJob job) {
+                final status = switch (job.status) {
+                  TranscriptionJobStatus.waiting => strings.jobWaiting,
+                  TranscriptionJobStatus.running => strings.jobRunning,
+                  TranscriptionJobStatus.completed => strings.jobCompleted,
+                  TranscriptionJobStatus.failed => strings.jobFailed,
+                };
+                return ValueListenableBuilder<Map<int, double?>>(
+                  valueListenable: _queueProgress,
+                  builder: (context, progressByJob, _) {
+                    final progress = progressByJob[job.id];
+                    return ListTile(
+                      title: Text(job.audioPath),
+                      subtitle: Text(
+                        '${job.model} / ${job.language} · $status'
+                        '${job.status == TranscriptionJobStatus.running && progress != null ? ' (${(progress * 100).round()}%)' : ''}'
+                        '${job.error == null ? '' : '\n${job.error}'}',
+                      ),
+                      isThreeLine: job.error != null,
+                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                        if (job.status == TranscriptionJobStatus.failed)
+                          IconButton(
+                            tooltip: strings.retryJob,
+                            onPressed: () => changeJob(job, retry: true),
+                            icon: const Icon(Icons.refresh),
+                          ),
+                        IconButton(
+                          tooltip: strings.removeJob,
+                          onPressed: job.status == TranscriptionJobStatus.running
+                              ? null
+                              : () => changeJob(job, retry: false),
+                          icon: const Icon(Icons.delete_outline),
+                        ),
+                      ]),
+                    );
+                  },
+                );
+              }
+              return AlertDialog(
+        title: Text(strings.processingQueue),
+        content: SizedBox(
+          width: 650,
+          height: 400,
+          child: Column(
+              children: [
+                Text(_queueSummary(strings, jobs)),
+                Text(strings.queueFileSafetyNote),
+                if (_queueError != null)
+                  Text(strings.queueFailed('$_queueError'),
+                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
+                Expanded(
+                  child: ListView.builder(
+                    itemCount: jobs.length + 2,
+                    itemBuilder: (context, index) {
+                      if (index == 0) return ListTile(title: Text(strings.queuePending(pending.length)));
+                      if (index <= pending.length) return jobTile(pending[index - 1]);
+                      if (index == pending.length + 1) return ListTile(title: Text(strings.queueHistory(history.length)));
+                      return jobTile(history[index - pending.length - 2]);
+                    },
+                  ),
+                ),
+              ],
+            ),
+        ),
+        actions: [
+          if (_isQueueRunning)
+            TextButton(
+              onPressed: _pauseQueue ? null : _pauseProcessingQueue,
+              child: Text(_pauseQueue ? strings.pausingQueue : strings.pauseQueue),
+            )
+          else
+            FilledButton(
+              onPressed: pending.any((job) => job.status == TranscriptionJobStatus.waiting) &&
+                      _transcribingPath == null && !_isPreparingQueue
+                  ? _startQueue : null,
+              child: Text(strings.resumeQueue),
+            ),
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(strings.close),
+          ),
+        ],
+      );
+            },
+      ),
+    );
+  }
+
+  String _queueSummary(AppLocalizations strings, List<TranscriptionJob> jobs) {
+    int count(TranscriptionJobStatus status) =>
+        jobs.where((job) => job.status == status).length;
+    final completed = count(TranscriptionJobStatus.completed);
+    final failed = count(TranscriptionJobStatus.failed);
+    return strings.queueSummary(
+      completed + failed,
+      jobs.length,
+      completed,
+      failed,
+      count(TranscriptionJobStatus.running),
+      count(TranscriptionJobStatus.waiting),
+    );
   }
 
   Future<void> _importAudio() async {
@@ -667,42 +1514,39 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           ),
         ],
       );
-      final existingPaths = [
-        ..._recordings,
-        ..._folderRecordings,
-      ].map((item) => item.path).toSet();
-      final importedFiles = <ImportedAudio>[];
+      if (selectedFiles.isEmpty) return;
+      final library = _archiveLibrary;
+      if (library == null) throw StateError('Library is not ready');
+      final existingPaths = _individualFiles.map(libraryPathKey).toSet();
+      final importedPaths = <String>[];
       var failedFiles = 0;
 
       for (final file in selectedFiles) {
-        if (existingPaths.contains(file.path)) {
+        final key = libraryPathKey(file.path);
+        if (existingPaths.contains(key)) {
           continue;
         }
 
         try {
-          final sizeBytes = await file.length();
-          importedFiles.add(
-            ImportedAudio(
-              path: file.path,
-              name: file.name,
-              extension: _extensionOf(file.name),
-              sizeBytes: sizeBytes,
-              importedAt: DateTime.now(),
-            ),
-          );
-          existingPaths.add(file.path);
-        } catch (_) {
+          await _recordingFor(File(file.path));
+          importedPaths.add(file.path);
+          existingPaths.add(key);
+        } on FileSystemException {
           failedFiles++;
         }
       }
 
-      if (!mounted) {
-        return;
+      if (importedPaths.isNotEmpty) {
+        await library.addIndividualFiles(importedPaths);
+        if (!mounted) return;
+        setState(() {
+          _individualFiles.addAll(importedPaths);
+          _libraryRevision++;
+          _selectedFolder = p.dirname(importedPaths.first);
+        });
+        await _refreshFolders();
       }
-
-      if (importedFiles.isNotEmpty) {
-        setState(() => _recordings.insertAll(0, importedFiles));
-      }
+      if (!mounted) return;
       if (failedFiles > 0) {
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -737,6 +1581,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   Future<void> _showSettings() => showDialog<void>(
     context: context,
+    barrierDismissible: false,
     builder: (context) => _SettingsDialog(
       themeMode: widget.themeMode,
       locale: widget.locale,
@@ -754,22 +1599,104 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     return fileName.substring(separator + 1).toUpperCase();
   }
 
-  void _removeFromLibrary(ImportedAudio recording) {
-    setState(() => _recordings.remove(recording));
+  Future<void> _removeFromLibrary(ImportedAudio recording) async {
+    try {
+      final library = _archiveLibrary;
+      if (library == null) throw StateError('Library is not ready');
+      final matching = _individualFiles
+          .where(
+            (path) => libraryPathKey(path) == libraryPathKey(recording.path),
+          )
+          .toList();
+      for (final path in matching) {
+        await library.removeIndividualFile(path);
+      }
+      if (!mounted) return;
+      setState(() {
+        _individualFiles.removeWhere(matching.contains);
+        _libraryRevision++;
+      });
+      await _refreshFolders();
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.removeFileFailed('$error'),
+            ),
+          ),
+        );
+      }
+    }
   }
 
   @override
   Widget build(BuildContext context) {
     final visibleRecordings = _visibleRecordings;
+    final selectedRecordings = _allRecordings
+        .where(
+          (recording) =>
+              _selectedPaths.contains(libraryPathKey(recording.path)),
+        )
+        .toList();
     final strings = AppLocalizations.of(context)!;
 
     return Scaffold(
       body: Row(
         children: [
           _LibrarySidebar(
-            folders: _folders,
+            width: _sidebarWidth,
+            folders: _discoveredFolders,
+            addedFolders: _folders,
+            selectedFolder: _selectedFolder,
+            expandedFolders: _expandedFolders,
+            onSelectFolder: (folder) =>
+                setState(() => _selectedFolder = folder),
+            onToggleFolder: (folder) => setState(() {
+              final key = libraryPathKey(folder);
+              if (!_expandedFolders.add(key)) _expandedFolders.remove(key);
+            }),
             onRemoveFolder: _removeFolder,
             onSettings: _showSettings,
+          ),
+          Semantics(
+            label: strings.resizeFolderPane,
+            onIncrease: () => setState(() {
+              _sidebarWidth = (_sidebarWidth + 20).clamp(180, 480);
+            }),
+            onDecrease: () => setState(() {
+              _sidebarWidth = (_sidebarWidth - 20).clamp(180, 480);
+            }),
+            child: Focus(
+              onKeyEvent: (node, event) {
+                if (event is! KeyDownEvent && event is! KeyRepeatEvent) {
+                  return KeyEventResult.ignored;
+                }
+                final delta = event.logicalKey == LogicalKeyboardKey.arrowRight
+                    ? 20.0
+                    : event.logicalKey == LogicalKeyboardKey.arrowLeft
+                    ? -20.0
+                    : 0.0;
+                if (delta == 0) return KeyEventResult.ignored;
+                setState(
+                  () => _sidebarWidth = (_sidebarWidth + delta).clamp(180, 480),
+                );
+                return KeyEventResult.handled;
+              },
+              child: MouseRegion(
+                cursor: SystemMouseCursors.resizeColumn,
+                child: GestureDetector(
+                  behavior: HitTestBehavior.opaque,
+                  onHorizontalDragUpdate: (details) => setState(() {
+                    _sidebarWidth = (_sidebarWidth + details.delta.dx).clamp(
+                      180,
+                      480,
+                    );
+                  }),
+                  child: const SizedBox(width: 8, height: double.infinity),
+                ),
+              ),
+            ),
           ),
           Expanded(
             child: Column(
@@ -815,6 +1742,167 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                             ),
                           ),
                         const SizedBox(height: 22),
+                        if (_selectedFolder != null)
+                          Text(
+                            _selectedFolder!,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        CheckboxListTile(
+                          contentPadding: EdgeInsets.zero,
+                          controlAffinity: ListTileControlAffinity.leading,
+                          title: Text(strings.includeSubfolders),
+                          value: _includeSubfolders,
+                          onChanged: _selectedFolder == null
+                              ? null
+                              : (value) => setState(
+                                  () => _includeSubfolders = value ?? false,
+                                ),
+                        ),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 4,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            OutlinedButton.icon(
+                              onPressed:
+                                  selectedRecordings.isEmpty ||
+                                      _isQueueRunning ||
+                                      _isPreparingQueue ||
+                                      _transcribingPath != null
+                                  ? null
+                                  : () => _enqueueBatch(
+                                      selectedRecordings,
+                                      strings.selectedFiles,
+                                    ),
+                              icon: const Icon(Icons.playlist_add),
+                              label: Text(
+                                strings.transcribeSelected(
+                                  selectedRecordings.length,
+                                ),
+                              ),
+                            ),
+                            OutlinedButton.icon(
+                              onPressed:
+                                  selectedRecordings.isEmpty ||
+                                      _isExportingFolder
+                                  ? null
+                                  : () => _exportBatch(
+                                      selectedRecordings,
+                                      strings.selectedFiles,
+                                    ),
+                              icon: const Icon(Icons.file_download_outlined),
+                              label: Text(
+                                strings.exportSelected(
+                                  selectedRecordings.length,
+                                ),
+                              ),
+                            ),
+                            PopupMenuButton<bool>(
+                              enabled:
+                                  _selectedFolder != null &&
+                                  !_isQueueRunning &&
+                                  !_isPreparingQueue &&
+                                  _transcribingPath == null,
+                              onSelected: (recursive) {
+                                final folder = _selectedFolder!;
+                                final recordings = _allRecordings.where((
+                                  recording,
+                                ) {
+                                  final parent = p.dirname(recording.path);
+                                  return recursive
+                                      ? libraryPathWithin(folder, parent)
+                                      : libraryPathKey(folder) ==
+                                            libraryPathKey(parent);
+                                }).toList();
+                                _enqueueBatch(
+                                  recordings,
+                                  recursive
+                                      ? strings.folderRecursiveScope(folder)
+                                      : strings.folderDirectScope(folder),
+                                );
+                              },
+                              itemBuilder: (context) => [
+                                PopupMenuItem(
+                                  value: false,
+                                  child: Text(strings.folderDirect),
+                                ),
+                                PopupMenuItem(
+                                  value: true,
+                                  child: Text(strings.folderRecursive),
+                                ),
+                              ],
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Text(strings.transcribeFolder),
+                              ),
+                            ),
+                            PopupMenuButton<bool>(
+                              enabled:
+                                  _selectedFolder != null &&
+                                  !_isExportingFolder,
+                              onSelected: (recursive) =>
+                                  _exportFolder(_selectedFolder!, recursive),
+                              itemBuilder: (context) => [
+                                PopupMenuItem(
+                                  value: false,
+                                  child: Text(strings.folderDirect),
+                                ),
+                                PopupMenuItem(
+                                  value: true,
+                                  child: Text(strings.folderRecursive),
+                                ),
+                              ],
+                              child: Padding(
+                                padding: const EdgeInsets.all(8),
+                                child: Text(strings.exportFolder),
+                              ),
+                            ),
+                            if (_jobs.isNotEmpty)
+                              TextButton(
+                                onPressed: _showQueue,
+                                child: Wrap(
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(strings.processingQueue),
+                                    Text(
+                                      strings.queueBadge(
+                                        _jobs.where((job) => job.status == TranscriptionJobStatus.completed || job.status == TranscriptionJobStatus.failed).length,
+                                        _jobs.length,
+                                        _jobs.where((job) => job.status == TranscriptionJobStatus.waiting || job.status == TranscriptionJobStatus.running).length,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            if (!_isQueueRunning &&
+                                _jobs.any(
+                                  (job) =>
+                                      job.status ==
+                                          TranscriptionJobStatus.waiting ||
+                                      job.status ==
+                                          TranscriptionJobStatus.running,
+                                ))
+                              TextButton(
+                                onPressed:
+                                    _transcribingPath == null &&
+                                        !_isPreparingQueue
+                                    ? _startQueue
+                                    : null,
+                                child: Text(strings.resumeQueue),
+                              ),
+                            if (_isQueueRunning)
+                              TextButton(
+                                onPressed: _pauseQueue
+                                    ? null
+                                    : _pauseProcessingQueue,
+                                child: Text(
+                                  _pauseQueue
+                                      ? strings.pausingQueue
+                                      : strings.pauseQueue,
+                                ),
+                              ),
+                          ],
+                        ),
                         _SearchField(
                           onChanged: (value) =>
                               setState(() => _searchQuery = value),
@@ -833,12 +1921,34 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                                   onRemove: _removeFromLibrary,
                                   isFolderRecording: (recording) =>
                                       _folderRecordings.any(
-                                        (item) => item.path == recording.path,
+                                        (item) =>
+                                            libraryPathKey(item.path) ==
+                                            libraryPathKey(recording.path),
                                       ),
+                                  selectedFolder: _includeSubfolders
+                                      ? _selectedFolder
+                                      : null,
                                   onTranscribe: _transcribe,
+                                  onPlay: _showPlayer,
+                                  selectedPaths: _selectedPaths,
+                                  onSelectionChanged: (recording, selected) =>
+                                      setState(() {
+                                        final key = libraryPathKey(
+                                          recording.path,
+                                        );
+                                        if (selected) {
+                                          _selectedPaths.add(key);
+                                        } else {
+                                          _selectedPaths.remove(key);
+                                        }
+                                      }),
                                   onShowTranscripts: _showTranscripts,
                                   transcribingPath: _transcribingPath,
+                                  batchBusy:
+                                      _isQueueRunning || _isPreparingQueue,
                                   transcriptionProgress: _transcriptionProgress,
+                                  queueJobs: _jobs,
+                                  queueProgress: _queueProgress,
                                   transcriptPaths: _transcriptPaths,
                                 ),
                         ),
@@ -870,6 +1980,299 @@ class ImportedAudio {
   final String extension;
   final int sizeBytes;
   final DateTime importedAt;
+}
+
+enum _ExportConflictAction { skip, rename, overwrite }
+
+class FolderExportDialog extends StatefulWidget {
+  const FolderExportDialog({
+    super.key,
+    required this.scope,
+    required this.sources,
+    required this.selectedFiles,
+  });
+
+  final String scope;
+  final List<BatchExportSource> sources;
+  final bool selectedFiles;
+
+  @override
+  State<FolderExportDialog> createState() => _FolderExportDialogState();
+}
+
+class _FolderExportDialogState extends State<FolderExportDialog> {
+  TranscriptExportFormat _format = TranscriptExportFormat.json;
+  BatchVersionMode _mode = BatchVersionMode.latest;
+  final Map<String, int> _chosen = {};
+
+  List<FolderExportItem> get _items {
+    final relative = widget.selectedFiles
+        ? selectedExportRelativeParents(
+            widget.sources.map((source) => source.audioPath).toList(),
+          )
+        : <String, String>{};
+    return [
+      for (final source in widget.sources)
+        if (source.versions.isEmpty)
+          FolderExportItem(
+            audioPath: source.audioPath,
+            transcript: null,
+            loadError: source.error,
+          )
+        else
+          for (final transcript
+              in _mode == BatchVersionMode.all
+                  ? source.versions
+                  : [
+                      source.versions[_mode == BatchVersionMode.individual
+                          ? (_chosen[source.audioPath] ?? 0)
+                          : 0],
+                    ])
+            FolderExportItem(
+              audioPath: source.audioPath,
+              transcript: transcript,
+              relativeParent: relative[libraryPathKey(source.audioPath)],
+            ),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final items = _items;
+    final noTranscript = items
+        .where((item) => item.transcript == null && item.loadError == null)
+        .length;
+    final noTiming = items
+        .where(
+          (item) =>
+              item.transcript != null && item.transcript!.segments.isEmpty,
+        )
+        .length;
+    final loadFailures = items.where((item) => item.loadError != null).length;
+    final eligible =
+        items.length -
+        noTranscript -
+        loadFailures -
+        (exportRequiresTiming(_format) ? noTiming : 0);
+    return AlertDialog(
+      title: Text(
+        widget.selectedFiles ? strings.batchExportTitle : strings.exportFolder,
+      ),
+      content: SizedBox(
+        width: 650,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(strings.batchScope(widget.scope, widget.sources.length)),
+              if (widget.selectedFiles) Text(strings.batchExportLayout),
+              DropdownButtonFormField<BatchVersionMode>(
+                initialValue: _mode,
+                decoration: InputDecoration(
+                  labelText: strings.batchVersionMode,
+                ),
+                items: [
+                  DropdownMenuItem(
+                    value: BatchVersionMode.latest,
+                    child: Text(strings.batchVersionLatest),
+                  ),
+                  DropdownMenuItem(
+                    value: BatchVersionMode.all,
+                    child: Text(strings.batchVersionAll),
+                  ),
+                  DropdownMenuItem(
+                    value: BatchVersionMode.individual,
+                    child: Text(strings.batchVersionIndividual),
+                  ),
+                ],
+                onChanged: (value) {
+                  if (value != null) setState(() => _mode = value);
+                },
+              ),
+              if (_mode == BatchVersionMode.individual)
+                for (final source in widget.sources)
+                  if (source.versions.isNotEmpty)
+                    DropdownButtonFormField<int>(
+                      key: ValueKey(source.audioPath),
+                      initialValue: _chosen[source.audioPath] ?? 0,
+                      isExpanded: true,
+                      decoration: InputDecoration(labelText: source.audioPath),
+                      items: [
+                        for (var i = 0; i < source.versions.length; i++)
+                          DropdownMenuItem(
+                            value: i,
+                            child: Text(
+                              'v${source.versions[i].id} — ${source.versions[i].engine} / ${source.versions[i].model} — ${source.versions[i].createdAt}',
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                          ),
+                      ],
+                      onChanged: (value) {
+                        if (value != null) {
+                          setState(() => _chosen[source.audioPath] = value);
+                        }
+                      },
+                    ),
+              DropdownButtonFormField<TranscriptExportFormat>(
+                initialValue: _format,
+                decoration: InputDecoration(labelText: strings.exportFormat),
+                items: [
+                  for (final format in TranscriptExportFormat.values)
+                    DropdownMenuItem(
+                      value: format,
+                      child: Text(format.name.toUpperCase()),
+                    ),
+                ],
+                onChanged: (format) {
+                  if (format != null) setState(() => _format = format);
+                },
+              ),
+              Text(strings.folderExportPreflight(noTranscript, noTiming)),
+              if (loadFailures > 0)
+                Text(strings.batchExportLoadFailures(loadFailures)),
+              for (final item in items.where((item) => item.loadError != null))
+                SelectableText(
+                  '${item.audioPath}: ${strings.folderExportError('${item.loadError}')}',
+                ),
+              if (eligible == 0) Text(strings.folderExportNoEligible),
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(strings.cancel),
+        ),
+        FilledButton(
+          onPressed: eligible == 0
+              ? null
+              : () => Navigator.pop(
+                  context,
+                  BatchExportSelection(format: _format, items: items),
+                ),
+          child: Text(strings.exportChooseLocation),
+        ),
+      ],
+    );
+  }
+}
+
+class TranscriptExportDialog extends StatefulWidget {
+  const TranscriptExportDialog({super.key, required this.hasTiming});
+
+  final bool hasTiming;
+
+  @override
+  State<TranscriptExportDialog> createState() => _TranscriptExportDialogState();
+}
+
+class _TranscriptExportDialogState extends State<TranscriptExportDialog> {
+  TranscriptExportFormat _format = TranscriptExportFormat.json;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return AlertDialog(
+      title: Text(strings.exportTranscript),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          DropdownButtonFormField<TranscriptExportFormat>(
+            initialValue: _format,
+            decoration: InputDecoration(labelText: strings.exportFormat),
+            items: [
+              for (final format in TranscriptExportFormat.values)
+                DropdownMenuItem(
+                  value: format,
+                  enabled: widget.hasTiming || !exportRequiresTiming(format),
+                  child: Text(format.name.toUpperCase()),
+                ),
+            ],
+            onChanged: (format) {
+              if (format != null) setState(() => _format = format);
+            },
+          ),
+          if (!widget.hasTiming) ...[
+            const SizedBox(height: 12),
+            Text(strings.exportTimingRequired),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(strings.cancel),
+        ),
+        FilledButton(
+          onPressed: () => Navigator.pop(context, _format),
+          child: Text(strings.exportChooseLocation),
+        ),
+      ],
+    );
+  }
+}
+
+String _segmentTime(int milliseconds) {
+  final duration = Duration(milliseconds: milliseconds);
+  final hours = duration.inHours.toString().padLeft(2, '0');
+  final minutes = (duration.inMinutes % 60).toString().padLeft(2, '0');
+  final seconds = (duration.inSeconds % 60).toString().padLeft(2, '0');
+  final millis = (milliseconds % 1000).toString().padLeft(3, '0');
+  return '$hours:$minutes:$seconds.$millis';
+}
+
+class _TranscriptContent extends StatelessWidget {
+  const _TranscriptContent({required this.text, required this.segments});
+
+  final String text;
+  final List<TranscriptSegment> segments;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (segments.isEmpty) ...[
+          Text(
+            strings.noTranscriptTiming,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          const SizedBox(height: 8),
+          SelectableText(text),
+        ] else ...[
+          Text(
+            strings.segmentTimingNote,
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            title: Text(strings.fullTranscript),
+            children: [SelectableText(text)],
+          ),
+          const SizedBox(height: 8),
+          for (final segment in segments)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    '${_segmentTime(segment.startMs)} – ${_segmentTime(segment.endMs)}',
+                    style: Theme.of(context).textTheme.labelSmall,
+                  ),
+                  SelectableText(segment.text.trim()),
+                ],
+              ),
+            ),
+        ],
+      ],
+    );
+  }
 }
 
 String transcriptLanguageLabel(
@@ -1023,10 +2426,13 @@ class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
     return AlertDialog(
-      title: Text(
-        widget.recordingName ?? strings.transcribe,
-        maxLines: 2,
-        overflow: TextOverflow.ellipsis,
+      title: Tooltip(
+        message: widget.recordingName ?? strings.transcribe,
+        child: Text(
+          widget.recordingName ?? strings.transcribe,
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
       content: SizedBox(
         width: 400,
@@ -1129,11 +2535,53 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   late Locale _locale = widget.locale;
   RuntimeOverrides _overrides = const RuntimeOverrides();
   Object? _runtimeError;
+  TranscriptionSettings _transcriptionSettings = const TranscriptionSettings();
+  Object? _transcriptionSettingsError;
+  bool _settingsReady = false;
+  bool _settingsSaving = false;
 
   @override
   void initState() {
     super.initState();
     _loadOverrides();
+    _loadTranscriptionSettings();
+  }
+
+  Future<void> _loadTranscriptionSettings() async {
+    final directory = widget.settingsDirectory;
+    if (directory == null) return;
+    try {
+      final settings = await TranscriptionSettingsStore(directory).load();
+      if (mounted) {
+        setState(() {
+          _transcriptionSettings = settings;
+          _settingsReady = true;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _transcriptionSettingsError = error);
+    }
+  }
+
+  Future<void> _saveTranscriptionSettings(
+    TranscriptionSettings settings,
+  ) async {
+    final directory = widget.settingsDirectory;
+    if (directory == null) return;
+    setState(() => _settingsSaving = true);
+    try {
+      await TranscriptionSettingsStore(directory).save(settings);
+      if (mounted) {
+        setState(() {
+          _transcriptionSettings = settings;
+          _transcriptionSettingsError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _transcriptionSettingsError = error);
+    } finally {
+      if (mounted) setState(() => _settingsSaving = false);
+    }
   }
 
   Future<void> _loadOverrides() async {
@@ -1215,96 +2663,182 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
-    return Theme(
-      data: _appTheme(
-        _themeMode == ThemeMode.dark ? Brightness.dark : Brightness.light,
-      ),
-      child: AlertDialog(
-        title: Text(strings.settings),
-        content: SizedBox(
-          width: 360,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Builder(
-                  builder: (context) => Text(
-                    strings.appearance,
+    return PopScope(
+      canPop: !_settingsSaving,
+      child: Theme(
+        data: _appTheme(
+          _themeMode == ThemeMode.dark ? Brightness.dark : Brightness.light,
+        ),
+        child: AlertDialog(
+          title: Text(strings.settings),
+          content: SizedBox(
+            width: 360,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Builder(
+                    builder: (context) => Text(
+                      strings.appearance,
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<ThemeMode>(
+                    initialValue: _themeMode,
+                    decoration: InputDecoration(labelText: strings.theme),
+                    items: [
+                      DropdownMenuItem(
+                        value: ThemeMode.light,
+                        child: Text(strings.light),
+                      ),
+                      DropdownMenuItem(
+                        value: ThemeMode.dark,
+                        child: Text(strings.dark),
+                      ),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() => _themeMode = value);
+                      widget.onThemeChanged(value);
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<Locale>(
+                    initialValue: _locale,
+                    decoration: InputDecoration(labelText: strings.language),
+                    items: [
+                      for (final locale in AppLocalizations.supportedLocales)
+                        DropdownMenuItem(
+                          value: locale,
+                          child: Text(
+                            lookupAppLocalizations(locale).languageName,
+                          ),
+                        ),
+                    ],
+                    onChanged: (value) {
+                      if (value == null) return;
+                      setState(() => _locale = value);
+                      widget.onLocaleChanged(value);
+                    },
+                  ),
+                  const SizedBox(height: 20),
+                  Text(
+                    strings.transcriptionPerformance,
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<ThemeMode>(
-                  initialValue: _themeMode,
-                  decoration: InputDecoration(labelText: strings.theme),
-                  items: [
-                    DropdownMenuItem(
-                      value: ThemeMode.light,
-                      child: Text(strings.light),
-                    ),
-                    DropdownMenuItem(
-                      value: ThemeMode.dark,
-                      child: Text(strings.dark),
-                    ),
-                  ],
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setState(() => _themeMode = value);
-                    widget.onThemeChanged(value);
-                  },
-                ),
-                const SizedBox(height: 16),
-                DropdownButtonFormField<Locale>(
-                  initialValue: _locale,
-                  decoration: InputDecoration(labelText: strings.language),
-                  items: [
-                    for (final locale in AppLocalizations.supportedLocales)
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    key: ValueKey(_transcriptionSettings.threads),
+                    initialValue: _transcriptionSettings.threads ?? 0,
+                    isExpanded: true,
+                    decoration: InputDecoration(labelText: strings.cpuThreads),
+                    items: [
                       DropdownMenuItem(
-                        value: locale,
+                        value: 0,
                         child: Text(
-                          lookupAppLocalizations(locale).languageName,
+                          strings.automaticThreads(
+                            const TranscriptionSettings().threadBudget(
+                              Platform.numberOfProcessors,
+                            ),
+                          ),
+                          overflow: TextOverflow.ellipsis,
                         ),
                       ),
-                  ],
-                  onChanged: (value) {
-                    if (value == null) return;
-                    setState(() => _locale = value);
-                    widget.onLocaleChanged(value);
-                  },
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  strings.runtimeSettings,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                _runtimeSetting(
-                  strings.whisperExecutable,
-                  _overrides.whisper,
-                  true,
-                ),
-                _runtimeSetting(
-                  strings.ffmpegExecutable,
-                  _overrides.ffmpeg,
-                  false,
-                ),
-                if (_runtimeError != null)
-                  Text(
-                    strings.modelSetupFailed('$_runtimeError'),
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
+                      for (var i = 1; i <= Platform.numberOfProcessors; i++)
+                        DropdownMenuItem(value: i, child: Text('$i')),
+                      if ((_transcriptionSettings.threads ?? 0) >
+                          Platform.numberOfProcessors)
+                        DropdownMenuItem(
+                          value: _transcriptionSettings.threads!,
+                          child: Text('${_transcriptionSettings.threads}'),
+                        ),
+                    ],
+                    onChanged: !_settingsReady || _settingsSaving
+                        ? null
+                        : (value) {
+                            if (value == null) return;
+                            _saveTranscriptionSettings(
+                              TranscriptionSettings(
+                                threads: value == 0 ? null : value,
+                                parallelFiles:
+                                    _transcriptionSettings.parallelFiles,
+                              ),
+                            );
+                          },
                   ),
-              ],
+                  const SizedBox(height: 12),
+                  DropdownButtonFormField<int>(
+                    key: ValueKey(_transcriptionSettings.parallelFiles),
+                    initialValue: _transcriptionSettings.parallelFiles,
+                    isExpanded: true,
+                    decoration: InputDecoration(
+                      labelText: strings.parallelFiles,
+                    ),
+                    items: [
+                      for (
+                        var i = 1;
+                        i <= TranscriptionSettings.maxParallelFiles;
+                        i++
+                      )
+                        DropdownMenuItem(value: i, child: Text('$i')),
+                    ],
+                    onChanged: !_settingsReady || _settingsSaving
+                        ? null
+                        : (value) {
+                            if (value == null) return;
+                            _saveTranscriptionSettings(
+                              TranscriptionSettings(
+                                threads: _transcriptionSettings.threads,
+                                parallelFiles: value,
+                              ),
+                            );
+                          },
+                  ),
+                  Text(strings.parallelFilesNote),
+                  if (_transcriptionSettingsError != null)
+                    Text(
+                      strings.transcriptionSettingsFailed(
+                        '$_transcriptionSettingsError',
+                      ),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  const SizedBox(height: 20),
+                  Text(
+                    strings.runtimeSettings,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  _runtimeSetting(
+                    strings.whisperExecutable,
+                    _overrides.whisper,
+                    true,
+                  ),
+                  _runtimeSetting(
+                    strings.ffmpegExecutable,
+                    _overrides.ffmpeg,
+                    false,
+                  ),
+                  if (_runtimeError != null)
+                    Text(
+                      strings.modelSetupFailed('$_runtimeError'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
+          actions: [
+            TextButton(
+              onPressed: _settingsSaving ? null : () => Navigator.pop(context),
+              child: Text(strings.close),
+            ),
+          ],
         ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(strings.close),
-          ),
-        ],
       ),
     );
   }
@@ -1312,12 +2846,24 @@ class _SettingsDialogState extends State<_SettingsDialog> {
 
 class _LibrarySidebar extends StatelessWidget {
   const _LibrarySidebar({
+    required this.width,
     required this.folders,
+    required this.addedFolders,
+    required this.selectedFolder,
+    required this.expandedFolders,
+    required this.onSelectFolder,
+    required this.onToggleFolder,
     required this.onRemoveFolder,
     required this.onSettings,
   });
 
+  final double width;
   final List<String> folders;
+  final List<String> addedFolders;
+  final String? selectedFolder;
+  final Set<String> expandedFolders;
+  final ValueChanged<String?> onSelectFolder;
+  final ValueChanged<String> onToggleFolder;
   final ValueChanged<String> onRemoveFolder;
   final VoidCallback onSettings;
 
@@ -1327,7 +2873,7 @@ class _LibrarySidebar extends StatelessWidget {
     final strings = AppLocalizations.of(context)!;
 
     return Container(
-      width: 236,
+      width: width,
       decoration: BoxDecoration(
         color: colors.surface,
         border: Border(right: BorderSide(color: colors.outlineVariant)),
@@ -1367,7 +2913,8 @@ class _LibrarySidebar extends StatelessWidget {
           _SidebarItem(
             icon: Icons.library_music_outlined,
             label: strings.audioLibrary,
-            selected: true,
+            selected: selectedFolder == null,
+            onTap: () => onSelectFolder(null),
           ),
           const SizedBox(height: 20),
           Text(
@@ -1376,26 +2923,16 @@ class _LibrarySidebar extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           Expanded(
-            child: ListView.builder(
-              itemCount: folders.length,
-              itemBuilder: (context, index) => Row(
-                children: [
-                  Expanded(
-                    child: Tooltip(
-                      message: folders[index],
-                      child: Text(
-                        folders[index],
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    ),
-                  ),
-                  IconButton(
-                    tooltip: strings.removeFolder,
-                    onPressed: () => onRemoveFolder(folders[index]),
-                    icon: const Icon(Icons.close, size: 16),
-                  ),
-                ],
+            child: Material(
+              color: colors.surface,
+              child: _FolderTree(
+                folders: folders,
+                addedFolders: addedFolders,
+                selectedFolder: selectedFolder,
+                expandedFolders: expandedFolders,
+                onSelectFolder: onSelectFolder,
+                onToggleFolder: onToggleFolder,
+                onRemoveFolder: onRemoveFolder,
               ),
             ),
           ),
@@ -1442,50 +2979,166 @@ class _SidebarItem extends StatelessWidget {
     required this.icon,
     required this.label,
     this.selected = false,
+    this.onTap,
   });
 
   final IconData icon;
   final String label;
   final bool selected;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
 
-    return Container(
-      height: 42,
-      decoration: BoxDecoration(
-        color: selected ? colors.secondaryContainer : colors.surface,
-        borderRadius: BorderRadius.circular(7),
-      ),
-      padding: const EdgeInsets.symmetric(horizontal: 11),
-      child: Row(
-        children: [
-          Icon(
-            icon,
-            size: 18,
-            color: selected
-                ? colors.onSecondaryContainer
-                : colors.onSurfaceVariant,
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Text(
-              label,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: 13,
-                fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
-                color: selected
-                    ? colors.onSecondaryContainer
-                    : colors.onSurface,
+    return InkWell(
+      onTap: onTap,
+      child: Container(
+        height: 42,
+        decoration: BoxDecoration(
+          color: selected ? colors.secondaryContainer : colors.surface,
+          borderRadius: BorderRadius.circular(7),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: 11),
+        child: Row(
+          children: [
+            Icon(
+              icon,
+              size: 18,
+              color: selected
+                  ? colors.onSecondaryContainer
+                  : colors.onSurfaceVariant,
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 13,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected
+                      ? colors.onSecondaryContainer
+                      : colors.onSurface,
+                ),
               ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
+  }
+}
+
+class _FolderTree extends StatelessWidget {
+  const _FolderTree({
+    required this.folders,
+    required this.addedFolders,
+    required this.selectedFolder,
+    required this.expandedFolders,
+    required this.onSelectFolder,
+    required this.onToggleFolder,
+    required this.onRemoveFolder,
+  });
+
+  final List<String> folders;
+  final List<String> addedFolders;
+  final String? selectedFolder;
+  final Set<String> expandedFolders;
+  final ValueChanged<String?> onSelectFolder;
+  final ValueChanged<String> onToggleFolder;
+  final ValueChanged<String> onRemoveFolder;
+
+  @override
+  Widget build(BuildContext context) {
+    final byKey = {
+      for (final folder in folders) libraryPathKey(folder): folder,
+    };
+    final children = <String, List<String>>{};
+    final roots = <String>[];
+    for (final folder in byKey.values) {
+      final parentKey = libraryPathKey(p.dirname(folder));
+      if (parentKey != libraryPathKey(folder) && byKey.containsKey(parentKey)) {
+        children.putIfAbsent(parentKey, () => []).add(folder);
+      } else {
+        roots.add(folder);
+      }
+    }
+    int compare(String a, String b) =>
+        a.toLowerCase().compareTo(b.toLowerCase());
+    roots.sort(compare);
+    for (final list in children.values) {
+      list.sort(compare);
+    }
+    final rows = <Widget>[];
+    void addRows(String folder, int depth) {
+      final key = libraryPathKey(folder);
+      final subfolders = children[key] ?? [];
+      final expanded = expandedFolders.contains(key);
+      final added = addedFolders.where((item) => libraryPathKey(item) == key);
+      rows.add(
+        Padding(
+          padding: EdgeInsets.only(left: depth * 12.0),
+          child: Row(
+            children: [
+              SizedBox(
+                width: 32,
+                child: subfolders.isEmpty
+                    ? const SizedBox()
+                    : IconButton(
+                        tooltip: expanded
+                            ? MaterialLocalizations.of(context)
+                                  .collapsedIconTapHint
+                            : MaterialLocalizations.of(context)
+                                  .expandedIconTapHint,
+                        onPressed: () => onToggleFolder(folder),
+                        icon: Icon(
+                          expanded ? Icons.expand_more : Icons.chevron_right,
+                          size: 18,
+                        ),
+                        padding: EdgeInsets.zero,
+                      ),
+              ),
+              Expanded(
+                child: Tooltip(
+                  message: folder,
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    dense: true,
+                    selected:
+                        selectedFolder != null &&
+                        libraryPathKey(selectedFolder!) == key,
+                    title: Text(
+                      p.basename(folder).isEmpty ? folder : p.basename(folder),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    onTap: () => onSelectFolder(folder),
+                  ),
+                ),
+              ),
+              if (added.isNotEmpty)
+                IconButton(
+                  tooltip: AppLocalizations.of(context)!.removeFolder,
+                  onPressed: () => onRemoveFolder(added.first),
+                  icon: const Icon(Icons.close, size: 16),
+                ),
+            ],
+          ),
+        ),
+      );
+      if (expanded) {
+        for (final child in subfolders) {
+          addRows(child, depth + 1);
+        }
+      }
+    }
+
+    for (final root in roots) {
+      addRows(root, 0);
+    }
+    return ListView(children: rows);
   }
 }
 
@@ -1576,22 +3229,38 @@ class _TopBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: onAddFolder,
-              icon: const Icon(Icons.create_new_folder_outlined, size: 18),
-              label: Text(strings.addFolder),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: isImporting ? null : onImport,
-              icon: isImporting
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.file_upload_outlined, size: 18),
-              label: Text(
-                isImporting ? strings.importing : strings.importAudio,
+            PopupMenuButton<bool>(
+              enabled: !isImporting,
+              onSelected: (folder) => folder ? onAddFolder() : onImport(),
+              itemBuilder: (context) => [
+                PopupMenuItem(value: false, child: Text(strings.importAudio)),
+                PopupMenuItem(value: true, child: Text(strings.addFolder)),
+              ],
+              child: Semantics(
+                button: true,
+                enabled: !isImporting,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 20,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: isImporting
+                        ? colors.onSurface.withValues(alpha: 0.12)
+                        : colors.primary,
+                    borderRadius: BorderRadius.circular(20),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.add, size: 18, color: colors.onPrimary),
+                      const SizedBox(width: 8),
+                      Text(
+                        isImporting ? strings.importing : strings.add,
+                        style: TextStyle(color: colors.onPrimary),
+                      ),
+                    ],
+                  ),
+                ),
               ),
             ),
             const SizedBox(width: 8),
@@ -1813,36 +3482,41 @@ class _EmptyLibrary extends StatelessWidget {
     return Center(
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 430),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Container(
-              width: 58,
-              height: 58,
-              decoration: BoxDecoration(
-                color: colors.secondaryContainer,
-                borderRadius: BorderRadius.circular(14),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Container(
+                width: 58,
+                height: 58,
+                decoration: BoxDecoration(
+                  color: colors.secondaryContainer,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: Icon(Icons.graphic_eq, size: 30, color: colors.primary),
               ),
-              child: Icon(Icons.graphic_eq, size: 30, color: colors.primary),
-            ),
-            const SizedBox(height: 18),
-            Text(
-              strings.noRecordings,
-              style: const TextStyle(fontSize: 19, fontWeight: FontWeight.w600),
-            ),
-            const SizedBox(height: 7),
-            Text(
-              strings.emptyLibraryMessage,
-              textAlign: TextAlign.center,
-              style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
-            ),
-            const SizedBox(height: 18),
-            OutlinedButton.icon(
-              onPressed: onImport,
-              icon: const Icon(Icons.add, size: 18),
-              label: Text(strings.chooseAudioFiles),
-            ),
-          ],
+              const SizedBox(height: 18),
+              Text(
+                strings.noRecordings,
+                style: const TextStyle(
+                  fontSize: 19,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: 7),
+              Text(
+                strings.emptyLibraryMessage,
+                textAlign: TextAlign.center,
+                style: TextStyle(fontSize: 13, color: colors.onSurfaceVariant),
+              ),
+              const SizedBox(height: 18),
+              OutlinedButton.icon(
+                onPressed: onImport,
+                icon: const Icon(Icons.add, size: 18),
+                label: Text(strings.chooseAudioFiles),
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -1854,20 +3528,34 @@ class _RecordingList extends StatelessWidget {
     required this.recordings,
     required this.onRemove,
     required this.isFolderRecording,
+    required this.selectedFolder,
     required this.onTranscribe,
+    required this.onPlay,
+    required this.selectedPaths,
+    required this.onSelectionChanged,
     required this.onShowTranscripts,
     required this.transcribingPath,
     required this.transcriptionProgress,
+    required this.queueJobs,
+    required this.queueProgress,
+    required this.batchBusy,
     required this.transcriptPaths,
   });
 
   final List<ImportedAudio> recordings;
   final ValueChanged<ImportedAudio> onRemove;
   final bool Function(ImportedAudio) isFolderRecording;
+  final String? selectedFolder;
   final ValueChanged<ImportedAudio> onTranscribe;
+  final ValueChanged<ImportedAudio> onPlay;
+  final Set<String> selectedPaths;
+  final void Function(ImportedAudio, bool) onSelectionChanged;
   final ValueChanged<ImportedAudio> onShowTranscripts;
   final String? transcribingPath;
   final double? transcriptionProgress;
+  final List<TranscriptionJob> queueJobs;
+  final ValueNotifier<Map<int, double?>> queueProgress;
+  final bool batchBusy;
   final Set<String> transcriptPaths;
 
   @override
@@ -1880,19 +3568,52 @@ class _RecordingList extends StatelessWidget {
           child: ListView.separated(
             itemCount: recordings.length,
             separatorBuilder: (context, index) => const Divider(height: 1),
-            itemBuilder: (context, index) => _RecordingRow(
-              recording: recordings[index],
-              onRemove: isFolderRecording(recordings[index])
-                  ? null
-                  : () => onRemove(recordings[index]),
-              onTranscribe: transcribingPath == null
-                  ? () => onTranscribe(recordings[index])
-                  : null,
-              onShowTranscripts: () => onShowTranscripts(recordings[index]),
-              isTranscribing: transcribingPath == recordings[index].path,
-              progress: transcriptionProgress,
-              hasTranscript: transcriptPaths.contains(recordings[index].path),
-            ),
+            itemBuilder: (context, index) =>
+                ValueListenableBuilder<Map<int, double?>>(
+                  valueListenable: queueProgress,
+                  builder: (context, progressByJob, _) {
+                    final recording = recordings[index];
+                    final active = queueJobs.where(
+                      (job) =>
+                          job.status == TranscriptionJobStatus.running &&
+                          libraryPathKey(job.audioPath) ==
+                              libraryPathKey(recording.path),
+                    );
+                    final queueJob = active.isEmpty ? null : active.first;
+                    return _RecordingRow(
+                      recording: recordings[index],
+                      selected: selectedPaths.contains(
+                        libraryPathKey(recordings[index].path),
+                      ),
+                      onSelectionChanged: (selected) =>
+                          onSelectionChanged(recordings[index], selected),
+                      relativeFolder: selectedFolder == null
+                          ? null
+                          : p.relative(
+                              p.dirname(recordings[index].path),
+                              from: selectedFolder,
+                            ),
+                      onRemove: isFolderRecording(recordings[index])
+                          ? null
+                          : () => onRemove(recordings[index]),
+                      onTranscribe: transcribingPath == null && !batchBusy
+                          ? () => onTranscribe(recordings[index])
+                          : null,
+                      onPlay: () => onPlay(recordings[index]),
+                      onShowTranscripts: () =>
+                          onShowTranscripts(recordings[index]),
+                      isTranscribing:
+                          transcribingPath == recordings[index].path ||
+                          queueJob != null,
+                      progress: queueJob == null
+                          ? transcriptionProgress
+                          : progressByJob[queueJob.id],
+                      hasTranscript: transcriptPaths.contains(
+                        recordings[index].path,
+                      ),
+                    );
+                  },
+                ),
           ),
         ),
       ],
@@ -1915,6 +3636,8 @@ class _RecordingListHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(14, 0, 10, 10),
       child: Row(
         children: [
+          const SizedBox(width: 42),
+          const SizedBox(width: 42),
           Expanded(flex: 5, child: Text(strings.name, style: style)),
           Expanded(flex: 2, child: Text(strings.format, style: style)),
           Expanded(flex: 2, child: Text(strings.size, style: style)),
@@ -1931,8 +3654,12 @@ class _RecordingListHeader extends StatelessWidget {
 class _RecordingRow extends StatelessWidget {
   const _RecordingRow({
     required this.recording,
+    required this.selected,
+    required this.onSelectionChanged,
+    required this.relativeFolder,
     required this.onRemove,
     required this.onTranscribe,
+    required this.onPlay,
     required this.onShowTranscripts,
     required this.isTranscribing,
     required this.progress,
@@ -1940,8 +3667,12 @@ class _RecordingRow extends StatelessWidget {
   });
 
   final ImportedAudio recording;
+  final bool selected;
+  final ValueChanged<bool> onSelectionChanged;
+  final String? relativeFolder;
   final VoidCallback? onRemove;
   final VoidCallback? onTranscribe;
+  final VoidCallback onPlay;
   final VoidCallback onShowTranscripts;
   final bool isTranscribing;
   final double? progress;
@@ -1954,6 +3685,11 @@ class _RecordingRow extends StatelessWidget {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       child: Row(
         children: [
+          Checkbox(
+            value: selected,
+            onChanged: (value) => onSelectionChanged(value ?? false),
+            semanticLabel: strings.selectRecording(recording.name),
+          ),
           SizedBox(
             width: 38,
             child: Icon(
@@ -1966,14 +3702,26 @@ class _RecordingRow extends StatelessWidget {
             flex: 5,
             child: Tooltip(
               message: recording.path,
-              child: Text(
-                recording.name,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: const TextStyle(
-                  fontSize: 13,
-                  fontWeight: FontWeight.w500,
-                ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    recording.name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (relativeFolder != null && relativeFolder != '.')
+                    Text(
+                      relativeFolder!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
               ),
             ),
           ),
@@ -1996,6 +3744,15 @@ class _RecordingRow extends StatelessWidget {
             child: Text(
               _formatDate(context, recording.importedAt),
               style: const TextStyle(fontSize: 12),
+            ),
+          ),
+          SizedBox(
+            width: 42,
+            child: IconButton(
+              tooltip: strings.playAudio,
+              onPressed: onPlay,
+              icon: const Icon(Icons.play_circle_outline, size: 20),
+              visualDensity: VisualDensity.compact,
             ),
           ),
           SizedBox(

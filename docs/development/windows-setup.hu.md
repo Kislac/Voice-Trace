@@ -120,6 +120,8 @@ flutter devices
 
 A Windows buildhez a Flutter és a `Visual Studio - develop Windows apps` résznél ne legyen hiba. A Windows desktop eszköznek meg kell jelennie a `flutter devices` listájában. Az app mappájában ellenőrizd a függőségek feloldását is `flutter pub get` paranccsal. Az Android SDK-ra és Xcode-ra vonatkozó figyelmeztetések ezen a Windows-only setup lépésen kívül esnek.
 
+A Windows audio plugin az első build során egy előre fordított libmpv csomagot tölt le, ezért tiszta környezetben a buildhez internetkapcsolat szükséges; a plugin a letöltést MD5-tel ellenőrzi. Az eredményül kapott libmpv és függőségei terjesztési licencfeltételeit kiadás előtt külön ellenőrizni kell. A hullámforma elkészítéséhez az alkalmazásban beállított vagy a kezelt offline eszközökkel telepített FFmpeg szükséges; a lejátszás ettől független.
+
 Vállalati proxy mögött a Flutter tesztfuttató helyi WebSocket-kapcsolata HTTP 403-at
 kaphat, ha a `NO_PROXY` nem tartalmazza pontosan a `127.0.0.1` címet. A VS Code
 `Voice Trace: Test` task ezt a kivételt az `::1` címmel együtt hozzáadja a

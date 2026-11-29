@@ -503,6 +503,126 @@ Ez csak felületi elképzelés, nem végleges dizájn:
 A PC-s felület ne csak a mobilfelület nagyított változata legyen; legyen
 kényelmes hangarchívum- és átiratkezelő munkaállomás.
 
+### Fájl- és mappakezelés, kötegelt átírás és export
+
+**Állapot:** 2026-11-22-én egyeztetett követelmények; a megvalósítás
+és a technikai részletek ellenőrzése még hátravan. A jelenlegi fejlesztési
+cél a Windows; a közös működés ne zárja ki a későbbi platformokat.
+
+#### Könyvtár és kijelölés
+
+-   Egy közös **Hozzáadás** műveletből külön választható legyen egy
+    vagy több hangfájl, illetve egy mappa. A forrásfájlok az eredeti
+    helyükön maradnak; eltávolításuk a könyvtárból nem törli őket.
+-   A hozzáadott mappák és az egyedileg hozzáadott fájlok hivatkozásai
+    alkalmazás-újraindítás után is maradjanak meg. Egyedi fájlnál a
+    szülőmappa jelenjen meg a fában, de a többi fájl ettől még ne
+    kerüljön a könyvtárba. A teljes mappa külön is hozzáadható.
+-   Bal oldalon kibontható mappafa, középen a kiválasztott mappa
+    hangfájljai jelenjenek meg. A mappafa sávja húzással átméretezhető
+    legyen. A hozzáadott teljes mappa almappái is felfedezhetők legyenek.
+-   Jelölőnégyzettel lehessen választani a közvetlen fájlok és az
+    almappák fájljait is tartalmazó lista között. Rekurzív nézetben a
+    relatív mappa is látszódjon. A megjelenítés hatóköre ne változtassa
+    meg észrevétlenül egy átírási vagy exportművelet hatókörét.
+-   Egy vagy több fájl legyen kijelölhető. Mappán indított átírásnál
+    és exportnál külön választható legyen a közvetlen vagy a teljes
+    almappafára kiterjedő hatókör; a művelet előtti összesítés mutassa
+    a kiválasztott hatókört és fájlszámot.
+-   Átfedő mappák és egyedi hozzáadások esetén ugyanaz a fájl ne
+    jelenjen meg kétszer ugyanabban a listában, és ugyanabban a
+    kötegben se kerüljön kétszer feldolgozásra. Az elérhetetlen
+    mappákat, fájlokat és hozzáférési hibákat jelezni kell. A bejárás
+    ne kerüljön ciklusba, és nagy mappafáknál se blokkolja a felületet.
+
+#### Kötegelt átírás
+
+-   A kijelölt fájlok vagy a kiválasztott mappahatókör átírása egy
+    művelettel indítható legyen. A modell és a beszéd nyelve egyszer
+    választható a kötegre; alapértelmezésben a fájlok sorban
+    dolgozódjanak fel, a felhasználó pedig párhuzamos feldolgozást is
+    beállíthasson.
+-   Az állapot és a haladás fájlonként követhető legyen; egy fájl hibája
+    ne állítsa le a többi feladatot. A sikerek és hibák legyenek
+    egyértelműen láthatók. A főnézet és a feldolgozási sor mutassa a
+    feldolgozott és az összes feladat számát a teljes megőrzött sorra;
+    a sikeres, sikertelen, futó és várakozó feladatok külön is
+    követhetők legyenek. A feldolgozott szám a sikeres és sikertelen
+    feladatokat egyaránt tartalmazza.
+-   A beállításokban legyen automatikus vagy kézi CPU-szálkeret, valamint
+    külön állítható egyidejű fájlszám. Automatikus módban a logikai
+    processzorok száma alapján egy szál lehetőleg szabadon marad;
+    alapértelmezésben egy fájl fusson. A párhuzamos folyamatok osztozzanak
+    a szálkereten, számuk ne haladja meg azt, és a nagyobb memóriaigényre
+    figyelmeztetni kell. Az új beállítás a következő futásra érvényes.
+-   Szüneteltetéskor a már futó fájlok befejeződhetnek, de új fájl ne
+    induljon. A futó és várakozó feladatok modelljei feldolgozás közben
+    ne legyenek törölhetők vagy felülírhatók.
+-   A feldolgozási sor külön listája a várakozó és futó, illetve a
+    korábbi sikeres és sikertelen feladatokat különítse el. A sor ebből
+    az ablakból is folytatható legyen. Az egyes nem futó feladatok
+    eltávolíthatók, a sikertelenek ismét várakozóvá tehetők legyenek;
+    a feladat eltávolítása az eredeti hangot és az átiratokat nem törli.
+-   Minden új átírás külön átiratverziót hozzon létre akkor is, ha a
+    hangnak már van átirata. A korábbi verziók és az eredeti hang
+    maradjanak meg.
+-   A sor, a feladatok és állapotaik újraindítás után is maradjanak
+    meg; a folytatásról a felhasználó döntsön, az ne induljon magától.
+    A megszakadt aktív fájl folytatáskor az elejétől induljon, de a már
+    sikeresen mentett feladatok ne készüljenek el ismét. Időközben
+    eltűnt vagy hozzáférhetetlen forrásnál az adott feladat hibája
+    legyen látható.
+
+#### Lejátszás és időzített átirat
+
+-   A kiválasztott hanghoz tartozzon lejátszó, idővonal, hullámforma és
+    átiratverzió-választó. Lehessen lejátszani, szüneteltetni és az
+    idővonalon ugrani. A hullámforma készítése hosszú hangnál se
+    blokkolja a felületet; hibája látható legyen, és ne rejtse el az
+    egyébként használható lejátszót.
+-   Valóban időzített átirat esetén a lejátszott szegmens legyen
+    kiemelhető, és a szövegre kattintva lehessen a megfelelő pontra
+    ugrani. A pontosságot az adott motor és az esetleges illesztés
+    képességei határozzák meg. A meglévő mondatszintű követelmény
+    teljesülését külön igazolni kell: a motor szegmense nem feltétlenül
+    mondat.
+-   A régi, időzítés nélküli átiratok olvashatók és exportálhatók
+    maradjanak; nem szabad hozzájuk kitalált időbélyeget rendelni.
+    Időzítésükhöz újrafeldolgozás vagy külön illesztés szükséges.
+    A jelenlegi Whisper-megvalósítás az új átírásokhoz
+    szegmensidőzítést is ment; a korábbi, csak szöveges verziók nem
+    kapnak visszamenőleg időbélyeget.
+
+#### Átiratok exportja
+
+-   Egy átirat, kijelölt fájlok vagy egy mappa átiratai exportálhatók
+    legyenek; mappánál a közvetlen és a rekurzív hatókör is választható.
+    Tömeges exportban a relatív almappaszerkezet maradjon meg.
+-   Támogatandó formátum a gépi feldolgozásra alkalmas, dokumentált,
+    verziózott sémájú JSON, továbbá TXT, SRT és VTT. A JSON őrizze meg
+    a rendelkezésre álló szöveget, szegmenseket, időzítést,
+    beszélőazonosítókat és átirat-metaadatokat; a hiányzó adatot ne
+    találja ki. A teljes helyi gépi útvonal alapértelmezésben ne
+    kerüljön az exportba. SRT/VTT csak ténylegesen időzített átiratból
+    készülhet; a beszélők jelölése a formátum és a rendelkezésre álló
+    adatok függvénye.
+-   Alapértelmezésben a legfrissebb átiratverzió exportálódjon, de
+    választható legyen minden verzió, illetve fájlonként más verzió is.
+    A fájl- és verziónevek ne okozzanak észrevétlen adatvesztést.
+-   Létező célfájlnál a felhasználó választhasson kihagyás,
+    átnevezés vagy kifejezett felülírás között. Az export előzetesen
+    jelezze az időzítés hiánya miatt nem exportálható átiratok számát;
+    az eredményösszesítés fájlonként jelezze a kihagyásokat és hibákat.
+    Ha semmi nem exportálható, ne jelenjen meg sikeres exportként; az
+    alkalmazás magyarázza el az okot, és ajánlja fel a TXT/JSON-t.
+-   Az eredeti hangok exportja nem következik az átiratok exportjából;
+    a hang és átirat együttes exportjának részletei továbbra is nyitottak.
+
+A felület új elemeire is vonatkoznak a témázási, lokalizációs és
+akadálymentes használati elvek. A konkrét JSON-séma, fájlelnevezés,
+azonosságkezelés, időzítési és illesztési megoldás, valamint a
+lejátszó és hullámforma technológiája még tervezendő és ellenőrzendő.
+
 ### Diktálás -- későbbi PC-s funkció
 
 -   Billentyűkombinációval lehessen diktálást indítani, és a
@@ -560,7 +680,6 @@ nem tartozik meghatározott fejlesztési ütem.
 -   További billentyűparancsok a diktáláson kívül.
 -   Külső mikrofon kiválasztása.
 -   Több felvétel együttes keresése és szűrése.
--   Kötegelt exportálás.
 
 ## 11. AI-funkciók
 
@@ -706,7 +825,8 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 
 ### Keresés és rendszerezés
 
--   Mappák, címkék, kedvencek.
+-   A fenti fájlrendszeri mappakezelésen túli rendszerezés, címkék és
+    kedvencek.
 -   Metaadatok és jegyzetek.
 -   Keresés az átiratok mellett összefoglalókban is.
 -   Szűrés dátum, nyelv, modell, beszélő és címke alapján.
@@ -728,10 +848,11 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 
 ### Export
 
--   TXT, PDF, SRT, VTT, JSON vagy más formátumok.
+-   A jóváhagyott TXT, SRT, VTT és JSON mellett PDF vagy más formátumok.
 -   Eredeti hang és átirat együttes exportja.
--   Időbélyegek és beszélőjelölések exportálása.
--   Tömeges export.
+-   A JSON pontos sémája és kompatibilitási szabályai, az
+    exportfájlok elnevezése és a beszélőjelölések formátumspecifikus
+    részletei.
 
 ### Open-source projekt
 
