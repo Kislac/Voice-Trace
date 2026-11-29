@@ -4,9 +4,103 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:voice_trace/archive_library.dart';
 import 'package:voice_trace/runtime_manager.dart';
 import 'package:voice_trace/transcription.dart';
+import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  test('passes the configured thread count to the Whisper CLI', () {
+    final args = WhisperCppEngine(executable: 'whisper', threads: 7).argumentsFor(
+      modelPath: 'model', wav: 'audio', language: 'hu', output: 'output',
+    );
+    expect(args, containsAllInOrder(['-m', 'model', '-f', 'audio', '-l', 'hu', '-t', '7', '-otxt']));
+    expect(
+      WhisperCppEngine(executable: 'whisper').argumentsFor(
+        modelPath: 'model', wav: 'audio', language: 'auto', output: 'output',
+      ),
+      isNot(contains('-t')),
+    );
+  });
+  test(
+    'transcribes local sample with real managed tools and stores timestamps',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_real_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final engine = WhisperCppEngine(
+        executable: Platform.environment['VOICE_TRACE_TEST_WHISPER']!,
+        ffmpeg: Platform.environment['VOICE_TRACE_TEST_FFMPEG']!,
+      );
+      final sample = Platform.environment['VOICE_TRACE_TEST_SAMPLE']!;
+      final result = await engine.transcribe(
+        audioPath: sample,
+        modelPath: Platform.environment['VOICE_TRACE_TEST_MODEL']!,
+        language: 'en',
+      );
+      expect(result.text.trim(), isNotEmpty);
+      expect(result.segments, isNotEmpty);
+      expect(result.segments.first.startMs, greaterThanOrEqualTo(0));
+      expect(result.segments.last.endMs, greaterThan(0));
+      final archive = await ArchiveLibrary.open(directory);
+      try {
+        await archive.saveTranscript(
+          audioPath: sample,
+          engine: engine.id,
+          model: 'tiny',
+          text: result.text,
+          segments: result.segments,
+        );
+        final saved = (await archive.loadTranscriptsFor(sample)).single;
+        final segments = saved['segments'] as List<TranscriptSegment>;
+        expect(segments.length, result.segments.length);
+        expect(segments.first.startMs, result.segments.first.startMs);
+        expect(segments.last.endMs, result.segments.last.endMs);
+        expect(segments.last.text, result.segments.last.text);
+      } finally {
+        await archive.close();
+      }
+    },
+    skip: [
+      'VOICE_TRACE_TEST_WHISPER',
+      'VOICE_TRACE_TEST_FFMPEG',
+      'VOICE_TRACE_TEST_SAMPLE',
+      'VOICE_TRACE_TEST_MODEL',
+    ].any((name) => Platform.environment[name] == null),
+    timeout: const Timeout(Duration(minutes: 5)),
+  );
+
+  test(
+    'parses millisecond segment offsets and rejects malformed timestamps',
+    () {
+      final segments = WhisperCppEngine.segmentsFromJson('''
+      {"transcription":[
+        {"offsets":{"from":0,"to":1570},"text":" First"},
+        {"offsets":{"from":1570,"to":3100},"text":" Second"}
+      ]}
+    ''');
+      expect(segments, hasLength(2));
+      expect(segments[0].startMs, 0);
+      expect(segments[0].endMs, 1570);
+      expect(segments[1].text, ' Second');
+      for (final json in [
+        '{}',
+        '{"transcription":[{"text":"x"}]}',
+        '{"transcription":[{"text":"x","offsets":{"from":-1,"to":2}}]}',
+        '{"transcription":[{"text":"x","offsets":{"from":5,"to":4}}]}',
+        '{"transcription":[{"text":"x","offsets":{"from":0.5,"to":4}}]}',
+      ]) {
+        expect(
+          () => WhisperCppEngine.segmentsFromJson(json),
+          throwsFormatException,
+        );
+      }
+      expect(
+        WhisperCppEngine.segmentsFromJson('{"transcription":[]}'),
+        isEmpty,
+      );
+    },
+  );
+
   test('reads the detected Whisper language without inventing a fallback', () {
     expect(
       WhisperCppEngine.detectedLanguageFromLog(
@@ -50,10 +144,18 @@ void main() {
           engine: 'whisper.cpp',
           model: 'small',
           text: 'second',
+          segments: const [
+            TranscriptSegment(startMs: 120, endMs: 1450, text: 'second'),
+          ],
         );
         final transcripts = await store.loadFor(source.path);
         expect(transcripts, hasLength(2));
         expect(transcripts.last['model'], 'base');
+        expect(transcripts.last['segments'], isEmpty);
+        final segments =
+            transcripts.first['segments'] as List<TranscriptSegment>;
+        expect(segments.single.startMs, 120);
+        expect(segments.single.endMs, 1450);
         expect(await library.transcriptPaths(), contains(source.path));
         expect(await store.loadFor('other.mp3'), isEmpty);
         expect(await source.readAsString(), 'original');
@@ -84,14 +186,15 @@ void main() {
         modelPath: store.fileFor(model).path,
         onDetectedLanguage: (language) => detected = language,
       );
-      expect(text.trim(), isNotEmpty);
+      expect(text.text.trim(), isNotEmpty);
+      expect(text.segments, isNotEmpty);
       expect(detected, 'en');
       final manual = await engine.transcribe(
         audioPath: '$runtimeRoot/samples/jfk.wav',
         modelPath: store.fileFor(model).path,
         language: 'en',
       );
-      expect(manual.trim(), isNotEmpty);
+      expect(manual.text.trim(), isNotEmpty);
     },
     skip: Platform.environment['WHISPER_TEST_ROOT'] == null,
     timeout: const Timeout(Duration(minutes: 10)),
@@ -119,7 +222,7 @@ void main() {
             modelPath: store.fileFor(whisperModels.first).path,
             onProgress: progress.add,
           );
-      expect(text.trim(), isNotEmpty);
+      expect(text.text.trim(), isNotEmpty);
       expect(progress, isNotEmpty);
     },
     skip:

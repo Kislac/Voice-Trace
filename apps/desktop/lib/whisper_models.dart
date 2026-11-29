@@ -1,4 +1,6 @@
+import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:crypto/crypto.dart';
 
@@ -111,15 +113,58 @@ class WhisperModelStore {
   File fileFor(WhisperModel model) =>
       File('${directory.path}/${model.filename}');
 
+  File _verificationFor(WhisperModel model) =>
+      File('${fileFor(model).path}.verified.json');
+
+  Map<String, Object> _verification(WhisperModel model, FileStat stat) => {
+    'sha1': model.sha1,
+    'size': stat.size,
+    'modified': stat.modified.microsecondsSinceEpoch,
+    'changed': stat.changed.microsecondsSinceEpoch,
+  };
+
+  bool _matchesVerification(Object? data, Map<String, Object> expected) =>
+      data is Map &&
+      expected.entries.every((entry) => data[entry.key] == entry.value);
+
   Future<bool> isValid(WhisperModel model) async {
     final file = fileFor(model);
-    if (!await file.exists()) return false;
-    return (await sha1.bind(file.openRead()).first).toString() == model.sha1;
+    final stat = await file.stat();
+    if (stat.type != FileSystemEntityType.file) return false;
+    final expected = _verification(model, stat);
+    final verification = _verificationFor(model);
+    if (await verification.exists()) {
+      Object? data;
+      try {
+        data = jsonDecode(await verification.readAsString());
+      } on FormatException {
+        data = null;
+      }
+      if (_matchesVerification(data, expected) &&
+          _matchesVerification(_verification(model, await file.stat()), expected)) {
+        return true;
+      }
+    }
+    final valid = await _fileSha1(file.path) == model.sha1;
+    if (!_matchesVerification(_verification(model, await file.stat()), expected)) {
+      throw FileSystemException('Model changed during verification', file.path);
+    }
+    if (valid) {
+      await verification.writeAsString(jsonEncode(expected), flush: true);
+    } else if (await verification.exists()) {
+      await verification.delete();
+    }
+    return valid;
   }
+
+  static Future<String> _fileSha1(String path) =>
+      Isolate.run(() async => (await sha1.bind(File(path).openRead()).first).toString());
 
   Future<void> delete(WhisperModel model) async {
     final file = fileFor(model);
     if (await file.exists()) await file.delete();
+    final verification = _verificationFor(model);
+    if (await verification.exists()) await verification.delete();
   }
 
   Future<void> download(
@@ -155,12 +200,31 @@ class WhisperModelStore {
       } finally {
         await output.close();
       }
-      final digest = (await sha1.bind(partial.openRead()).first).toString();
+      final before = await partial.stat();
+      final digest = await _fileSha1(partial.path);
+      if (!_matchesVerification(
+        _verification(model, await partial.stat()),
+        _verification(model, before),
+      )) {
+        throw FileSystemException('Model changed during verification', partial.path);
+      }
       if (digest != model.sha1) {
         throw const FormatException('Model checksum mismatch');
       }
+      final verification = _verificationFor(model);
+      if (await verification.exists()) await verification.delete();
       if (await target.exists()) await target.delete();
       await partial.rename(target.path);
+      final stat = await target.stat();
+      if (stat.type != FileSystemEntityType.file ||
+          stat.size != before.size ||
+          stat.modified != before.modified) {
+        throw FileSystemException('Model changed during installation', target.path);
+      }
+      await verification.writeAsString(
+        jsonEncode(_verification(model, stat)),
+        flush: true,
+      );
     } finally {
       client.close(force: true);
       if (await partial.exists()) await partial.delete();
