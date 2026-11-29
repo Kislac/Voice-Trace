@@ -296,7 +296,9 @@ class ArchiveLibrary {
         "UPDATE transcription_jobs SET status = 'running', error = NULL WHERE id = ? AND status = 'waiting'",
         [job.id],
       );
-      if (_database.updatedRows != 1) throw StateError('Job ${job.id} is not waiting');
+      if (_database.updatedRows != 1) {
+        throw StateError('Job ${job.id} is not waiting');
+      }
       _database.execute('COMMIT');
       return job;
     } catch (_) {
@@ -424,6 +426,28 @@ class ArchiveLibrary {
           .toList();
     }
     return transcripts;
+  }
+
+  Future<List<Map<String, dynamic>>> searchTranscripts(String query) async {
+    final term = query.trim();
+    if (term.isEmpty) return [];
+    final containsNonAscii = RegExp(r'[^\x00-\x7F]').hasMatch(term);
+    final rows = _database.select(
+      'SELECT id, audio_path AS audioPath, engine, model, created_at AS createdAt, text '
+      'FROM transcripts ${containsNonAscii ? '' : 'WHERE instr(lower(text), lower(?)) > 0 '} '
+      'ORDER BY created_at DESC, id DESC',
+      containsNonAscii ? [] : [term],
+    );
+    return rows
+        .where(
+          (row) =>
+              !containsNonAscii ||
+              (row['text'] as String).toLowerCase().contains(
+                term.toLowerCase(),
+              ),
+        )
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList();
   }
 
   Future<Set<String>> transcriptPaths() async => _database

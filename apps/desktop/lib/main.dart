@@ -803,7 +803,114 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     );
   }
 
-  Future<void> _showTranscripts(ImportedAudio recording) async {
+  Future<void> _searchTranscripts() async {
+    final archive = _archiveLibrary;
+    if (archive == null) return;
+    final strings = AppLocalizations.of(context)!;
+    var query = '';
+    Future<List<Map<String, dynamic>>> results = Future.value([]);
+    final hit = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text(strings.searchTranscripts),
+          content: SizedBox(
+            width: 600,
+            height: MediaQuery.sizeOf(context).height * 0.6,
+            child: Column(
+              children: [
+                TextField(
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: strings.searchTranscripts,
+                    prefixIcon: const Icon(Icons.search),
+                  ),
+                  onChanged: (value) => update(() {
+                    query = value.trim();
+                    results = archive.searchTranscripts(query);
+                  }),
+                ),
+                Expanded(
+                  child: FutureBuilder<List<Map<String, dynamic>>>(
+                    future: results,
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return Center(
+                          child: Text(
+                            strings.loadTranscriptsFailed('${snapshot.error}'),
+                          ),
+                        );
+                      }
+                      if (!snapshot.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final matches = snapshot.data!;
+                      if (matches.isEmpty) {
+                        return Center(
+                          child: Text(
+                            query.isEmpty
+                                ? strings.searchTranscripts
+                                : strings.noMatchingTranscripts,
+                          ),
+                        );
+                      }
+                      return ListView.builder(
+                        itemCount: matches.length,
+                        itemBuilder: (context, index) {
+                          final match = matches[index];
+                          final text = (match['text'] as String).replaceAll(
+                            RegExp(r'\s+'),
+                            ' ',
+                          );
+                          final found = text.toLowerCase().indexOf(
+                            query.toLowerCase(),
+                          );
+                          final start = (found - 40).clamp(0, text.length);
+                          final end = (start + 130).clamp(0, text.length);
+                          return ListTile(
+                            title: Text(
+                              p.basename(match['audioPath'] as String),
+                            ),
+                            subtitle: Text(
+                              '${match['engine']} / ${match['model']} · ${_formatDate(context, DateTime.parse(match['createdAt'] as String))}\n${text.substring(start, end)}',
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            onTap: () => Navigator.pop(context, match),
+                          );
+                        },
+                      );
+                    },
+                  ),
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(strings.close),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (hit == null || !mounted) return;
+    final path = hit['audioPath'] as String;
+    final recording = ImportedAudio(
+      path: path,
+      name: p.basename(path),
+      extension: p.extension(path),
+      sizeBytes: 0,
+      importedAt: DateTime.parse(hit['createdAt'] as String),
+    );
+    await _showTranscripts(recording, selectedTranscriptId: hit['id'] as int);
+  }
+
+  Future<void> _showTranscripts(
+    ImportedAudio recording, {
+    int? selectedTranscriptId,
+  }) async {
     final archive = _archiveLibrary;
     if (archive == null) return;
     try {
@@ -826,8 +933,17 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        for (final transcript in transcripts)
+                        for (final transcript in [
+                          ...transcripts.where(
+                            (item) => item['id'] == selectedTranscriptId,
+                          ),
+                          ...transcripts.where(
+                            (item) => item['id'] != selectedTranscriptId,
+                          ),
+                        ])
                           ExpansionTile(
+                            initiallyExpanded:
+                                transcript['id'] == selectedTranscriptId,
                             title: Text(
                               '${transcript['engine']} / ${transcript['model']}',
                             ),
@@ -2804,9 +2920,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                               ),
                           ],
                         ),
-                        _SearchField(
-                          onChanged: (value) =>
-                              setState(() => _searchQuery = value),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _SearchField(
+                                onChanged: (value) =>
+                                    setState(() => _searchQuery = value),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: strings.searchTranscripts,
+                              onPressed: _archiveLibrary == null
+                                  ? null
+                                  : _searchTranscripts,
+                              icon: const Icon(Icons.text_snippet_outlined),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 10),
                         Expanded(

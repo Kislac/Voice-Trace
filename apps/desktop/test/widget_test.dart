@@ -1737,6 +1737,75 @@ void main() {
     },
   );
 
+  testWidgets('transcript search opens the matching saved version', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    late Directory temporary;
+    late Directory archiveDir;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp(
+        'voice_trace_search_ui_',
+      );
+      archiveDir = Directory(p.join(temporary.path, 'archive'));
+      final audio = File(p.join(temporary.path, 'sample.wav'));
+      await audio.writeAsString('audio');
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.addIndividualFiles([audio.path]);
+      await archive.saveTranscript(
+        audioPath: audio.path,
+        engine: 'test',
+        model: 'old',
+        text: 'Earlier phrase to find',
+      );
+      await archive.saveTranscript(
+        audioPath: audio.path,
+        engine: 'test',
+        model: 'new',
+        text: 'Newer unrelated phrase',
+      );
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(archiveDirectory: archiveDir, supportDirectory: temporary),
+    );
+    final searchButton = find.ancestor(
+      of: find.byTooltip('Search transcripts'),
+      matching: find.byType(IconButton),
+    );
+    for (
+      var index = 0;
+      index < 80 && tester.widget<IconButton>(searchButton).onPressed == null;
+      index++
+    ) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    await tester.tap(searchButton);
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Search transcripts'),
+      'earlier',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('sample.wav'), findsWidgets);
+    expect(find.textContaining('Earlier phrase to find'), findsOneWidget);
+    await tester.tap(find.widgetWithText(ListTile, 'sample.wav').last);
+    await tester.pumpAndSettle();
+    expect(find.text('test / old'), findsOneWidget);
+    expect(find.text('Earlier phrase to find'), findsOneWidget);
+    expect(find.text('Newer unrelated phrase'), findsNothing);
+  });
+
   testWidgets(
     'default language dialog confirms changes and supports cancellation',
     (tester) async {

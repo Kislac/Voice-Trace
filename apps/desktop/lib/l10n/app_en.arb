@@ -12,6 +12,8 @@
   "english": "English",
   "hungarian": "Hungarian",
   "audioLibrary": "Audio library",
+  "searchTranscripts": "Search transcripts",
+  "noMatchingTranscripts": "No matching transcripts",
   "sortRecordings": "Sort recordings",
   "sortNewest": "Newest first",
   "sortOldest": "Oldest first",

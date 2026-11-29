@@ -60,6 +60,54 @@ void main() {
   });
 
   test(
+    'searches full text across files and versions with literal terms',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_transcript_search_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final library = await ArchiveLibrary.open(directory);
+      try {
+        await library.saveTranscript(
+          audioPath: 'first.wav',
+          engine: 'test',
+          model: 'old',
+          text: 'Earlier needle here',
+        );
+        await library.saveTranscript(
+          audioPath: 'first.wav',
+          engine: 'test',
+          model: 'new',
+          text: 'A new NEEDLE and 100% done',
+        );
+        await library.saveTranscript(
+          audioPath: 'second.wav',
+          engine: 'test',
+          model: 'test',
+          text: 'Another needle with an_under_score and ÁRNYÉK',
+        );
+        expect(await library.searchTranscripts('  NeEdLe  '), hasLength(3));
+        expect(
+          (await library.searchTranscripts('100%')).single['model'],
+          'new',
+        );
+        expect(
+          (await library.searchTranscripts('an_under')).single['audioPath'],
+          'second.wav',
+        );
+        expect(await library.searchTranscripts(' '), isEmpty);
+        expect(await library.searchTranscripts('absent'), isEmpty);
+        expect(
+          (await library.searchTranscripts('árnyék')).single['audioPath'],
+          'second.wav',
+        );
+      } finally {
+        await library.close();
+      }
+    },
+  );
+
+  test(
     'persists individual files independently from folders and transcripts',
     () async {
       final directory = await Directory.systemTemp.createTemp(

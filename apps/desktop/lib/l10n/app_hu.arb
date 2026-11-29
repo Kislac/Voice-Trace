@@ -12,6 +12,8 @@
   "english": "Angol",
   "hungarian": "Magyar",
   "audioLibrary": "Hangtár",
+  "searchTranscripts": "Keresés az átiratokban",
+  "noMatchingTranscripts": "Nincs egyező átirat",
   "sortRecordings": "Felvételek rendezése",
   "sortNewest": "Legfrissebb elöl",
   "sortOldest": "Legrégebbi elöl",
