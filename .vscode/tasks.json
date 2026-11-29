@@ -37,6 +37,92 @@
         "cwd": "${workspaceFolder}/apps/desktop"
       },
       "problemMatcher": []
+    },
+    {
+      "label": "Voice Trace: New Feature Branch",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/scripts/new-feature-branch.ps1",
+        "-Name",
+        "${input:featureName}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": [],
+      "detail": "Fetch origin, then create feature/Vxxx-<name> from origin/main. Requires a clean working tree."
+    },
+    {
+      "label": "Voice Trace: Analyze",
+      "type": "shell",
+      "command": "flutter",
+      "args": ["analyze"],
+      "options": {
+        "cwd": "${workspaceFolder}/apps/desktop"
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Voice Trace: Test",
+      "type": "shell",
+      "command": "flutter",
+      "args": ["test"],
+      "options": {
+        "cwd": "${workspaceFolder}/apps/desktop",
+        "env": {
+          "NO_PROXY": "${env:NO_PROXY},127.0.0.1,::1"
+        }
+      },
+      "problemMatcher": []
+    },
+    {
+      "label": "Voice Trace: Verify",
+      "dependsOn": ["Voice Trace: Analyze", "Voice Trace: Test"],
+      "dependsOrder": "sequence",
+      "problemMatcher": []
+    },
+    {
+      "label": "Voice Trace: PR Summary",
+      "type": "shell",
+      "command": "powershell",
+      "args": [
+        "-NoProfile",
+        "-ExecutionPolicy",
+        "Bypass",
+        "-File",
+        "${workspaceFolder}/scripts/generate-pr-summary.ps1",
+        "-Mode",
+        "${input:prSummaryMode}"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "featureName",
+      "type": "promptString",
+      "description": "Feature name (lowercase ASCII letters, numbers, and hyphens)"
+    },
+    {
+      "id": "prSummaryMode",
+      "type": "pickString",
+      "description": "Choose a PR Summary action",
+      "options": [
+        "Template",
+        "Template + AI summary",
+        "Template + AI summary + Screenshot (if needed)",
+        "Template + AI summary + Screenshot (if needed) + PR create/update",
+        "PR create/update"
+      ],
+      "default": "Template + AI summary + Screenshot (if needed) + PR create/update"
     }
   ]
 }

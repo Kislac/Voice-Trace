@@ -31,6 +31,7 @@ Kezdetben csak a következő branch-típusok szükségesek:
 ```text
 main
 feature/<rovid-leiras>
+feature/Vxxx-<rovid-leiras>
 fix/<rovid-leiras>
 chore/<rovid-leiras>
 docs/<rovid-leiras>
@@ -41,6 +42,7 @@ Példák:
 
 ```text
 feature/transcript-versioning
+feature/V001-transcript-versioning
 fix/windows-file-picker
 chore/update-dependencies
 docs/release-process
@@ -51,6 +53,13 @@ Minden fejlesztési branch a `main` aktuális állapotából indul:
 ```text
 main -> feature/transcript-versioning
 ```
+
+A VS Code `Voice Trace: New Feature Branch` task a megadott, kisbetűs ASCII
+nevet használja, fetcheli az `origin` távoli repositoryt, majd az
+`origin/main` állapotából létrehozza a következő
+`feature/Vxxx-<név>` branchet. A sorszám a helyi és távoli ilyen feature
+branchek között közös, és nem az alkalmazás verziószáma. Sikertelen fetch
+vagy nem tiszta munkakönyvtár esetén nem hoz létre branchet.
 
 Elkészülés után Pull Request készül a `main` branch-re. A PR ellenőrzései
 legalább a formázást, a statikus elemzést, a teszteket és az elsődleges
@@ -200,6 +209,29 @@ Egy Windows-only PR merge-elhető, ha a feature eredetileg Windowsra készül,
 de ekkor a PR és a kapcsolódó feladat ne állítsa azt, hogy a funkció már
 minden platformon kész. A későbbi platformmunka külön PR-ekben végezhető el,
 ugyanahhoz a funkcióhoz és követelményhez kapcsolódva.
+
+A VS Code `Voice Trace: PR Summary` task a feature branch és a helyi
+`origin/main` közötti commitokból és diffből készít PR-anyagot. A `Template`
+opció létrehozza a PR-sablont, de nem írja felül a meglévő kézi leírást.
+A `Template + AI summary` opció a GitHub Copilot CLI-vel helyi vázlatot készít;
+ehhez a `copilot` indítása után a `/login` paranccsal be kell jelentkezni.
+A képernyőképes mód csak akkor rögzíti a futó Windows app kliensfelületét,
+ha az AI a branch változásai alapján indokoltnak tartja. A képet feltöltés
+előtt helyben meg kell nézni, és a terminálban külön jóvá kell hagyni;
+személyes adatot tartalmazó vagy félrevezető képet nem szabad jóváhagyni.
+Az alapértelmezett opció a sablont, AI-leírást, szükség szerinti képet és a
+`main` célágú PR létrehozását/frissítését egy futásban végzi. A külön
+`PR create/update` opció a már szerkesztett helyi leírást teszi közzé.
+A közzétételhez az `origin` helyi Git-konfigurációjában lévő GitHub PAT és
+az aktuális commit pusholása szükséges; a task nem pushol. A PAT-et csak
+a PR- és képfeltöltési hívások idejére adja át a GitHub CLI-nek, így az
+AI-leírás továbbra is a céges Copilot-belépést használja. Az URL-be írt PAT
+helyben olvasható titok: nem kerülhet naplóba vagy commitba, és elvesztése
+esetén vissza kell vonni. A jóváhagyott PNG-ket a távoli `voice-trace-pr-media`
+branchre tölti fel, a helyi Git branch váltása nélkül, a PR URL-jét pedig
+kiírja a terminálra. A branch-enkénti leírások és képek a Git által figyelmen
+kívül hagyott `.pr-summary/` könyvtárban maradnak. A SIA webes GIF-felvételi
+lépése nem része ennek a Windows Flutter munkafolyamatnak.
 
 Ez csak fejlesztési köztes állapot. Amikor egy új platformot hivatalosan
 bevonunk, a már meglévő közös funkciókhoz is készíteni kell az adott platform

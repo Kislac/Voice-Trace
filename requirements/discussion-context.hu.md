@@ -5,6 +5,7 @@
 **Állapot:** háttéranyag; a jóváhagyott követelményeket a [requirements-v0.7.hu.md](requirements-v0.7.hu.md) tartalmazza.
 
 Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit rendezi. A beszélgetésben szereplő asszisztensi javaslatok, terméknevek, árak és technológiai ötletek önmagukban nem jóváhagyott követelmények.
+A későbbi Windows-elsőkörös pontosításokat a [követelményalap PC-fejezete](requirements-v0.7.hu.md#az-első-windows-alkalmazás-elkészülési-határa), a helyi tárolás elfogadott döntését a [0002-es ADR](../docs/decisions/0002-local-archive-storage.hu.md) tartalmazza; az alábbi korábbi beszélgetési összefoglaló nem írja felül ezeket.
 
 ## Megerősített projektirány
 
@@ -27,10 +28,11 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - A hangot rögzítés közben rendszeresen, biztonságosan menteni kell; váratlan leállás után a lehető legtöbb adat legyen helyreállítható.
 - A lezárt képernyő melletti rögzítés opcionális, és platformonként ellenőrizendő.
 - A formátumválasztás nyitott. Az importformátumok és a saját rögzítési formátum külön kezelendők.
-- Hosszú távú igény a hanggal aktivált rögzítés állítható küszöbbel,
-  2--3 másodperces előpufferrel és csendidő szerinti lezárással; a
-  szakaszok külön fájlokba kerülnek, offline és online átírásuk is
-  elérhető. A működés részletei továbbra is nyitottak.
+- A hanggal aktivált rögzítés állítható küszöbbel, 2--3 másodperces
+  előpufferrel és csendidő szerinti lezárással szerepelt a korábbi
+  beszélgetésben; a szakaszok külön fájlokba kerülnek. A későbbi
+  pontosítás szerint az első Windows-kör része, de a működés részletei
+  továbbra is nyitottak.
 
 ### Átírás és feldolgozás
 
@@ -111,10 +113,10 @@ Ez a dokumentum a hosszú beszélgetés döntés szempontjából fontos részeit
 - A felületi nyelv kiválasztása és megőrzése, a rendszernyelv opcionális
   követése és a hiányzó fordítások kezelése.
 - Nyílt forráskódú licenc.
-- A helyi archívumra az [elfogadott ADR](../docs/decisions/0002-local-archive-storage.hu.md) vonatkozik; a Windows/Linux csomagolás és a natív audio/fájl adapterek további részletei nyitottak.
+- A helyi SQLite-katalógust és a külső importfájlokra mutató hivatkozásokat a [0002-es ADR](../docs/decisions/0002-local-archive-storage.hu.md) már rögzíti; a stabil felvételazonosítás és újracsatolás, a közös mentési folyamat, a Windows/Linux csomagolás, a natív audio/fájl adapterek és a további offline STT runtime-ok részletei nyitottak.
 
 ## Nem tekintendő eldöntöttnek
 
-A beszélgetésben szereplő React, TypeScript, Capacitor, Tauri, PWA, SQLite, IndexedDB, Whisper/whisper.cpp, Qwen3-ASR, Parakeet, Vosk, sherpa-onnx, S3, Cloudflare Workers és konkrét API-árak javaslatok vagy korabeli állítások voltak. A későbbi közös munka során Flutter/Dart lett kiválasztva a cross-platform app/UI alapnak; az STT runtime, az adatbázis és a fájlarchiválás konkrét megoldása továbbra is nyitott.
+A beszélgetésben szereplő React, TypeScript, Capacitor, Tauri, PWA, IndexedDB, Qwen3-ASR, Parakeet, Vosk, sherpa-onnx, S3, Cloudflare Workers és konkrét API-árak javaslatok vagy korabeli állítások voltak. A későbbi közös munka során Flutter/Dart lett kiválasztva a cross-platform app/UI alapnak, a SQLite-katalógust és az importált hangokra mutató hivatkozásokat a 0002-es ADR rögzítette. Windowsra whisper.cpp referencia-integráció készült; ez nem dönti el a későbbi platformok és motorok támogatását.
 
 A beszélgetés korábbi részeiben szerepelt kötelező saját backend/proxy és PWA-központú elképzelés, valamint 100–200 MB-os modellkeret. Ezeket a későbbi felhasználói pontosítás felülírta: saját backend nem cél, a PC-alkalmazás telepíthető legyen, a modellméret pedig választható és korlátlan lehet.
