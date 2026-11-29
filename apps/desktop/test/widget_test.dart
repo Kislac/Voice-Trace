@@ -7,10 +7,75 @@ import 'package:voice_trace/l10n/app_localizations.dart';
 import 'package:voice_trace/language_dropdown.dart';
 import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
+import 'package:voice_trace/local_recording.dart';
+import 'package:voice_trace/recording_setup_dialog.dart';
 import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets(
+    'normal recording setup validates names in both languages and themes',
+    (tester) async {
+      for (final locale in [const Locale('en'), const Locale('hu')]) {
+        for (final brightness in [Brightness.light, Brightness.dark]) {
+          RecordingProfile? result;
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              theme: ThemeData(brightness: brightness),
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () async =>
+                        result = await showDialog<RecordingProfile>(
+                          context: context,
+                          builder: (context) => RecordingSetupDialog(
+                            initialProfile: const RecordingProfile(
+                              directory: 'C:\\Recordings',
+                              namePattern: RecordingProfile.defaultPattern,
+                            ),
+                            defaultDirectory: Directory('C:\\Recordings'),
+                          ),
+                        ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('Open'));
+          await tester.pumpAndSettle();
+          final strings = lookupAppLocalizations(locale);
+          expect(find.text(strings.normalRecording), findsOneWidget);
+          expect(find.text(strings.recordingWavFormat), findsOneWidget);
+          await tester.enterText(find.byType(TextField), 'bad/name');
+          await tester.pumpAndSettle();
+          expect(find.text(strings.invalidRecordingName), findsOneWidget);
+          expect(
+            tester
+                .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, strings.startRecording),
+                )
+                .onPressed,
+            isNull,
+          );
+          await tester.enterText(find.byType(TextField), 'Meeting-[00001]');
+          await tester.pumpAndSettle();
+          await tester.tap(
+            find.widgetWithText(FilledButton, strings.startRecording),
+          );
+          await tester.pumpAndSettle();
+          expect(result?.namePattern, 'Meeting-[00001]');
+        }
+      }
+    },
+  );
+
   testWidgets(
     'default language dialog confirms changes and supports cancellation',
     (tester) async {
@@ -545,10 +610,12 @@ void main() {
     expect(find.text('Audio library'), findsNWidgets(2));
     expect(find.text('No recordings yet'), findsOneWidget);
     expect(find.text('Choose audio files'), findsOneWidget);
-    expect(find.text('Record'), findsOneWidget);
+    expect(find.text('Quick Record'), findsOneWidget);
     expect(
       tester
-          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Record'))
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Quick Record'),
+          )
           .onPressed,
       isNull,
     );

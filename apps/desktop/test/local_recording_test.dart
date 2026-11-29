@@ -5,6 +5,33 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:voice_trace/local_recording.dart';
 
 void main() {
+  test('recording profile names files locally and rejects unsafe paths', () {
+    final profile = RecordingProfile(
+      directory: 'recordings',
+      namePattern: 'Meeting-[YYYY-MM-DD]_[HH-MM-SS]-[00001]',
+    );
+    expect(RecordingProfile.decode(profile.encode()).directory, 'recordings');
+    expect(
+      () => RecordingProfile.decode('{"namePattern":"x"}'),
+      throwsFormatException,
+    );
+    expect(
+      () => RecordingProfile.decode('{"directory":"a","namePattern":"../x"}'),
+      throwsFormatException,
+    );
+    expect(
+      profile.fileName(DateTime(2026, 11, 29, 14, 3, 5), 2),
+      'Meeting-2026-11-29_14-03-05-00002',
+    );
+    expect(
+      () => const RecordingProfile(
+        directory: '.',
+        namePattern: '../escape',
+      ).fileName(DateTime.now(), 1),
+      throwsFormatException,
+    );
+  });
+
   test(
     'writes recoverable WAV headers and PCM data during recording',
     () async {

@@ -14,6 +14,7 @@ import 'folder_library.dart';
 import 'l10n/app_localizations.dart';
 import 'language_dropdown.dart';
 import 'local_recording.dart';
+import 'recording_setup_dialog.dart';
 import 'model_dialog.dart';
 import 'runtime_manager.dart';
 import 'transcription.dart';
@@ -133,9 +134,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   String _searchQuery = '';
   bool _isImporting = false;
   Directory? _recordingDirectory;
+  RecordingProfile? _savedNormalProfile;
   WavRecording? _activeRecording;
   bool _recordingBusy = false;
   String? _activeRecordingPath;
+  bool _recordingPaused = false;
+  DateTime? _recordingStartedAt;
+  Duration _recordingElapsed = Duration.zero;
+  Timer? _recordingTimer;
 
   @override
   void initState() {
@@ -205,9 +211,19 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         await archive.saveFolders(folders);
       }
       final transcriptPaths = await archive.transcriptPaths();
+      final savedProfile = await archive.loadSetting(
+        'normal_recording_profile',
+      );
       setState(() {
         _folders.addAll(folders);
         _recordingDirectory = recordingDirectory;
+        if (savedProfile != null) {
+          try {
+            _savedNormalProfile = RecordingProfile.decode(savedProfile);
+          } on FormatException {
+            _savedNormalProfile = null;
+          }
+        }
         _transcriptPaths.addAll(transcriptPaths);
       });
       await _refreshFolders();
@@ -659,6 +675,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   @override
   void dispose() {
     _folderRefreshTimer?.cancel();
+    _recordingTimer?.cancel();
     final recording = _activeRecording;
     if (recording != null) unawaited(recording.dispose());
     final archive = _archiveLibrary;
@@ -833,40 +850,173 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     await _refreshFolders();
   }
 
-  Future<void> _toggleRecording() async {
+  Future<void> _showNormalRecordingSetup() async {
+    final directory = _recordingDirectory;
+    final archive = _archiveLibrary;
+    if (directory == null || archive == null) return;
+    final profile = await showDialog<RecordingProfile>(
+      context: context,
+      builder: (context) => RecordingSetupDialog(
+        initialProfile:
+            _savedNormalProfile ??
+            RecordingProfile(
+              directory: directory.path,
+              namePattern: RecordingProfile.defaultPattern,
+            ),
+        defaultDirectory: Directory(
+          '${archive.directory.path}${Platform.pathSeparator}Recordings',
+        ),
+      ),
+    );
+    if (profile != null && mounted) {
+      await _startRecording(profile, saveProfile: true);
+    }
+  }
+
+  Future<void> _quickRecord() async {
+    if (_activeRecording != null) {
+      await _stopRecording();
+      return;
+    }
+    final profile = _savedNormalProfile;
+    if (profile == null) {
+      await _showNormalRecordingSetup();
+    } else {
+      await _startRecording(profile);
+    }
+  }
+
+  Future<void> _startRecording(
+    RecordingProfile profile, {
+    bool saveProfile = false,
+  }) async {
     if (_recordingBusy) return;
     setState(() => _recordingBusy = true);
     try {
-      final active = _activeRecording;
-      if (active == null) {
-        final directory = _recordingDirectory;
-        if (directory == null) return;
-        final recording = WavRecording(directory);
-        try {
-          final file = await recording.start();
-          if (!mounted) {
-            await recording.dispose();
-            return;
-          }
-          setState(() {
-            _activeRecording = recording;
-            _activeRecordingPath = file.path;
-          });
-        } catch (_) {
+      if (_activeRecording != null) return;
+      final archive = _archiveLibrary;
+      if (archive == null) return;
+      final folders = {..._folders, profile.directory}.toList();
+      await archive.saveFolders(folders);
+      if (mounted) {
+        setState(() {
+          _folders
+            ..clear()
+            ..addAll(folders);
+        });
+      }
+      final recording = WavRecording(
+        Directory(profile.directory),
+        namePattern: profile.namePattern,
+      );
+      try {
+        final file = await recording.start();
+        if (!mounted) {
           await recording.dispose();
-          rethrow;
+          return;
+        }
+        setState(() {
+          _activeRecording = recording;
+          _activeRecordingPath = file.path;
+          _recordingStartedAt = DateTime.now();
+          _recordingElapsed = Duration.zero;
+          _recordingPaused = false;
+        });
+        _recordingTimer?.cancel();
+        _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (!mounted) return;
+          setState(
+            () => _recordingElapsed = DateTime.now().difference(
+              _recordingStartedAt!,
+            ),
+          );
+        });
+      } catch (_) {
+        await recording.dispose();
+        rethrow;
+      }
+      if (saveProfile) {
+        try {
+          await archive.saveSetting(
+            'normal_recording_profile',
+            profile.encode(),
+          );
+          if (mounted) setState(() => _savedNormalProfile = profile);
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  AppLocalizations.of(context)!.profileSaveFailed('$error'),
+                ),
+              ),
+            );
+          }
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _recordingBusy = false);
+    }
+  }
+
+  Future<void> _toggleRecordingPause() async {
+    final active = _activeRecording;
+    if (active == null || _recordingBusy) return;
+    setState(() => _recordingBusy = true);
+    try {
+      if (_recordingPaused) {
+        await active.resume();
+        if (mounted) {
+          setState(() => _recordingPaused = false);
         }
       } else {
+        await active.pause();
+        if (mounted) {
+          setState(() => _recordingPaused = true);
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _recordingBusy = false);
+    }
+  }
+
+  Future<void> _stopRecording() async {
+    if (_recordingBusy || _activeRecording == null) return;
+    setState(() => _recordingBusy = true);
+    try {
+      final active = _activeRecording!;
+      try {
+        await active.stop();
+      } finally {
+        _recordingTimer?.cancel();
+        _activeRecording = null;
+        _activeRecordingPath = null;
+        _recordingStartedAt = null;
+        _recordingPaused = false;
         try {
-          await active.stop();
+          await active.dispose();
         } finally {
-          _activeRecording = null;
-          _activeRecordingPath = null;
-          try {
-            await active.dispose();
-          } finally {
-            await _refreshFolders();
-          }
+          await _refreshFolders();
         }
       }
     } catch (error) {
@@ -909,15 +1059,23 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             onRemoveFolder: _removeFolder,
             onSettings: _showSettings,
             recordingDirectory: _recordingDirectory?.path,
+            onRecord: _quickRecord,
+            onNormalRecord: _showNormalRecordingSetup,
+            onPauseRecording: _toggleRecordingPause,
+            activeRecording: _activeRecording,
+            activeRecordingPath: _activeRecordingPath,
+            recordingElapsed: _recordingElapsed,
+            recordedDuration:
+                _activeRecording?.recordedDuration ?? Duration.zero,
+            recordingPaused: _recordingPaused,
+            recordingBusy: _recordingBusy,
+            libraryReady: _archiveLibrary != null,
           ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _TopBar(
-                  onRecord: _toggleRecording,
-                  isRecording: _activeRecording != null,
-                  recordingBusy: _recordingBusy,
                   onImport: _importAudio,
                   onAddFolder: _addFolder,
                   onSelectModel: _selectModel,
@@ -1533,17 +1691,42 @@ class _LibrarySidebar extends StatelessWidget {
     required this.onRemoveFolder,
     required this.onSettings,
     required this.recordingDirectory,
+    required this.onRecord,
+    required this.onNormalRecord,
+    required this.onPauseRecording,
+    required this.activeRecording,
+    required this.activeRecordingPath,
+    required this.recordingElapsed,
+    required this.recordedDuration,
+    required this.recordingPaused,
+    required this.recordingBusy,
+    required this.libraryReady,
   });
 
   final List<String> folders;
   final ValueChanged<String> onRemoveFolder;
   final VoidCallback onSettings;
   final String? recordingDirectory;
+  final VoidCallback onRecord;
+  final VoidCallback onNormalRecord;
+  final VoidCallback onPauseRecording;
+  final WavRecording? activeRecording;
+  final String? activeRecordingPath;
+  final Duration recordingElapsed;
+  final Duration recordedDuration;
+  final bool recordingPaused;
+  final bool recordingBusy;
+  final bool libraryReady;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final strings = AppLocalizations.of(context)!;
+    final isRecording = activeRecording != null;
+    final elapsed =
+        '${recordingElapsed.inHours.toString().padLeft(2, '0')}:${(recordingElapsed.inMinutes % 60).toString().padLeft(2, '0')}:${(recordingElapsed.inSeconds % 60).toString().padLeft(2, '0')}';
+    final recorded =
+        '${recordedDuration.inHours.toString().padLeft(2, '0')}:${(recordedDuration.inMinutes % 60).toString().padLeft(2, '0')}:${(recordedDuration.inSeconds % 60).toString().padLeft(2, '0')}';
 
     return Container(
       width: 236,
@@ -1582,7 +1765,82 @@ class _LibrarySidebar extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 34),
+          const SizedBox(height: 18),
+          FilledButton.icon(
+            onPressed: libraryReady && !recordingBusy ? onRecord : null,
+            style: isRecording
+                ? FilledButton.styleFrom(
+                    backgroundColor: colors.errorContainer,
+                    foregroundColor: colors.onErrorContainer,
+                  )
+                : null,
+            icon: Icon(isRecording ? Icons.stop : Icons.mic, size: 18),
+            label: Text(
+              isRecording ? strings.stopRecording : strings.quickRecord,
+            ),
+          ),
+          const SizedBox(height: 8),
+          MenuAnchor(
+            menuChildren: [
+              MenuItemButton(
+                onPressed: onNormalRecord,
+                leadingIcon: const Icon(Icons.mic_outlined),
+                child: Text(strings.normalRecording),
+              ),
+              Tooltip(
+                message: strings.varNotAvailable,
+                child: MenuItemButton(
+                  onPressed: null,
+                  leadingIcon: const Icon(Icons.graphic_eq),
+                  child: Text(strings.varRecording),
+                ),
+              ),
+            ],
+            builder: (context, controller, child) => OutlinedButton.icon(
+              onPressed: libraryReady && !isRecording && !recordingBusy
+                  ? () => controller.isOpen
+                        ? controller.close()
+                        : controller.open()
+                  : null,
+              icon: const Icon(Icons.add, size: 18),
+              label: Text(strings.newRecording),
+            ),
+          ),
+          if (isRecording) ...[
+            const SizedBox(height: 12),
+            Text(
+              activeRecordingPath!.split(Platform.pathSeparator).last,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            if (recordingPaused) Text(strings.recordingPaused),
+            Text(strings.recordingElapsed(elapsed)),
+            Text(strings.recordedDuration(recorded)),
+            const SizedBox(height: 6),
+            Text(strings.inputLevel),
+            ValueListenableBuilder<double>(
+              valueListenable: activeRecording!.level,
+              builder: (context, level, child) => Semantics(
+                label: strings.inputLevel,
+                value: '${(level * 100).round()}%',
+                child: LinearProgressIndicator(value: level),
+              ),
+            ),
+            const SizedBox(height: 8),
+            OutlinedButton.icon(
+              onPressed: recordingBusy ? null : onPauseRecording,
+              icon: Icon(
+                recordingPaused ? Icons.play_arrow : Icons.pause,
+                size: 18,
+              ),
+              label: Text(
+                recordingPaused
+                    ? strings.resumeRecording
+                    : strings.pauseRecording,
+              ),
+            ),
+          ],
+          const SizedBox(height: 16),
           _SidebarItem(
             icon: Icons.library_music_outlined,
             label: strings.audioLibrary,
@@ -1712,9 +1970,6 @@ class _SidebarItem extends StatelessWidget {
 
 class _TopBar extends StatelessWidget {
   const _TopBar({
-    required this.onRecord,
-    required this.isRecording,
-    required this.recordingBusy,
     required this.onImport,
     required this.onAddFolder,
     required this.onSelectModel,
@@ -1729,9 +1984,6 @@ class _TopBar extends StatelessWidget {
   });
 
   final VoidCallback onImport;
-  final VoidCallback onRecord;
-  final bool isRecording;
-  final bool recordingBusy;
   final VoidCallback onAddFolder;
   final VoidCallback onSelectModel;
   final VoidCallback onOpenLibrary;
@@ -1837,20 +2089,6 @@ class _TopBar extends StatelessWidget {
                     if (!isImporting) const Icon(Icons.arrow_drop_down),
                   ],
                 ),
-              ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: libraryReady && !recordingBusy ? onRecord : null,
-              style: isRecording
-                  ? FilledButton.styleFrom(
-                      backgroundColor: colors.errorContainer,
-                      foregroundColor: colors.onErrorContainer,
-                    )
-                  : null,
-              icon: Icon(isRecording ? Icons.stop : Icons.mic, size: 18),
-              label: Text(
-                isRecording ? strings.stopRecording : strings.startRecording,
               ),
             ),
             const SizedBox(width: 8),
