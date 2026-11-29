@@ -442,15 +442,32 @@ void main() {
     final waveform = LiveRecordingWaveform();
     addTearDown(waveform.dispose);
     waveform.addPcm(Uint8List.fromList([0]));
-    waveform.addPcm(Uint8List.fromList([64, ...List.filled(3198, 0)]));
+    waveform.addPcm(Uint8List.fromList([64, ...List.filled(1598, 0)]));
     expect(waveform.value, [0.5]);
     for (var index = 0; index < LiveRecordingWaveform.maxColumns; index++) {
-      waveform.addPcm(Uint8List(3200));
+      waveform.addPcm(Uint8List(1600));
     }
     expect(waveform.value, hasLength(LiveRecordingWaveform.maxColumns));
     expect(waveform.value.every((peak) => peak == 0), isTrue);
     waveform.reset();
     expect(waveform.value, isEmpty);
+  });
+
+  test('live waveform marks VAR starts and stops in sample time', () {
+    final waveform = LiveRecordingWaveform();
+    addTearDown(waveform.dispose);
+    waveform.startSegment(1);
+    waveform.addPcm(Uint8List(32000));
+    waveform.endSegment();
+    waveform.startSegment(2);
+    expect(waveform.totalColumns, 20);
+    expect(waveform.segments.value.first.start, 0);
+    expect(waveform.segments.value.first.end, 20);
+    expect(waveform.segments.value.last.number, 2);
+    expect(waveform.segments.value.last.start, 20);
+    expect(waveform.segments.value.last.end, isNull);
+    waveform.reset();
+    expect(waveform.segments.value, isEmpty);
   });
 
   test('recording profile names files locally and rejects unsafe paths', () {

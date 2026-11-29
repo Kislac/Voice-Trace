@@ -86,6 +86,8 @@ A sorrend a függőségeket mutatja, nem naptári ütemterv. Az első Windows-k�
 
 **Kilépési feltétel:** saját és importált hangból elérhető a visszahallgatás, az időbélyeges átirat és az összefoglaló; a hangaktivált szakaszok és a megszakított felvétel eredeti hangja megmarad.
 
+**Következő validációs kör (valódi Windows-mikrofonnal, még nincs elvégezve):** a Normál és VAR rögzítést rövid és hosszú felvételeken is ki kell próbálni `tiny` és `small` offline modellel. Mérendő az élő átirat késése és feldolgozási lemaradása, az előnézetben kimaradó hangtartományok, valamint a hullámforma folytonossága és a VAR kezdő/záró jelölők illeszkedése. Szüneteltetés, csend, ismételt VAR-aktiválás és váratlan megszakítás után ellenőrizni kell a felvétel folytatását, a lezárt szakaszokat és az eredeti WAV-fájlok sértetlenségét. Az eredményeket és a mért környezetet külön próbanaplóban kell rögzíteni, mielőtt a késleltetés vagy a pufferelés finomhangolásáról döntünk.
+
 ## 8. Windowsos terjesztés és minőség
 
 - Telepíthető Windows-csomag; frissítés, hibajelzés, naplózás és adatvédelmi ellenőrzés.

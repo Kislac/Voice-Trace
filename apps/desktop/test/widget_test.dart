@@ -1,8 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, ImageByteFormat;
 
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -260,6 +261,125 @@ void main() {
     expect(stops, 1);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  for (final locale in const [Locale('en'), Locale('hu')]) {
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'waveform markers and transcript layout $locale $brightness',
+        (tester) async {
+          const recorderChannel = MethodChannel(
+            'com.llfbandit.record/messages',
+          );
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+              .setMockMethodCallHandler(recorderChannel, (_) async => null);
+          addTearDown(
+            () => TestDefaultBinaryMessengerBinding
+                .instance
+                .defaultBinaryMessenger
+                .setMockMethodCallHandler(recorderChannel, null),
+          );
+          tester.view.physicalSize = const Size(1200, 900);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final waveform = LiveRecordingWaveform();
+          final recording = VoiceActivatedRecording(
+            const VarProfile(directory: 'recordings', namePattern: 'VAR'),
+          );
+          addTearDown(waveform.dispose);
+          addTearDown(recording.level.dispose);
+          waveform.addPcm(Uint8List(20 * 800 * 2));
+          waveform.startSegment(1);
+          waveform.addPcm(Uint8List(20 * 800 * 2));
+          waveform.endSegment();
+          waveform.addPcm(Uint8List(20 * 800 * 2));
+          final colors = ColorScheme.fromSeed(
+            seedColor: Colors.teal,
+            brightness: brightness,
+          );
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: ThemeData(colorScheme: colors),
+              locale: locale,
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: LiveRecordingDialog(
+                  waveform: waveform,
+                  startedAt: DateTime.now(),
+                  microphoneName: 'Test microphone',
+                  currentPath: () => null,
+                  recordedDuration: () => Duration.zero,
+                  isPaused: () => false,
+                  isBusy: () => false,
+                  onStop: () async => true,
+                  onPause: () async {},
+                  varRecording: recording,
+                  offlineTranscriptionModel: 'tiny',
+                ),
+              ),
+            ),
+          );
+          final isHungarian = locale.languageCode == 'hu';
+          final bars = isHungarian ? 'Sávok' : 'Bars';
+          final continuous = isHungarian ? 'Folytonos' : 'Continuous';
+          final transcript = isHungarian
+              ? 'Élő átirat-előnézet (nincs mentve)'
+              : 'Live transcript preview (not saved)';
+          final boundary = find.byKey(const ValueKey('live-waveform'));
+          expect(find.text(bars), findsOneWidget);
+          expect(find.text(continuous), findsOneWidget);
+          expect(
+            tester.getTopLeft(find.text(transcript)).dy,
+            greaterThan(tester.getBottomLeft(boundary).dy),
+          );
+
+          Future<void> expectMarker(double column, Color color) async {
+            final render = tester.renderObject<RenderRepaintBoundary>(boundary);
+            final matches = await tester.runAsync(() async {
+              final image = await render.toImage();
+              final bytes = (await image.toByteData(
+                format: ImageByteFormat.rawRgba,
+              ))!;
+              final x =
+                  (image.width * (column + 1200 - waveform.totalColumns) / 1200)
+                      .round();
+              final expected = color.toARGB32();
+              final result = List.generate(5, (offset) => x + offset - 2).any((
+                pixel,
+              ) {
+                final index = (100 * image.width + pixel) * 4;
+                return bytes.getUint8(index) == (expected >> 16) & 0xff &&
+                    bytes.getUint8(index + 1) == (expected >> 8) & 0xff &&
+                    bytes.getUint8(index + 2) == expected & 0xff;
+              });
+              image.dispose();
+              return result;
+            });
+            expect(matches, isTrue);
+          }
+
+          await expectMarker(20, colors.tertiary);
+          await expectMarker(40, colors.error);
+          await tester.tap(find.text(continuous));
+          await tester.pump();
+          expect(
+            tester
+                .widget<SegmentedButton<bool>>(
+                  find.byType(SegmentedButton<bool>),
+                )
+                .selected,
+            {true},
+          );
+          await expectMarker(20, colors.tertiary);
+          await expectMarker(40, colors.error);
+        },
+      );
+    }
+  }
 
   test('exit waits for recording shutdown and cancels on failure', () async {
     final closing = Completer<bool>();

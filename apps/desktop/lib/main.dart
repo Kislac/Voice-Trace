@@ -2349,6 +2349,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         onSegmentChanged: () {
           if (!mounted || _activeVarRecording != session) return;
           final wasWriting = _activeRecordingPath != null;
+          if (session.currentPath != null) {
+            _liveWaveform.startSegment(session.segmentCount);
+          } else if (wasWriting) {
+            _liveWaveform.endSegment();
+          }
           setState(() => _activeRecordingPath = session.currentPath);
           if (wasWriting && session.currentPath == null) {
             _liveSession?.endSegment();

@@ -481,14 +481,56 @@ class WavRecording {
   }
 }
 
+class LiveWaveformSegment {
+  const LiveWaveformSegment({
+    required this.number,
+    required this.start,
+    this.end,
+  });
+
+  final int number;
+  final double start;
+  final double? end;
+}
+
 class LiveRecordingWaveform extends ValueNotifier<List<double>> {
   LiveRecordingWaveform() : super(const []);
 
-  static const samplesPerColumn = 1600;
-  static const maxColumns = 600;
+  static const samplesPerColumn = 800;
+  static const maxColumns = 1200;
+  final ValueNotifier<List<LiveWaveformSegment>> segments = ValueNotifier([]);
   int _samplesInColumn = 0;
+  int _totalSamples = 0;
   int _peak = 0;
   int? _pendingByte;
+
+  int get totalColumns => _totalSamples ~/ samplesPerColumn;
+
+  void startSegment(int number) {
+    segments.value = [
+      ...segments.value.where(
+        (segment) =>
+            segment.end == null ||
+            segment.end! >= _totalSamples / samplesPerColumn - maxColumns,
+      ),
+      LiveWaveformSegment(
+        number: number,
+        start: _totalSamples / samplesPerColumn,
+      ),
+    ];
+  }
+
+  void endSegment() {
+    if (segments.value.isEmpty || segments.value.last.end != null) return;
+    segments.value = [
+      ...segments.value.take(segments.value.length - 1),
+      LiveWaveformSegment(
+        number: segments.value.last.number,
+        start: segments.value.last.start,
+        end: _totalSamples / samplesPerColumn,
+      ),
+    ];
+  }
 
   void addPcm(Uint8List bytes) {
     for (final byte in bytes) {
@@ -498,6 +540,7 @@ class LiveRecordingWaveform extends ValueNotifier<List<double>> {
       }
       final sample = (_pendingByte! | (byte << 8)).toSigned(16).abs();
       _pendingByte = null;
+      _totalSamples++;
       if (sample > _peak) _peak = sample;
       if (++_samplesInColumn == samplesPerColumn) {
         value = [
@@ -512,9 +555,17 @@ class LiveRecordingWaveform extends ValueNotifier<List<double>> {
 
   void reset() {
     _samplesInColumn = 0;
+    _totalSamples = 0;
     _peak = 0;
     _pendingByte = null;
     value = const [];
+    segments.value = const [];
+  }
+
+  @override
+  void dispose() {
+    segments.dispose();
+    super.dispose();
   }
 }
 
@@ -636,8 +687,8 @@ class VoiceActivatedRecording {
         _writer!.write(chunk.bytes!);
         onRecordedPcm?.call(chunk.bytes!);
       }
-      if (chunk.ended) _closeSegment();
       onPcm?.call(bytes);
+      if (chunk.ended) _closeSegment();
       final now = DateTime.now();
       if (_lastLevelUpdate == null ||
           now.difference(_lastLevelUpdate!).inMilliseconds >= 100) {
