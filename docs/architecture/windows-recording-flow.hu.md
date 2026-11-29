@@ -49,7 +49,7 @@ A próba két vagy több eltérő mikrofont, azonos beszédhelyzetet és egymás
 
 ## Későbbi, alkalmazáson kívüli diktálás
 
-A Windows `Win+H` élményéhez hasonló, saját választható STT-motorral működő diktálás külön funkció: aktív kurzorhoz történő szövegbevitel, nem negyedik hangarchívum-rögzítési gomb. A [követelményekben](../../requirements/requirements-v0.7.hu.md) későbbi PC-s cél, nem az első Windows-kör készültségi feltétele. Külön vizsgálandó a globális gyorsbillentyű és az ütközések, a célablak/fókusz engedélyezett kezelése, a részleges és javított szöveg beszúrása duplikáció nélkül, a nem streamingképes motorok késése, a jelszómezők és az érzékeny alkalmazások kizárása, valamint a hang megőrzésének vagy eldobásának szabálya. A szövegküldés nem használhatja felülírásra az eredeti rögzítéseket.
+A Windows `Win+H` élményéhez hasonló, saját választható STT-motorral működő diktálás külön funkció: más alkalmazás aktív szövegmezőjének kurzorához történő bevitel, nem negyedik hangarchívum-rögzítési gomb. A [követelményekben](../../requirements/requirements-v0.7.hu.md) későbbi PC-s cél, nem az első Windows-kör készültségi feltétele. Külön vizsgálandó a globális gyorsbillentyű és az ütközések, a célablak/fókusz engedélyezett kezelése, a részleges és javított szöveg beszúrása duplikáció nélkül, a nem streamingképes motorok késése, a jelszómezők és az érzékeny alkalmazások kizárása, valamint a hang megőrzésének vagy eldobásának szabálya. A szövegküldés nem használhatja felülírásra az eredeti rögzítéseket. Az offline/online szövegfelolvasás (TTS) szintén későbbi, ettől és a hangarchívum-rögzítéstől külön funkció.
 
 ## Adatbiztonság és hibahelyzetek
 
@@ -76,6 +76,6 @@ A Windows `Win+H` élményéhez hasonló, saját választható STT-motorral műk
 6. VAR (Voice Activated Recording): hang vagy beszéd indítson, mennyi előpuffer/csend maradjon a fájlban, mikor zárjon szakaszt, és hogyan jelenjenek meg a kimaradások?
 7. Mit tegyen a felület ablakbezáráskor, rendszeraltatáskor, eszközvesztéskor és lemezbeteléskor? Legyen-e szünet gomb, és hogyan folytatható biztonságosan?
 8. A mentett mikrofon eltűnésekor kérdezzünk, állítsuk le a felvételt, vagy használjunk előre jóváhagyott tartalék eszközt? Több bemenet esetén milyen mérhető javulás igazolja a szinkronizálás költségét?
-9. A későbbi diktálás csak a saját jegyzetbe írjon, vagy engedéllyel más alkalmazás aktív mezőjébe is? Mi legyen a gyorsbillentyű és a diktált hang megőrzésének szabálya?
+9. A későbbi diktálás mely külső alkalmazások aktív mezőjébe írhat? Mi legyen a gyorsbillentyű és a diktált hang megőrzésének szabálya?
 
 E döntések után a közös rögzítési állapotok és profil, a Windows mikrofon/mentés adapter, majd a párbeszédablakok és az átírási sor külön-külön tesztelhető feladatokra bonthatók. Ez függőségi bontás, nem időbeli vállalás.

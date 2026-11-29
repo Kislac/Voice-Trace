@@ -136,10 +136,10 @@ szolgáltatók, szinkronizálási szabályok, konfliktuskezelés, titkosítás
 -   Váratlan alkalmazásleállás esetén a lehető legtöbb rögzített
     hanganyag legyen visszaállítható.
 
-### Hanggal aktivált rögzítés -- az első Windows-kör része
+### VAR (Voice Activated Recording) -- az első Windows-kör része
 
 A hagyományos rögzítés mellett az első Windows-alkalmazásban legyen
-hanggal aktivált rögzítési lehetőség. A hosszabb, akár több napos
+VAR (Voice Activated Recording) lehetőség. A hosszabb, akár több napos
 megfigyelési időszakok pontos működési és platformkorlátai még
 tisztázandók.
 
@@ -442,7 +442,7 @@ Az első használható Windows-alkalmazáshoz az import és az offline
 köréhez tartoznak; a pontos működési szabályok és a külső szolgáltatások
 használatának feltételei a 12. fejezetben jelzett nyitott kérdések.
 
--   Mikrofonos rögzítés és hanggal aktivált rögzítés, folyamatos
+-   Mikrofonos rögzítés és VAR (Voice Activated Recording), folyamatos
     lemezre írással, az eredeti hang megőrzésével és megszakítás utáni
     helyreállíthatósággal. A hangaktiválás részletes érzékelési,
     előpuffer- és csendkezelési szabályai még nyitottak.
@@ -503,25 +503,39 @@ Ez csak felületi elképzelés, nem végleges dizájn:
 A PC-s felület ne csak a mobilfelület nagyított változata legyen; legyen
 kényelmes hangarchívum- és átiratkezelő munkaállomás.
 
-### Diktálás -- későbbi PC-s funkció
+### Kurzorhoz diktálás -- későbbi, külön PC-s funkció
 
 -   Billentyűkombinációval lehessen diktálást indítani, és a
-    felismert beszédet egy adott jegyzetbe bevinni. A használati élmény
-    a Windows `Win+H` diktálási funkciójához hasonló; ez nem köti ki
-    ugyanannak a billentyűkombinációnak a használatát.
+    felismert beszédet más alkalmazás aktív, szerkeszthető szövegmezőjébe
+    a kurzornál bevinni. A használati élmény a Windows `Win+H`
+    diktálási funkciójához hasonló; ez nem köti ki ugyanannak a
+    billentyűkombinációnak a használatát.
 -   A diktálás a felhasználó által választott STT-motorral és modellel
     működjön. A motorok és modellek képességeit, a támogatott nyelveket
     és platformkorlátokat figyelembe kell venni; nem feltételezhető,
     hogy minden motor támogat folyamatos, valós idejű átírást.
 -   Offline és online motor használatakor is az általános
     motorválasztási, hibakezelési, adatvédelmi és online feldolgozási
-    engedélyezési követelmények érvényesek. A diktálás nem helyettesíti
-    a meglévő rögzítési és átírási funkciókat, és nem veszélyeztetheti
-    a megőrzött eredeti felvételeket.
+    engedélyezési követelmények érvényesek. A diktálás külön
+    munkafolyamat: nem negyedik hangarchívum-rögzítési mód, nem
+    helyettesíti a meglévő rögzítési és átírási funkciókat, és nem
+    veszélyeztetheti a megőrzött eredeti felvételeket.
 
-A célként szolgáló jegyzet köre, a gyorsbillentyű hatóköre és a
-működés további részletei nyitottak; lásd a 12. fejezetet. A funkcióhoz
-nem tartozik meghatározott fejlesztési ütem.
+A támogatott célalkalmazások és mezők köre, a gyorsbillentyű hatóköre és
+a működés további részletei nyitottak; lásd a 12. fejezetet. A
+kurzorhoz diktálás **nem része az első használható Windows-alkalmazásnak**;
+a funkcióhoz nem tartozik meghatározott fejlesztési ütem.
+
+### Szövegfelolvasás (TTS) -- hosszú távú funkció
+
+Később a szöveg és az átiratok hangos felolvasását is támogatni szeretnénk
+offline és online motorokkal. Ez külön funkció, **nem része az első
+használható Windows-alkalmazásnak**. A felolvasás nem módosíthatja az
+eredeti hangfelvételeket vagy az átiratverziókat; online szolgáltatóhoz
+szöveg csak külön, tudatos engedélyezés alapján kerülhet. A célfelületek,
+hangok, nyelvek, kimeneti hang mentése, költségkezelés és pontos
+motorválasztás még tisztázandók; lásd a 12. fejezetet. A funkcióhoz nem
+tartozik fejlesztési ütem.
 
 ### Megjelenési témák -- minden platformon
 
@@ -652,7 +666,7 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
     találjuk meg a külsőleg átnevezett vagy áthelyezett fájlokat?
     Mi történjen, ha a fájl hiányzik vagy több egyezés is lehetséges?
 
-### Hanggal aktivált rögzítés
+### VAR (Voice Activated Recording)
 
 -   A küszöb bármilyen hangra vagy kifejezetten beszédre aktiváljon?
     Hogyan legyen megadva, beállítva és a környezeti zajhoz igazítva?
@@ -687,8 +701,8 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 
 ### Diktálás
 
--   A céljegyzet a Voice Trace saját jegyzete legyen, vagy más
-    alkalmazás aktív szövegmezőjébe is lehessen diktálni?
+-   Mely külső alkalmazások és szerkeszthető szövegmezők támogathatók?
+    Hogyan kerüljük el a jelszómezőkbe és más érzékeny mezőkbe írást?
 -   A billentyűkombináció csak az alkalmazáson belül vagy globálisan is
     működjön? Módosítható legyen-e, és hogyan kezeljük a rendszerrel
     vagy más alkalmazásokkal való ütközéseket?
@@ -696,13 +710,22 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
     aktív mikrofon, és mi történjen, ha a célmező vagy a fókusz
     megváltozik?
 -   A szöveg folyamatosan vagy csak a feldolgozás végén kerüljön a
-    jegyzetbe? Hogyan kezeljük a részleges és javított eredményeket,
+    célmezőbe? Hogyan kezeljük a részleges és javított eredményeket,
     illetve a nem streamingképes motorokat?
 -   A diktálás hangja megőrzendő felvétel legyen-e, és hogyan
     kapcsolódjon a jegyzethez és az átiratverziókhoz? Hogyan védjük a
     meglévő jegyzet tartalmát hiba vagy megszakítás esetén?
 -   Mely PC-s platformokon, milyen jogosultságokkal és technikai
     korlátokkal működjön, különösen külső alkalmazások esetén?
+
+### Szövegfelolvasás (TTS)
+
+-   Mely szövegek és átiratverziók legyenek felolvashatók, és hogyan
+    működjön a kijelölt rész vagy a lejátszás szüneteltetése?
+-   Milyen offline és online motorok, hangok és nyelvek legyenek
+    elérhetők; milyen képességeket kell motorról motorra jelezni?
+-   Tároljuk-e a létrehozott hangot, és hogyan kezeljük a
+    szolgáltatói adatküldési hozzájárulást és a költségeket?
 
 ### Keresés és rendszerezés
 
