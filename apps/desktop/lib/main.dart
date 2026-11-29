@@ -13,6 +13,7 @@ import 'archive_library.dart';
 import 'folder_library.dart';
 import 'l10n/app_localizations.dart';
 import 'language_dropdown.dart';
+import 'local_recording.dart';
 import 'model_dialog.dart';
 import 'runtime_manager.dart';
 import 'transcription.dart';
@@ -128,6 +129,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   final Set<String> _transcriptPaths = {};
   String _searchQuery = '';
   bool _isImporting = false;
+  Directory? _recordingDirectory;
+  WavRecording? _activeRecording;
+  bool _recordingBusy = false;
+  String? _activeRecordingPath;
 
   @override
   void initState() {
@@ -175,9 +180,20 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         await languagePreference.save(_defaultLanguage);
       }
       final folders = await archive.loadFolders();
+      final recordingDirectory = await RecordingDirectoryPreference(
+        supportDirectory,
+        Directory(
+          '${archive.directory.path}${Platform.pathSeparator}Recordings',
+        ),
+      ).load();
+      if (!folders.contains(recordingDirectory.path)) {
+        folders.add(recordingDirectory.path);
+        await archive.saveFolders(folders);
+      }
       final transcriptPaths = await archive.transcriptPaths();
       setState(() {
         _folders.addAll(folders);
+        _recordingDirectory = recordingDirectory;
         _transcriptPaths.addAll(transcriptPaths);
       });
       await _refreshFolders();
@@ -595,6 +611,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _removeFolder(String folder) async {
+    if (folder == _recordingDirectory?.path) return;
     try {
       final library = _archiveLibrary;
       if (library == null) {
@@ -632,6 +649,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   @override
   void dispose() {
     _folderRefreshTimer?.cancel();
+    final recording = _activeRecording;
+    if (recording != null) unawaited(recording.dispose());
     final archive = _archiveLibrary;
     if (archive != null) unawaited(archive.close());
     super.dispose();
@@ -644,6 +663,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       for (final recording in _recordings) recording.path: recording,
     };
     final recordings = recordingsByPath.values.toList();
+    recordings.removeWhere(
+      (recording) => recording.path == _activeRecordingPath,
+    );
     if (normalizedQuery.isEmpty) {
       return recordings;
     }
@@ -743,8 +765,95 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       onThemeChanged: widget.onThemeChanged,
       onLocaleChanged: widget.onLocaleChanged,
       settingsDirectory: _supportDirectory,
+      recordingDirectory: _recordingDirectory,
+      defaultRecordingDirectory: _archiveLibrary == null
+          ? null
+          : Directory(
+              '${_archiveLibrary!.directory.path}${Platform.pathSeparator}Recordings',
+            ),
+      onRecordingDirectoryChanged: _setRecordingDirectory,
+      recordingActive: _activeRecording != null,
     ),
   );
+
+  Future<void> _setRecordingDirectory(Directory? selected) async {
+    if (_activeRecording != null) {
+      throw StateError('Stop recording before changing its folder.');
+    }
+    final archive = _archiveLibrary;
+    final support = _supportDirectory;
+    if (archive == null || support == null) return;
+    final defaultDirectory = Directory(
+      '${archive.directory.path}${Platform.pathSeparator}Recordings',
+    );
+    final directory = selected ?? defaultDirectory;
+    final folders = {..._folders, directory.path}.toList();
+    await directory.create(recursive: true);
+    await archive.saveFolders(folders);
+    await RecordingDirectoryPreference(
+      support,
+      defaultDirectory,
+    ).save(selected);
+    if (!mounted) return;
+    setState(() {
+      _recordingDirectory = directory;
+      _folders
+        ..clear()
+        ..addAll(folders);
+    });
+    await _refreshFolders();
+  }
+
+  Future<void> _toggleRecording() async {
+    if (_recordingBusy) return;
+    setState(() => _recordingBusy = true);
+    try {
+      final active = _activeRecording;
+      if (active == null) {
+        final directory = _recordingDirectory;
+        if (directory == null) return;
+        final recording = WavRecording(directory);
+        try {
+          final file = await recording.start();
+          if (!mounted) {
+            await recording.dispose();
+            return;
+          }
+          setState(() {
+            _activeRecording = recording;
+            _activeRecordingPath = file.path;
+          });
+        } catch (_) {
+          await recording.dispose();
+          rethrow;
+        }
+      } else {
+        try {
+          await active.stop();
+        } finally {
+          _activeRecording = null;
+          _activeRecordingPath = null;
+          try {
+            await active.dispose();
+          } finally {
+            await _refreshFolders();
+          }
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _recordingBusy = false);
+    }
+  }
 
   String _extensionOf(String fileName) {
     final separator = fileName.lastIndexOf('.');
@@ -770,12 +879,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             folders: _folders,
             onRemoveFolder: _removeFolder,
             onSettings: _showSettings,
+            recordingDirectory: _recordingDirectory?.path,
           ),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _TopBar(
+                  onRecord: _toggleRecording,
+                  isRecording: _activeRecording != null,
+                  recordingBusy: _recordingBusy,
                   onImport: _importAudio,
                   onAddFolder: _addFolder,
                   onSelectModel: _selectModel,
@@ -1112,6 +1225,10 @@ class _SettingsDialog extends StatefulWidget {
     required this.onThemeChanged,
     required this.onLocaleChanged,
     required this.settingsDirectory,
+    required this.recordingDirectory,
+    required this.defaultRecordingDirectory,
+    required this.onRecordingDirectoryChanged,
+    required this.recordingActive,
   });
 
   final ThemeMode themeMode;
@@ -1119,6 +1236,10 @@ class _SettingsDialog extends StatefulWidget {
   final ValueChanged<ThemeMode> onThemeChanged;
   final ValueChanged<Locale> onLocaleChanged;
   final Directory? settingsDirectory;
+  final Directory? recordingDirectory;
+  final Directory? defaultRecordingDirectory;
+  final Future<void> Function(Directory?) onRecordingDirectoryChanged;
+  final bool recordingActive;
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
@@ -1129,10 +1250,32 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   late Locale _locale = widget.locale;
   RuntimeOverrides _overrides = const RuntimeOverrides();
   Object? _runtimeError;
+  Directory? _recordingDirectory;
+  Object? _recordingError;
+
+  Future<void> _changeRecordingDirectory(bool reset) async {
+    try {
+      final path = reset ? null : await getDirectoryPath();
+      if (!reset && path == null) {
+        return;
+      }
+      final directory = path == null ? null : Directory(path);
+      await widget.onRecordingDirectoryChanged(directory);
+      if (mounted) {
+        setState(() {
+          _recordingDirectory = directory ?? widget.defaultRecordingDirectory;
+          _recordingError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _recordingError = error);
+    }
+  }
 
   @override
   void initState() {
     super.initState();
+    _recordingDirectory = widget.recordingDirectory;
     _loadOverrides();
   }
 
@@ -1275,6 +1418,51 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                 ),
                 const SizedBox(height: 20),
                 Text(
+                  strings.recordingFolder,
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(strings.recordingFolder),
+                  subtitle: Text(
+                    _recordingDirectory?.path ?? strings.automatic,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      IconButton(
+                        tooltip: strings.chooseRecordingFolder,
+                        onPressed:
+                            widget.defaultRecordingDirectory == null ||
+                                widget.recordingActive
+                            ? null
+                            : () => _changeRecordingDirectory(false),
+                        icon: const Icon(Icons.folder_open),
+                      ),
+                      IconButton(
+                        tooltip: strings.resetRecordingFolder,
+                        onPressed:
+                            widget.recordingActive ||
+                                _recordingDirectory?.path ==
+                                    widget.defaultRecordingDirectory?.path
+                            ? null
+                            : () => _changeRecordingDirectory(true),
+                        icon: const Icon(Icons.restart_alt),
+                      ),
+                    ],
+                  ),
+                ),
+                if (_recordingError != null)
+                  Text(
+                    strings.recordingFailed('$_recordingError'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                const SizedBox(height: 20),
+                Text(
                   strings.runtimeSettings,
                   style: Theme.of(context).textTheme.titleSmall,
                 ),
@@ -1315,11 +1503,13 @@ class _LibrarySidebar extends StatelessWidget {
     required this.folders,
     required this.onRemoveFolder,
     required this.onSettings,
+    required this.recordingDirectory,
   });
 
   final List<String> folders;
   final ValueChanged<String> onRemoveFolder;
   final VoidCallback onSettings;
+  final String? recordingDirectory;
 
   @override
   Widget build(BuildContext context) {
@@ -1392,7 +1582,9 @@ class _LibrarySidebar extends StatelessWidget {
                   ),
                   IconButton(
                     tooltip: strings.removeFolder,
-                    onPressed: () => onRemoveFolder(folders[index]),
+                    onPressed: folders[index] == recordingDirectory
+                        ? null
+                        : () => onRemoveFolder(folders[index]),
                     icon: const Icon(Icons.close, size: 16),
                   ),
                 ],
@@ -1491,6 +1683,9 @@ class _SidebarItem extends StatelessWidget {
 
 class _TopBar extends StatelessWidget {
   const _TopBar({
+    required this.onRecord,
+    required this.isRecording,
+    required this.recordingBusy,
     required this.onImport,
     required this.onAddFolder,
     required this.onSelectModel,
@@ -1505,6 +1700,9 @@ class _TopBar extends StatelessWidget {
   });
 
   final VoidCallback onImport;
+  final VoidCallback onRecord;
+  final bool isRecording;
+  final bool recordingBusy;
   final VoidCallback onAddFolder;
   final VoidCallback onSelectModel;
   final VoidCallback onOpenLibrary;
@@ -1580,6 +1778,20 @@ class _TopBar extends StatelessWidget {
               onPressed: onAddFolder,
               icon: const Icon(Icons.create_new_folder_outlined, size: 18),
               label: Text(strings.addFolder),
+            ),
+            const SizedBox(width: 8),
+            FilledButton.icon(
+              onPressed: libraryReady && !recordingBusy ? onRecord : null,
+              style: isRecording
+                  ? FilledButton.styleFrom(
+                      backgroundColor: colors.errorContainer,
+                      foregroundColor: colors.onErrorContainer,
+                    )
+                  : null,
+              icon: Icon(isRecording ? Icons.stop : Icons.mic, size: 18),
+              label: Text(
+                isRecording ? strings.stopRecording : strings.startRecording,
+              ),
             ),
             const SizedBox(width: 8),
             FilledButton.icon(

@@ -36,6 +36,12 @@ Models are downloaded from the source recommended by whisper.cpp and verified ag
 
 The managed Whisper package is [whisper.cpp b5454](https://github.com/ggml-org/whisper.cpp/releases/tag/b5454), corresponding to v1.9.5 (MIT). The managed FFmpeg package is [Gyan.dev 9.0.2 essentials](https://www.gyan.dev/ffmpeg/builds/), a GPLv3 build downloaded directly from its publisher. Distribution of FFmpeg binaries requires separate license compliance review; the binary is not committed to this repository. Versions are updated deliberately with the application, not automatically to an untested latest release.
 
+## Local recording
+
+On Windows, use **Record** to capture the default microphone and **Stop recording** to finish. Recordings are mono 16 kHz PCM WAV files, written and flushed to disk throughout capture. They appear in the library after stopping and remain available on the next launch; incomplete files are retained after unexpected shutdowns. Windows microphone privacy settings must allow desktop apps to access the microphone. The app does not upload recordings.
+
+The initial recording folder is `%USERPROFILE%\Voice Trace\Recordings`. Change it under **Settings > Recording folder**, or restore the default there. Changing the folder does not move or delete existing recordings; previously used folders remain in the library. Naming and date-based subfolders are not configurable yet. A single WAV file has a roughly 37-hour size limit at this format; continuous multi-day recording and voice activation need segment rotation and separate behavior decisions.
+
 On Windows, the archive is created at `%USERPROFILE%\Voice Trace` on first app launch. It contains `VoiceTrace.sqlite` for folder references and transcript versions, and Whisper model files in `Models`; **Open library** opens this folder. Application data is not stored in the repository.
 
 Voice Trace uses its own database and application support directory. Existing transcripts in this database are preserved when its schema is upgraded.

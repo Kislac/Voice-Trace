@@ -503,6 +503,8 @@ void main() {
     expect(find.text('Audio library'), findsNWidgets(2));
     expect(find.text('No recordings yet'), findsOneWidget);
     expect(find.text('Choose audio files'), findsOneWidget);
+    expect(find.text('Record'), findsOneWidget);
+    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Record')).onPressed, isNull);
     expect(find.text('Open library'), findsOneWidget);
     expect(find.text('About'), findsOneWidget);
     expect(find.byTooltip('Default speech language'), findsOneWidget);
