@@ -12,6 +12,7 @@ import 'package:voice_trace/archive_library.dart';
 import 'package:voice_trace/folder_transcript_export.dart';
 import 'package:voice_trace/l10n/app_localizations.dart';
 import 'package:voice_trace/language_dropdown.dart';
+import 'package:voice_trace/live_transcription.dart';
 import 'package:voice_trace/local_recording.dart';
 import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
@@ -107,9 +108,11 @@ void main() {
       final recording = VoiceActivatedRecording(
         const VarProfile(directory: 'recordings', namePattern: 'VAR'),
       );
+      final preview = ValueNotifier(const LiveTranscriptPreview());
       recording.level.value = 0.5;
       addTearDown(waveform.dispose);
       addTearDown(recording.level.dispose);
+      addTearDown(preview.dispose);
       final thresholds = <double>[];
       final silenceTimes = <int>[];
       var stops = 0;
@@ -141,6 +144,7 @@ void main() {
                     onPause: () async {},
                     varRecording: recording,
                     offlineTranscriptionModel: 'tiny',
+                    livePreview: preview,
                     onThresholdChanged: thresholds.add,
                     onSilenceChanged: silenceTimes.add,
                     onVarSettingsSaved: () => saves++,
@@ -161,6 +165,20 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('Using model: tiny'), findsOneWidget);
+      expect(find.text('Live transcript preview (not saved)'), findsOneWidget);
+      preview.value = const LiveTranscriptPreview(
+        text: 'Interim words',
+        processing: true,
+        skippedAudio: true,
+        backlog: Duration(seconds: 12),
+      );
+      await tester.pump();
+      expect(find.text('Interim words'), findsOneWidget);
+      expect(
+        find.text('Audio waiting for transcription: 12 s'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('skipped in this preview'), findsOneWidget);
       await tester.ensureVisible(find.byType(Slider).first);
       await tester.pumpAndSettle();
       await tester.drag(find.byType(Slider).first, const Offset(70, 0));
@@ -180,6 +198,7 @@ void main() {
       await tester.tap(find.text('Reopen recording'));
       await tester.pumpAndSettle();
       expect(find.text('Live waveform'), findsOneWidget);
+      expect(find.text('Interim words'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

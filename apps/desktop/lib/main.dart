@@ -19,6 +19,7 @@ import 'folder_library.dart';
 import 'folder_transcript_export.dart';
 import 'l10n/app_localizations.dart';
 import 'language_dropdown.dart';
+import 'live_transcription.dart';
 import 'local_recording.dart';
 import 'recording_setup_dialog.dart';
 import 'model_dialog.dart';
@@ -212,6 +213,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   WavRecording? _activeRecording;
   VoiceActivatedRecording? _activeVarRecording;
   final LiveRecordingWaveform _liveWaveform = LiveRecordingWaveform();
+  final ValueNotifier<LiveTranscriptPreview> _livePreview = ValueNotifier(
+    const LiveTranscriptPreview(),
+  );
+  LiveTranscriptionSession? _liveSession;
   BuildContext? _recordingDialogContext;
   bool _recordingDialogOpen = false;
   double _varThreshold = 0.15;
@@ -1439,6 +1444,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _liveSession?.close();
+    _livePreview.dispose();
     _folderRefreshTimer?.cancel();
     final recording = _activeRecording;
     if (recording != null) unawaited(recording.dispose());
@@ -2263,6 +2270,57 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         : 'auto';
   }
 
+  LiveTranscriptionSession? _createLiveSession(
+    String? modelId,
+    String language,
+  ) {
+    final models = whisperModels.where((model) => model.id == modelId);
+    final modelDirectory = _modelDirectory;
+    final support = _supportDirectory;
+    if (models.isEmpty || modelDirectory == null || support == null) {
+      return null;
+    }
+    final model = models.first;
+    final store = WhisperModelStore(modelDirectory);
+    final missingModelMessage = AppLocalizations.of(context)!.modelMissing;
+    Future<RuntimePaths>? runtime;
+    _livePreview.value = const LiveTranscriptPreview();
+    return LiveTranscriptionSession(
+      onUpdate: (preview) {
+        if (mounted) _livePreview.value = preview;
+      },
+      transcribe: (pcm) async {
+        if (!await store.isValid(model)) {
+          throw StateError(missingModelMessage);
+        }
+        final paths = await (runtime ??= RuntimeManager(support)
+            .ensureInstalled((_, _) {}));
+        final settings = await TranscriptionSettingsStore(support).load();
+        final engine = WhisperCppEngine(
+          executable: paths.whisper,
+          ffmpeg: paths.ffmpeg,
+          threads: settings.threadBudget(Platform.numberOfProcessors),
+        );
+        return transcribePcmWindow(
+          pcm,
+          engine: engine,
+          modelPath: store.fileFor(model).path,
+          language: language,
+        );
+      },
+    );
+  }
+
+  void _addLivePcm(Uint8List bytes) {
+    try {
+      _liveSession?.add(bytes);
+    } catch (error) {
+      _liveSession?.close();
+      _liveSession = null;
+      if (mounted) _livePreview.value = LiveTranscriptPreview(error: error);
+    }
+  }
+
   Future<void> _startVarRecording(VarProfile profile) async {
     if (_recordingBusy ||
         _activeRecording != null ||
@@ -2287,11 +2345,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       session = VoiceActivatedRecording(
         profile,
         onPcm: _liveWaveform.addPcm,
+        onRecordedPcm: _addLivePcm,
         onSegmentChanged: () {
           if (!mounted || _activeVarRecording != session) return;
           final wasWriting = _activeRecordingPath != null;
           setState(() => _activeRecordingPath = session.currentPath);
           if (wasWriting && session.currentPath == null) {
+            _liveSession?.endSegment();
             unawaited(_refreshFolders());
             final model = _recordingTranscriptionModel;
             final language = _recordingTranscriptionLanguage;
@@ -2312,6 +2372,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       );
       try {
         _liveWaveform.reset();
+        _liveSession = _createLiveSession(
+          transcriptionModel,
+          _recordingLanguageFor(transcriptionModel),
+        );
         await session.start();
         if (!mounted) {
           await session.dispose();
@@ -2330,6 +2394,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           );
         });
       } catch (_) {
+        _liveSession?.close();
+        _liveSession = null;
         await session.dispose();
         rethrow;
       }
@@ -2377,6 +2443,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       try {
         await active.stop();
       } finally {
+        _liveSession?.close();
+        _liveSession = null;
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
         _recordingStartedAt = null;
@@ -2502,6 +2570,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             normalRecording: normal,
             varRecording: voiceActivated,
             offlineTranscriptionModel: _recordingTranscriptionModel,
+            livePreview: _livePreview,
             currentPath: () => _activeRecordingPath,
             recordedDuration: () =>
                 normal?.recordedDuration ??
@@ -2559,7 +2628,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         Directory(profile.directory),
         namePattern: profile.namePattern,
         microphoneId: profile.microphoneId,
-        onPcm: _liveWaveform.addPcm,
+        onPcm: (bytes) {
+          _liveWaveform.addPcm(bytes);
+          _addLivePcm(bytes);
+        },
         onUnexpectedStop: (_) {
           if (mounted && !_recordingBusy && _activeRecording == recording) {
             unawaited(_stopRecording());
@@ -2568,6 +2640,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       );
       try {
         _liveWaveform.reset();
+        _liveSession = _createLiveSession(
+          transcriptionModel,
+          _recordingLanguageFor(transcriptionModel),
+        );
         final file = await recording.start();
         if (!mounted) {
           await recording.dispose();
@@ -2585,6 +2661,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           );
         });
       } catch (_) {
+        _liveSession?.close();
+        _liveSession = null;
         await recording.dispose();
         rethrow;
       }
@@ -2676,6 +2754,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       try {
         closedFile = await active.stop();
       } finally {
+        _liveSession?.close();
+        _liveSession = null;
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
         _recordingStartedAt = null;

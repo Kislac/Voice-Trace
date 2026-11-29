@@ -24,6 +24,8 @@ Az új normál és VAR (Voice Activated Recording) profilok alapból a beállít
 
 A normál és a VAR rögzítési ablakban külön választható telepített Whisper-modell az opcionális automatikus offline átíráshoz. A választás az adott mód profiljában marad meg, és nem módosítja az alkalmazás általános alapmodelljét. A korábbi, modell nélküli profilok továbbra is az általános választást használják. Telepített modell nélkül is lehet rögzíteni.
 
+Bekapcsolt automatikus offline átírásnál a rögzítési ablak külön, nem mentett élő előnézetet mutat nagyjából 10 másodperces hangablakokból. VAR (Voice Activated Recording) módban csak a ténylegesen mentett szegmensek hangja kerül az előnézetbe; a rövidebb szegmensek lezáráskor indulnak átírásra. A felület jelzi az átírásra váró hang hosszát, a lemaradás miatt kimaradt hangot és a modellhibát; ezek nem szakítják meg és nem módosítják a felvételt. Lassú modellnél az előnézet hiányos lehet. A teljes átirat a felvétel vagy VAR-szegmens lezárása után, külön készül el; az előnézet nem kerül átiratverzióként a tárba. Online élő átírás még nincs.
+
 A fájlnévszűrő melletti átiratkeresővel minden mentett átiratverzió teljes szövegében lehet keresni. A találat a felvételt, a verziót és az egyező szövegrészletet mutatja; kiválasztva az adott verzió nyílik meg az átiratok között. A fájlnév szerinti szűrés ettől független.
 
 A mentett átiratverzió **Átirat szerkesztése** gombjával javítható a teljes szöveg. A **Mentés új verzióként** külön, kézzel javított változatot hoz létre; sem a forrásváltozatot, sem a hangot nem módosítja. A javított verzió nem örökli az eredeti szakaszidőket, mert az igazítás pontatlanná válhat. Az eredeti időbélyeges átirat továbbra is elérhető.

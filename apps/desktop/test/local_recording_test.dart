@@ -176,6 +176,7 @@ void main() {
       addTearDown(() => directory.delete(recursive: true));
       final recorder = _TestAudioRecorder();
       final closedSegments = <String>[];
+      final previewBytes = <int>[];
       late final VoiceActivatedRecording session;
       session = VoiceActivatedRecording(
         VarProfile(
@@ -184,6 +185,7 @@ void main() {
           threshold: 0.1,
         ),
         recorder: recorder,
+        onRecordedPcm: (bytes) => previewBytes.addAll(bytes),
         onSegmentChanged: () {
           if (session.currentPath != null) return;
           final path = session.lastSegmentPath!;
@@ -199,6 +201,7 @@ void main() {
       recorder.samples.add(Uint8List(32000));
       recorder.samples.add(Uint8List(32000));
       expect(directory.listSync(), isEmpty);
+      expect(previewBytes, isEmpty);
       expect(session.currentPath, isNull);
       recorder.samples.add(Uint8List.fromList([0, 64]));
       final firstPath = session.currentPath!;
@@ -214,6 +217,7 @@ void main() {
       expect(session.currentPath, isNull);
       final firstLength = File(firstPath).lengthSync();
       expect(firstLength, 44 + 32002 + 96000);
+      expect(previewBytes.length, firstLength - 44);
       expect(session.lastSegmentPath, firstPath);
       expect(closedSegments, [firstPath]);
       expect(
@@ -229,6 +233,7 @@ void main() {
       expect(closedSegments, [firstPath, secondPath]);
       expect(File(firstPath).lengthSync(), firstLength);
       expect(File(secondPath).lengthSync(), 46);
+      expect(previewBytes.length, firstLength - 44 + 2);
     },
   );
 

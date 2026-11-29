@@ -8,6 +8,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:record/record.dart';
 
 import 'l10n/app_localizations.dart';
+import 'live_transcription.dart';
 import 'local_recording.dart';
 
 class RecordingSetupDialog extends StatefulWidget {
@@ -495,6 +496,7 @@ class LiveRecordingDialog extends StatefulWidget {
     this.normalRecording,
     this.varRecording,
     this.offlineTranscriptionModel,
+    this.livePreview,
     this.threshold = 0.15,
     this.silenceSeconds = 3,
     this.onThresholdChanged,
@@ -514,6 +516,7 @@ class LiveRecordingDialog extends StatefulWidget {
   final WavRecording? normalRecording;
   final VoiceActivatedRecording? varRecording;
   final String? offlineTranscriptionModel;
+  final ValueListenable<LiveTranscriptPreview>? livePreview;
   final double threshold;
   final int silenceSeconds;
   final ValueChanged<double>? onThresholdChanged;
@@ -652,6 +655,46 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                             widget.offlineTranscriptionModel!,
                           ),
                         ),
+                        if (widget.livePreview != null)
+                          ValueListenableBuilder<LiveTranscriptPreview>(
+                            valueListenable: widget.livePreview!,
+                            builder: (context, preview, child) => Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                const SizedBox(height: 12),
+                                Text(
+                                  strings.liveTranscriptDraft,
+                                  style: Theme.of(context).textTheme.titleSmall,
+                                ),
+                                Text(
+                                  strings.liveTranscriptDelay(
+                                    preview.backlog.inSeconds,
+                                  ),
+                                ),
+                                if (preview.processing)
+                                  Text(strings.liveTranscriptProcessing),
+                                if (preview.skippedAudio)
+                                  Text(strings.liveTranscriptSkipped),
+                                if (preview.error != null)
+                                  Text(
+                                    strings.liveTranscriptError(
+                                      '${preview.error}',
+                                    ),
+                                    style: TextStyle(
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .error,
+                                    ),
+                                  ),
+                                if (preview.text.isEmpty &&
+                                    preview.error == null)
+                                  Text(strings.liveTranscriptWaiting)
+                                else if (preview.text.isNotEmpty)
+                                  SelectableText(preview.text),
+                                Text(strings.liveTranscriptFinalNote),
+                              ],
+                            ),
+                          ),
                       ],
                       const SizedBox(height: 12),
                       Wrap(

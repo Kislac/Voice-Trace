@@ -524,6 +524,7 @@ class VoiceActivatedRecording {
     this.onSegmentChanged,
     this.onUnexpectedStop,
     this.onPcm,
+    this.onRecordedPcm,
     AudioRecorder? recorder,
   }) : _recorder = recorder ?? AudioRecorder(),
        _segmenter = VarSegmenter(
@@ -536,6 +537,7 @@ class VoiceActivatedRecording {
   final void Function()? onSegmentChanged;
   final void Function(RecordStop)? onUnexpectedStop;
   final void Function(Uint8List)? onPcm;
+  final void Function(Uint8List)? onRecordedPcm;
   final AudioRecorder _recorder;
   final VarSegmenter _segmenter;
   final ValueNotifier<double> level = ValueNotifier<double>(0);
@@ -630,7 +632,10 @@ class VoiceActivatedRecording {
     try {
       final chunk = _segmenter.process(bytes);
       if (chunk.started) _openSegment();
-      if (chunk.bytes != null) _writer!.write(chunk.bytes!);
+      if (chunk.bytes != null) {
+        _writer!.write(chunk.bytes!);
+        onRecordedPcm?.call(chunk.bytes!);
+      }
       if (chunk.ended) _closeSegment();
       onPcm?.call(bytes);
       final now = DateTime.now();
