@@ -138,17 +138,26 @@ szolgáltatók, szinkronizálási szabályok, konfliktuskezelés, titkosítás
 -   A Quick Record az utolsó, beállítóablakból sikeresen elindított
     hagyományos felvétel mentett profilját használja. A beállítások
     szerkesztése vagy a sikertelen indítás önmagában nem módosítja ezt
-    a profilt. A VAR (Voice Activated Recording) indításának a Quick
-    Record profiljára gyakorolt hatása még tisztázandó.
--   Mikrofonvesztéskor az alkalmazás ne váltson észrevétlenül másik
-    bemenetre. Automatikus váltás csak előzetesen jóváhagyott tartalék
-    bemenetre történhet; ennek hiányában az érintett rögzítést le kell
-    állítani. A váltás vagy leállás és az esetleges hangkimaradás legyen
-    látható.
+    a profilt. Az első Quick Record a hagyományos felvétel beállítóablakát
+    nyissa meg. A VAR (Voice Activated Recording) külön mentett profilt
+    és indítási pontot kap, nem módosítja a Quick Record profilját.
+-   A felhasználó választhassa ki és próbálhassa ki a mikrofonbemenetet.
+    Mikrofonvesztéskor az érintett rögzítést le kell állítani és a
+    kimaradást jelezni; automatikus tartalék mikrofonra váltás egyelőre
+    nem része a célfunkciónak.
 -   A felület külön jelezze az aktív mikrofont és a hang lemezre
     mentésének állapotát. A részleges, megszakítás után visszaállítható
     fájlok legyenek felismerhetők; a mikrofon aktív állapota önmagában
     nem jelenthet sikeresen mentett felvételt.
+-   Normál rögzítésnél lehessen szüneteltetni és folytatni: folytatáskor
+    ugyanabba a hangfájlba íródjon a további hang, ne keletkezzen új fájl.
+    Az eltelt idő és a ténylegesen rögzített hang hossza különüljön el.
+-   Normál alkalmazásbezáráskor és rendszeraltatáskor az aktív felvételt
+    biztonságosan le kell zárni. Ébresztés után alapértelmezés szerint
+    ne folytatódjon automatikusan; a folytatás külön választható beállítás
+    lehet, a platform lehetőségeinek és a hangkimaradás jelölésének
+    figyelembevételével. Lemezbeteléskor a már mentett hang maradjon meg,
+    a további veszteségről figyelmeztetni kell.
 
 ### VAR (Voice Activated Recording) -- az első Windows-kör része
 
@@ -157,12 +166,16 @@ VAR (Voice Activated Recording) lehetőség. A hosszabb, akár több napos
 megfigyelési időszakok pontos működési és platformkorlátai még
 tisztázandók.
 
--   Az aktiválást állítható hangküszöb vezérelje: az alkalmazás ne
+-   Az aktiválást első körben hangalapú, állítható hangküszöb vezérelje: az alkalmazás ne
     rögzítse folyamatosan az egész megfigyelési időszakot.
--   Az aktiválás előtti hangból egy 2--3 másodperces előpuffer kerüljön a
-    felvételbe, hogy a hang eleje lehetőség szerint ne vesszen el.
--   A rögzítés végét egy csendidő határozza meg; az egyes rögzített
+-   Az aktiválás előtti hangból állítható, 1--3 másodperces előpuffer
+    kerüljön a felvételbe, hogy a hang eleje lehetőség szerint ne vesszen el.
+-   A rögzítés végét állítható csendidő határozza meg; alapértéke
+    3 másodperc. Az egyes rögzített
     szakaszok külön hangfájlokba kerüljenek.
+-   A hangküszöb és a csendidő a megfigyelés közben is állítható legyen.
+    Az aktuális bemeneti jelszint a beállításkor, az aktív rögzítés
+    alatt és a szakaszok közötti figyeléskor is legyen látható.
 -   A szakaszokhoz a meglévő offline és online átírási lehetőségek is
     legyenek elérhetők, az adott motor és platform képességeinek,
     valamint az online feldolgozásra vonatkozó engedélyeknek megfelelően.
@@ -171,7 +184,7 @@ tisztázandók.
     Az aktív szakaszra a rögzítés közbeni biztonságos mentés és a
     lehető legnagyobb mértékű helyreállíthatóság követelménye is érvényes.
 
-Az aktiválás és a csend pontos szabályai, az előpuffer kezelése, a
+Az aktiválás és a csend részletes szabályai, az előpuffer kezelése, a
 szakaszok rendszerezése és a platformkorlátok még tisztázandók; lásd a
 12. fejezetet. A funkció első Windows-körös cél, de ezek a részletek
 nem tekinthetők lezárt követelménynek.
@@ -191,20 +204,27 @@ Felmerült formátumok:
 
 Az alkalmazásnak a támogatott importformátumokat és a saját rögzítési
 formátumot külön is kezelnie kell.
+Az első választó jelöltje WAV és MP3, valamint vizsgálandó a veszteségmentes,
+tömörített FLAC. Kimeneti opció csak akkor jelenjen meg, ha az adott
+Windowsos rögzítési út mellett a folyamatos mentés és a megszakítás utáni
+helyreállítás követelménye igazolható. Ha ez MP3-nál nem teljesül, az
+eredeti megőrzése mellett külön MP3-export vizsgálandó; a végleges
+első formátumkészlet még nyitott.
 
 ## 5. Beszédfelismerés (STT)
 
 ### Általános követelmények
 
 -   Offline és online beszédfelismerés is legyen.
--   Az átírási folyamat automatikusan induljon a felhasználó
-    alapértelmezett motorjával; a felvétel közbeni részleges feldolgozás
-    is támogatandó, ha az adott motor és platform lehetővé teszi.
+-   Ha a felvételi profilban átírás van kiválasztva, a feldolgozás a
+    felvétellel induljon a választott offline és/vagy online motorral.
+    Kikapcsolt átírásnál ne induljon automatikus feldolgozás; a felvétel
+    közbeni részleges eredmény a motor és platform képességétől függ.
 -   A folyamatos, valós idejű szövegmegjelenítés nem minden motor
     esetében elvárás; az utólagos átírás kötelező.
 -   Rögzítés közben törekedni kell folyamatos vagy közel valós idejű
     átírásra offline és online motorral is, amennyiben az adott motor
-    támogatja. A streamingképes motornál folyamatos részleges eredmény,
+    támogatja. A kiválasztott átírás a felvétellel induljon; a streamingképes motornál folyamatos részleges eredmény,
     más motor esetén képességeihez illeszkedő, időzített rövid
     feldolgozási ablakok használhatók. A feldolgozási hangrészletek
     memóriája és várakozó sora legyen korlátos; a késés és az esetleges
@@ -472,7 +492,11 @@ használatának feltételei a 12. fejezetben jelzett nyitott kérdések.
     rögzítési hely, a sima mappa vagy dátum/óra szerinti almappázás,
     valamint a fájlnév prefixe, suffixe és dátum-/időelemei legyenek
     beállíthatók. A kezdő értékek és a névütközések kezelése még
-    tisztázandó.
+    tisztázandó. Javasolt alapnév: `Recording-[YYYY-MM-DD]_[HH-MM-SS]`,
+    helyi dátummal és idővel; a felhasználó dátum-/időelemeket,
+    szabad prefixet és suffixet, valamint `[00001]` alakú számlálót
+    illeszthessen a mintába. A felülírás tilos; az ütközés pontos
+    feloldása és a stabil belső azonosító még tisztázandó.
 -   Az importált és saját hangok offline átírása mellett legalább egy
     jó minőségű külső STT API is legyen használható. A szolgáltató
     minőségi kiválasztási szempontjai, adatküldési engedélye és
@@ -681,7 +705,8 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 -   Alapértelmezett rögzítési formátum és minőség.
 -   Támogatott importformátumok.
 -   Hang normalizálása, csatornák, mintavételi frekvencia.
--   Felvétel szüneteltetése és folytatása.
+-   VAR (Voice Activated Recording) esetén mit jelentsen a szünet és
+    folytatás? Normál felvételnél egyetlen fájlba folytatódik a hang.
 -   Sérült vagy részleges felvételek helyreállítása.
 -   Mi legyen a saját rögzítések alapmappája, az almappázás és
     fájlnévminta alapértéke? Hogyan kezeljük a névütközést és a
@@ -692,12 +717,13 @@ válaszokat, és ne tekintse őket lezárt követelménynek.
 
 ### VAR (Voice Activated Recording)
 
--   A küszöb bármilyen hangra vagy kifejezetten beszédre aktiváljon?
-    Hogyan legyen megadva, beállítva és a környezeti zajhoz igazítva?
--   Az előpuffer pontos hossza a 2--3 másodperces tartományban
-    állítható legyen-e? Hogyan kezeljük a megfigyelés indítását, amikor
+-   A hangalapú aktiválás küszöbét hogyan mérjük, állítsuk be és
+    igazítsuk a környezeti zajhoz? Hogyan szűrjük a rövid zajokat?
+-   Az 1--3 másodperces előpuffer alapértéke mennyi legyen? Hogyan
+    kezeljük a megfigyelés indítását, amikor
     még nem áll rendelkezésre a teljes előzmény?
--   A csendidő állítható legyen-e, mikor induljon és mi indítsa újra?
+-   A csendidő mikor induljon és mi indítsa újra? A megfigyelés közbeni
+    módosítás mikortól lépjen életbe?
     A lezárást megelőző csend maradjon-e a fájlban? Hogyan kezeljük az
     újabb aktiválást közvetlenül egy szakasz lezárása után, illetve az
     előpuffer esetleges átfedését?
