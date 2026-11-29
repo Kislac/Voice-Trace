@@ -11,9 +11,9 @@ A cél három jól megkülönböztethető belépési pont és egy közös, élő
 ## Belépési pontok és navigáció
 
 - A könyvtár elsődleges műveletei között legyen **Quick Record** mikrofon ikonnal, **Normal Record...** beállításokat jelző ikonnal és **VAR (Voice Activated Recording) Record...** hangaktiválási ikonnal. Keskeny ablaknál a beállítást nyitó két művelet rögzítési menübe kerülhet; a gyorsindítás és az aktív állapot maradjon könnyen elérhető.
-- **Quick Record:** az utoljára elmentett rögzítési profillal azonnal próbálja indítani a felvételt, beállító ablak nélkül, majd megnyitja az élő nézetet. Ez a profil hangaktivált módot és korábban jóváhagyott átírási beállítást is tartalmazhat; a tényleges beállítás és a célhely mindig látszódjon. Új telepítéskor külön, még egyeztetendő alapérték kell. Eszközhiba esetén ne jelenjen meg hamis "rögzít" állapot.
+- **Quick Record:** az utolsó, beállítóablakból sikeresen elindított Normal Record mentett profiljával azonnal próbálja indítani a felvételt, beállító ablak nélkül, majd megnyitja az élő nézetet. A tényleges beállítás és a célhely mindig látszódjon. Új telepítéskor külön, még egyeztetendő alapérték kell. Eszközhiba esetén ne jelenjen meg hamis "rögzít" állapot.
 - **Normal Record...:** ugyanazt a rögzítési beállítóablakot nyitja meg normál módra állítva. **VAR (Voice Activated Recording) Record...:** ezt az ablakot hangaktivált módra állítva nyitja meg, a kapcsolódó mezők fókuszával. A gombok ne külön rögzítőmotorokat jelentsenek: indítás után közös állapotkezelés és élő nézet következik.
-- A beállítóablak **Felvétel indítása** művelete csak érvényes konfigurációval aktív; **Mégse** nem hoz létre fájlt. Az ablakban változtatott profil mentésének és a Quick Record általi használatának szabálya legyen egyértelmű; lásd az egyeztetendő döntéseket.
+- A beállítóablak **Felvétel indítása** művelete csak érvényes konfigurációval aktív; **Mégse** nem hoz létre fájlt és nem változtat profilt. A sikeresen elindított Normal Record konfigurációja válik a Quick Record mentett profiljává; sikertelen indításkor maradjon a korábbi profil. A mentés sikertelenségét jelezni kell. A VAR (Voice Activated Recording) Record... hatását a mentett profilra még el kell dönteni.
 - Aktív felvételkor az indítógombok helyén vagy mellett tartós, minden képernyőről elérhető **Rögzítés folyik / Vissza a felvételhez** jelzés kell. A párbeszédablak bezárása vagy az ablak minimalizálása önmagában ne állítsa le a felvételt; a leállítás legyen tudatos művelet.
 - Az aktív felvétel alatt ne lehessen második rögzítést véletlenül indítani vagy a célmappát az éppen nyitott fájl alatt módosítani. A beállítások módosításának hatálya csak a következő felvételre terjedjen ki; ezt a felület jelezze.
 
@@ -30,7 +30,7 @@ A cél három jól megkülönböztethető belépési pont és egy közös, élő
 
 **VAR (Voice Activated Recording) beállításainak javaslata:** látható, próbahanggal ellenőrizhető hangküszöb; csendidő; a követelmény szerinti 2-3 másodperces előpuffer; külön szakaszfájlnév-minta és csoportosítás munkamenethez. A kezelőfelület külön mutassa a megfigyelés időtartamát és a ténylegesen rögzített hang hosszát. A küszöb mértéke, a beszéd/hang megkülönböztetése, a hiszterézis és a túl rövid szakaszok szabálya még nincs eldöntve. A soha nem aktiválódó előpuffer kezelését adatvédelmi szempontból külön tisztázni kell.
 
-**Profilok:** a Quick Record az utoljára elmentett rögzítési profilt használja; ez a választás a mostani tervezési egyeztetés eredménye. Online adatküldést nem kapcsolhat be észrevétlenül: csak korábban kifejezetten jóváhagyott online profillal történhet, az aktív állapot jól látható jelzésével. Nyitott, hogy a Normal Record... vagy a VAR (Voice Activated Recording) Record... indítása automatikusan elmenti-e az új profilt, vagy ehhez külön **Mentés alapértelmezettként** művelet kell.
+**Profilok:** a Quick Record a legutóbb sikeresen elindított Normal Record beállításait használja; ezt az indítás után kell tartósan menteni. A VAR (Voice Activated Recording) Record... profilhatása és az első indítás alapértékei még nyitottak. Online adatküldést a Quick Record nem kapcsolhat be észrevétlenül: csak korábban kifejezetten jóváhagyott online beállítással történhet, az aktív állapot jól látható jelzésével.
 
 ## Több egyidejű mikrofon: mérhető kísérlet
 
@@ -44,7 +44,7 @@ A próba két vagy több eltérő mikrofont, azonos beszédhelyzetet és egymás
 - Élő hanghullám vagy jelszint a valódi mikrofonmintákból; vizuális jelzés néma vagy leválasztott bemenetre. A kirajzolás ritkítva, az audiofolyam mentésétől elkülönítve fusson. Szín mellett szöveg és akadálymentes állapotjelzés is kell.
 - Eltelt munkamenet-idő, aktuális fájl vagy szakasz időtartama, célmappa, aktuális fájlnév, a legutóbbi biztonságos lemezre írás és elegendő szabad hely jelzése. VAR (Voice Activated Recording) esetén szakaszszám, utolsó szakasz és csendidőből hátralévő idő, ha értelmezhető.
 - **Leállítás és mentés** világos visszajelzéssel. A szünet/folytatás külön döntés: hagyományos felvételnél egy vagy több fájl legyen-e, hangaktivált módban mit jelent a szünet. A bezárás és a kilépés viselkedése ne legyen azonos a fájl törlésével.
-- Átírás panel: motoronként külön állapot (nem indult, folyamatban, kész, hibás), élő részleges szöveg csak ha a motor erre képes; különben világos "lezárás után" jelzés. Online és offline eredmények ne írják felül egymást, a részleges szöveg ne tűnjön véglegesnek.
+- Átírás panel: motoronként külön állapot (nem indult, folyamatban, kész, hibás), a tényleges késés és az utolsó feldolgozott hangidő. Streamingképes motornál folyamatos részleges szöveg, más motornál a lehetőségekhez mérten rövid, időzített feldolgozási ablakok; ha egyik sem támogatott, világos "lezárás után" jelzés. Online és offline eredmények ne írják felül egymást, a részleges szöveg ne tűnjön véglegesnek.
 - VAR (Voice Activated Recording) esetén a lezárt szakaszok listája időbélyeggel, fájlnévvel, hosszal és átírási állapottal. A felvétel után a könyvtárból a munkamenet és az egyedi fájlok is visszakereshetők legyenek; az összekapcsoláshoz stabil azonosító szükséges, nem csak fájlnév.
 
 ## Későbbi, alkalmazáson kívüli diktálás
@@ -55,12 +55,14 @@ A Windows `Win+H` élményéhez hasonló, saját választható STT-motorral műk
 
 - Az eredeti hang folyamatosan lemezre íródik és megmarad átírási, hálózati vagy alkalmazáshiba után is. Újraindításkor a részleges fájlok külön "helyreállítható" állapotot kapjanak; javítás soha ne írja felül az egyetlen eredetit.
 - A névütközés, újraindítás, lemezbetelés, írásvédett/eltűnt célmappa, mikrofonvesztés és leállítás közbeni hiba kapjon egyértelmű, cselekvést segítő jelzést. A rögzítési hibát ne fedje el a sikeres átírás, és az átírási hiba ne törölje a hangot.
+- Mikrofonvesztéskor csak előre jóváhagyott tartalék bemenetre lehet automatikusan váltani; különben az érintett rögzítés leáll. A váltás, az időbeli kimaradás, a mikrofon aktivitása és a tényleges lemezre írás állapota egymástól megkülönböztetve jelenjen meg.
+- A hang mentése és az átíráshoz szükséges, időbélyegzett memóriabeli hangrészletek kezelése legyen egymástól független. A feldolgozási sor korlátos legyen: ha a motor lemarad, az átírás késése vagy kimaradása látszódjon, de az eredeti hang folyamatos írása ne álljon meg. Az ablakok hossza, átfedése és a lemaradás kezelése motoronként tisztázandó.
 - Hosszú rögzítésnél fájlméret-alapú biztonságos szegmentálás és a szakaszok közötti folytonosság/kimaradás jelölése kell; enélkül a jelenlegi WAV-korlát nem teljesíti a korlátlan felvételi célkitűzést.
 - Online feldolgozás előtt felhasználói hozzájárulás, szolgáltató, továbbított adatok és várható költség bemutatása; titkok nem kerülhetnek felvételfájlba vagy naplóba. Az offline mód maradjon használható kapcsolat nélkül.
 
 ## Ellenőrizhető elfogadási pontok (tervezet)
 
-- Quick Record egy művelettel az utoljára mentett profillal indul; Normal Record... és VAR (Voice Activated Recording) Record... ugyanazt a beállítóablakot nyitja eltérő előválasztott móddal. Mindhárom ugyanabba az élő nézetbe jut, azonos mentési garanciával.
+- Quick Record egy művelettel a legutóbb sikeresen indított Normal Record mentett profiljával indul; a beállítások szerkesztése vagy sikertelen indítás nem változtatja meg azt. Normal Record... és VAR (Voice Activated Recording) Record... ugyanazt a beállítóablakot nyitja eltérő előválasztott móddal. Mindhárom ugyanabba az élő nézetbe jut, azonos mentési garanciával.
 - A rögzítési nézet állapota, ideje, hullámformája és célfájlja összhangban van a valódi mentéssel; ablak bezárásakor és alkalmazás újraindításakor nem vész el észrevétlenül a hang.
 - A fájlnév-előnézet megfelel a tényleges fájlnak, a hangaktivált szakaszok ugyanahhoz a munkamenethez tartoznak, és egyik út sem ír felül korábbi eredetit.
 - Offline, online, mindkettő és kikapcsolt átírás külön-külön ellenőrizhető, az egyes motorok képességeinek és az adatküldési engedélynek megfelelően. A hang akkor is elkészül, ha egyik átírás sem sikerül.
@@ -68,14 +70,14 @@ A Windows `Win+H` élményéhez hasonló, saját választható STT-motorral műk
 
 ## Egyeztetendő döntések, megvalósítás előtt
 
-1. Az utoljára mentett profil milyen alapértékkel jön létre első indításkor? A korábban jóváhagyott online átírásra van-e mindig érvényes hozzájárulás, vagy indításkor újra meg kell erősíteni?
-2. A Normal Record... és VAR (Voice Activated Recording) Record... módosításai csak a következő felvételre vagy mentéskor tartósan érvényesek? A mód előválasztása felülírhatja-e a mentett profil módját?
+1. Az első Normal Record előtt milyen alapértékkel induljon a Quick Record? A korábban jóváhagyott online átírásra van-e mindig érvényes hozzájárulás, vagy indításkor újra meg kell erősíteni?
+2. A VAR (Voice Activated Recording) Record... sikeres indítása módosítsa-e a Quick Record profilját, vagy legyen a hangaktivált módnak külön mentett profilja?
 3. Mely kimeneti formátumok és minőségek kerülnek ténylegesen az első választóba, milyen megszakítás utáni helyreállítási garanciával?
 4. Mi legyen a fájlnév- és almappaminta alapértéke, időzónája és ütközéskezelése? Milyen stabil munkamenet- és szakaszazonosító kell?
-5. Pontosan mikor induljon az offline/online átírás, van-e élő szöveg az adott motornál, és hogyan kezeljük a kettős eredményt, a sorba állítást és a költséghatárt?
+5. Pontosan mikor induljon az offline/online átírás, mely motornál működik folyamatos stream és hol csak közel valós idejű ablakos feldolgozás? Milyen hosszú és átfedő legyen az ablak, mi történjen lemaradáskor, és hogyan kezeljük a kettős eredményt és a költséghatárt?
 6. VAR (Voice Activated Recording): hang vagy beszéd indítson, mennyi előpuffer/csend maradjon a fájlban, mikor zárjon szakaszt, és hogyan jelenjenek meg a kimaradások?
 7. Mit tegyen a felület ablakbezáráskor, rendszeraltatáskor, eszközvesztéskor és lemezbeteléskor? Legyen-e szünet gomb, és hogyan folytatható biztonságosan?
-8. A mentett mikrofon eltűnésekor kérdezzünk, állítsuk le a felvételt, vagy használjunk előre jóváhagyott tartalék eszközt? Több bemenet esetén milyen mérhető javulás igazolja a szinkronizálás költségét?
+8. A tartalék mikrofon előzetes jóváhagyása és a kimaradás időbélyegzése hogyan működjön? Több bemenet esetén milyen mérhető javulás igazolja a szinkronizálás költségét?
 9. A későbbi diktálás mely külső alkalmazások aktív mezőjébe írhat? Mi legyen a gyorsbillentyű és a diktált hang megőrzésének szabálya?
 
 E döntések után a közös rögzítési állapotok és profil, a Windows mikrofon/mentés adapter, majd a párbeszédablakok és az átírási sor külön-külön tesztelhető feladatokra bonthatók. Ez függőségi bontás, nem időbeli vállalás.

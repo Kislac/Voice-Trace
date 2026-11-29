@@ -135,6 +135,20 @@ szolgáltatók, szinkronizálási szabályok, konfliktuskezelés, titkosítás
     figyelembevételével.
 -   Váratlan alkalmazásleállás esetén a lehető legtöbb rögzített
     hanganyag legyen visszaállítható.
+-   A Quick Record az utolsó, beállítóablakból sikeresen elindított
+    hagyományos felvétel mentett profilját használja. A beállítások
+    szerkesztése vagy a sikertelen indítás önmagában nem módosítja ezt
+    a profilt. A VAR (Voice Activated Recording) indításának a Quick
+    Record profiljára gyakorolt hatása még tisztázandó.
+-   Mikrofonvesztéskor az alkalmazás ne váltson észrevétlenül másik
+    bemenetre. Automatikus váltás csak előzetesen jóváhagyott tartalék
+    bemenetre történhet; ennek hiányában az érintett rögzítést le kell
+    állítani. A váltás vagy leállás és az esetleges hangkimaradás legyen
+    látható.
+-   A felület külön jelezze az aktív mikrofont és a hang lemezre
+    mentésének állapotát. A részleges, megszakítás után visszaállítható
+    fájlok legyenek felismerhetők; a mikrofon aktív állapota önmagában
+    nem jelenthet sikeresen mentett felvételt.
 
 ### VAR (Voice Activated Recording) -- az első Windows-kör része
 
@@ -188,6 +202,14 @@ formátumot külön is kezelnie kell.
     is támogatandó, ha az adott motor és platform lehetővé teszi.
 -   A folyamatos, valós idejű szövegmegjelenítés nem minden motor
     esetében elvárás; az utólagos átírás kötelező.
+-   Rögzítés közben törekedni kell folyamatos vagy közel valós idejű
+    átírásra offline és online motorral is, amennyiben az adott motor
+    támogatja. A streamingképes motornál folyamatos részleges eredmény,
+    más motor esetén képességeihez illeszkedő, időzített rövid
+    feldolgozási ablakok használhatók. A feldolgozási hangrészletek
+    memóriája és várakozó sora legyen korlátos; a késés és az esetleges
+    átírási kimaradás látható legyen. A részleges eredmény nem végleges
+    átirat, és a hang lemezre mentését a feldolgozás nem akadályozhatja.
 -   A felvétel utáni, utólagos átírás is legyen támogatott.
 -   A rendszer többnyelvű legyen; az elérhető nyelvek az adott modelltől
     vagy szolgáltatótól függenek.
@@ -461,7 +483,9 @@ használatának feltételei a 12. fejezetben jelzett nyitott kérdések.
 -   Rögzítés közben legyen elérhető élő átírás offline, online vagy a
     két mód egyidejű használatával, az adott motorok tényleges
     képességeihez igazodva. A részleges eredmény különüljön el a
-    lezárt átirattól; az átírás hibája ne szakítsa meg a hangrögzítést.
+    lezárt átirattól; nem streamingképes motornál közel valós idejű,
+    rövid ablakokkal történő feldolgozás is elfogadható. A késés legyen
+    látható, az átírás hibája ne szakítsa meg a hangrögzítést.
 -   Legyen időbélyeges, értelmes szakaszokra bontott, kereshető
     átirat, a megfelelő hangrészhez ugrással. Mondatszintű
     időbélyegzés a cél; a hiányzó vagy becsült időadatot nem szabad
