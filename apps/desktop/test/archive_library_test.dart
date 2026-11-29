@@ -5,6 +5,34 @@ import 'package:sqlite3/sqlite3.dart';
 import 'package:voice_trace/archive_library.dart';
 
 void main() {
+  test('persists user settings alongside existing archive data', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_settings_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final library = await ArchiveLibrary.open(directory);
+    try {
+      expect(await library.loadSetting('theme'), isNull);
+      await library.saveFolders(['recordings']);
+      await library.saveSetting('theme', 'dark');
+      await library.saveSetting('selected_model', 'tiny');
+      await library.saveSetting('speech_language', 'hu');
+      await library.saveSetting('theme', 'light');
+    } finally {
+      await library.close();
+    }
+
+    final reopened = await ArchiveLibrary.open(directory);
+    try {
+      expect(await reopened.loadSetting('theme'), 'light');
+      expect(await reopened.loadSetting('selected_model'), 'tiny');
+      expect(await reopened.loadSetting('speech_language'), 'hu');
+      expect(await reopened.loadFolders(), ['recordings']);
+    } finally {
+      await reopened.close();
+    }
+  });
+
   test('migrates existing transcripts and stores language metadata', () async {
     final directory = await Directory.systemTemp.createTemp(
       'voice_trace_migration_',

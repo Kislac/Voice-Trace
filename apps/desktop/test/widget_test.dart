@@ -392,6 +392,48 @@ void main() {
     expect(find.text('Afrikaans - Afrikaans'), findsOneWidget);
   });
 
+  testWidgets('model dialog lists existing files without hashing them', (
+    tester,
+  ) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'voice_trace_model_ui_',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    File('${directory.path}/${whisperModels.first.filename}')
+        .writeAsStringSync('invalid model');
+    await tester.runAsync(() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ModelDialog(
+              modelDirectory: directory,
+              settingsDirectory: directory,
+            ),
+          ),
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    });
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Select tiny'), findsOneWidget);
+    expect(
+      tester
+          .widget<IconButton>(
+            find.ancestor(
+              of: find.byTooltip('Select tiny'),
+              matching: find.byType(IconButton),
+            ),
+          )
+          .onPressed,
+      isNotNull,
+    );
+  });
+
   testWidgets('shows model download percentage when known', (tester) async {
     for (final locale in [const Locale('en'), const Locale('hu')]) {
       Future<void> showProgress(double? progress) => tester.pumpWidget(
@@ -504,8 +546,17 @@ void main() {
     expect(find.text('No recordings yet'), findsOneWidget);
     expect(find.text('Choose audio files'), findsOneWidget);
     expect(find.text('Record'), findsOneWidget);
-    expect(tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Record')).onPressed, isNull);
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Record'))
+          .onPressed,
+      isNull,
+    );
     expect(find.text('Open library'), findsOneWidget);
+    expect(find.text('Models'), findsOneWidget);
+    expect(find.text('Select model'), findsOneWidget);
+    expect(find.text('Language'), findsOneWidget);
+    expect(find.text('Automatic'), findsOneWidget);
     expect(find.text('About'), findsOneWidget);
     expect(find.byTooltip('Default speech language'), findsOneWidget);
     expect(find.byType(LanguageDropdown), findsNothing);

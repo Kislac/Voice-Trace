@@ -39,13 +39,19 @@ class ArchiveLibrary {
     try {
       final version =
           database.select('PRAGMA user_version').first.values.first as int;
-      if (version > 2) {
+      if (version > 3) {
         throw StateError('Unsupported archive database version: $version');
       }
       database.execute('PRAGMA foreign_keys = ON');
       database.execute('''
         CREATE TABLE IF NOT EXISTS folders (
           path TEXT PRIMARY KEY NOT NULL
+        )
+      ''');
+      database.execute('''
+        CREATE TABLE IF NOT EXISTS settings (
+          key TEXT PRIMARY KEY NOT NULL,
+          value TEXT NOT NULL
         )
       ''');
       database.execute('''
@@ -74,7 +80,7 @@ class ArchiveLibrary {
             'ALTER TABLE transcripts ADD COLUMN detected_language TEXT',
           );
         }
-        database.execute('PRAGMA user_version = 2');
+        database.execute('PRAGMA user_version = 3');
         database.execute('COMMIT');
       } catch (_) {
         database.execute('ROLLBACK');
@@ -95,6 +101,21 @@ class ArchiveLibrary {
       .select('SELECT path FROM folders ORDER BY path')
       .map((row) => row['path'] as String)
       .toList();
+
+  Future<String?> loadSetting(String key) async {
+    final rows = _database.select('SELECT value FROM settings WHERE key = ?', [
+      key,
+    ]);
+    return rows.isEmpty ? null : rows.first['value'] as String;
+  }
+
+  Future<void> saveSetting(String key, String value) async {
+    _database.execute(
+      'INSERT INTO settings (key, value) VALUES (?, ?) '
+      'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [key, value],
+    );
+  }
 
   Future<void> saveFolders(List<String> folders) async {
     _database.execute('BEGIN IMMEDIATE');

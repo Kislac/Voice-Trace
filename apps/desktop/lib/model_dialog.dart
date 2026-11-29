@@ -62,11 +62,10 @@ class _ModelDialogState extends State<ModelDialog> {
     try {
       for (final model in whisperModels) {
         final present = await _store.fileFor(model).exists();
-        final valid = present && await _store.isValid(model);
         if (mounted) {
           setState(() {
             if (present) _present.add(model.id);
-            if (valid) _available.add(model.id);
+            if (present) _available.add(model.id);
           });
         }
       }

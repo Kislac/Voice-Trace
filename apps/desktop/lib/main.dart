@@ -68,6 +68,7 @@ class _VoiceTraceAppState extends State<VoiceTraceApp> {
         initializeStorage: widget.initializeStorage,
         themeMode: _themeMode,
         locale: _locale,
+        onThemeLoaded: (value) => setState(() => _themeMode = value),
         onThemeChanged: (value) => setState(() => _themeMode = value),
         onLocaleChanged: (value) => setState(() => _locale = value),
       ),
@@ -81,6 +82,7 @@ class AudioLibraryPage extends StatefulWidget {
     this.initializeStorage = true,
     required this.themeMode,
     required this.locale,
+    required this.onThemeLoaded,
     required this.onThemeChanged,
     required this.onLocaleChanged,
   });
@@ -88,6 +90,7 @@ class AudioLibraryPage extends StatefulWidget {
   final bool initializeStorage;
   final ThemeMode themeMode;
   final Locale locale;
+  final ValueChanged<ThemeMode> onThemeLoaded;
   final ValueChanged<ThemeMode> onThemeChanged;
   final ValueChanged<Locale> onLocaleChanged;
 
@@ -153,31 +156,42 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       _modelDirectory = WhisperModelStore.directoryForApplicationData(
         Platform.isWindows ? archive.directory : supportDirectory,
       );
+      final savedTheme = await archive.loadSetting('theme');
+      if (savedTheme == 'dark' || savedTheme == 'light') {
+        widget.onThemeLoaded(
+          savedTheme == 'dark' ? ThemeMode.dark : ThemeMode.light,
+        );
+      }
       final selectionFile = File(
         '${supportDirectory.path}/selected-whisper-model.txt',
       );
-      if (await selectionFile.exists()) {
-        final selectedId = (await selectionFile.readAsString()).trim();
-        for (final model in whisperModels) {
-          if (model.id == selectedId &&
-              await WhisperModelStore(_modelDirectory!)
-                  .fileFor(model)
-                  .exists()) {
-            _whisperSelection = WhisperSelection(model);
-            break;
-          }
+      var selectedId = await archive.loadSetting('selected_model');
+      if (selectedId == null && await selectionFile.exists()) {
+        selectedId = (await selectionFile.readAsString()).trim();
+        await archive.saveSetting('selected_model', selectedId);
+      }
+      for (final model in whisperModels) {
+        if (model.id == selectedId &&
+            await WhisperModelStore(_modelDirectory!).fileFor(model).exists()) {
+          _whisperSelection = WhisperSelection(model);
+          break;
         }
       }
-      final languagePreference = SpeechLanguagePreference(supportDirectory);
-      final savedLanguage = await languagePreference.load();
+      var savedLanguage = await archive.loadSetting('speech_language');
+      if (savedLanguage == null) {
+        savedLanguage = await SpeechLanguagePreference(supportDirectory).load();
+        await archive.saveSetting('speech_language', savedLanguage);
+      }
       _defaultLanguage =
-          _whisperSelection == null ||
-              savedLanguage == 'auto' ||
-              _whisperSelection!.model.supportsLanguage(savedLanguage)
+          (savedLanguage == 'auto' ||
+                  whisperLanguageByCode(savedLanguage) != null) &&
+              (_whisperSelection == null ||
+                  savedLanguage == 'auto' ||
+                  _whisperSelection!.model.supportsLanguage(savedLanguage))
           ? savedLanguage
           : 'auto';
       if (_defaultLanguage != savedLanguage) {
-        await languagePreference.save(_defaultLanguage);
+        await archive.saveSetting('speech_language', _defaultLanguage);
       }
       final folders = await archive.loadFolders();
       final recordingDirectory = await RecordingDirectoryPreference(
@@ -314,7 +328,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   Future<void> _selectModel() async {
     final modelDirectory = _modelDirectory;
     final supportDirectory = _supportDirectory;
-    if (modelDirectory == null || supportDirectory == null) {
+    final archive = _archiveLibrary;
+    if (modelDirectory == null || supportDirectory == null || archive == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(AppLocalizations.of(context)!.storageUnavailable),
@@ -331,10 +346,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         activeModelId: _activeModelId,
         onSelectionRemoved: () async {
           setState(() => _whisperSelection = null);
-          final file = File(
-            '${supportDirectory.path}/selected-whisper-model.txt',
-          );
-          if (await file.exists()) await file.delete();
+          await archive.saveSetting('selected_model', '');
         },
       ),
     );
@@ -354,9 +366,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         }
       }
       try {
-        await supportDirectory.create(recursive: true);
-        await File('${supportDirectory.path}/selected-whisper-model.txt')
-            .writeAsString(selection.model.id, flush: true);
+        await archive.saveSetting('selected_model', selection.model.id);
       } catch (error) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -372,12 +382,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _setDefaultLanguage(String language) async {
-    final directory = _supportDirectory;
-    if (directory == null) return;
+    final archive = _archiveLibrary;
+    if (archive == null) return;
     setState(() => _defaultLanguage = language);
     final save = _languageSave
         .catchError((Object _) {})
-        .then((_) => SpeechLanguagePreference(directory).save(language));
+        .then((_) => archive.saveSetting('speech_language', language));
     _languageSave = save;
     try {
       await save;
@@ -757,12 +767,31 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     );
   }
 
+  void _setThemeMode(ThemeMode value) {
+    widget.onThemeChanged(value);
+    final archive = _archiveLibrary;
+    if (archive == null) return;
+    archive
+        .saveSetting('theme', value == ThemeMode.dark ? 'dark' : 'light')
+        .catchError((Object error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  AppLocalizations.of(context)!.settingsSaveFailed('$error'),
+                ),
+              ),
+            );
+          }
+        });
+  }
+
   Future<void> _showSettings() => showDialog<void>(
     context: context,
     builder: (context) => _SettingsDialog(
       themeMode: widget.themeMode,
       locale: widget.locale,
-      onThemeChanged: widget.onThemeChanged,
+      onThemeChanged: _setThemeMode,
       onLocaleChanged: widget.onLocaleChanged,
       settingsDirectory: _supportDirectory,
       recordingDirectory: _recordingDirectory,
@@ -1740,9 +1769,10 @@ class _TopBar extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: onSelectModel,
               icon: const Icon(Icons.memory, size: 18),
-              label: Text(
-                modelName == null
-                    ? strings.models
+              label: _SelectionButtonLabel(
+                title: strings.models,
+                selection: modelName == null
+                    ? strings.chooseModel
                     : strings.whisperModel(modelName!),
               ),
             ),
@@ -1765,9 +1795,10 @@ class _TopBar extends StatelessWidget {
                       }
                     : null,
                 icon: const Icon(Icons.language, size: 18),
-                label: Text(
-                  defaultLanguage == 'auto'
-                      ? strings.automaticDetection
+                label: _SelectionButtonLabel(
+                  title: strings.speechLanguageButton,
+                  selection: defaultLanguage == 'auto'
+                      ? strings.automatic
                       : whisperLanguageByCode(defaultLanguage)?.label ??
                             defaultLanguage,
                 ),
@@ -1817,6 +1848,32 @@ class _TopBar extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SelectionButtonLabel extends StatelessWidget {
+  const _SelectionButtonLabel({required this.title, required this.selection});
+
+  final String title;
+  final String selection;
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+    width: 140,
+    child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        Text(
+          selection,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodySmall
+              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+        ),
+      ],
+    ),
+  );
 }
 
 class _VoiceTraceAboutDialog extends StatelessWidget {
