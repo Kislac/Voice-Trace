@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:record/record.dart';
@@ -15,11 +15,13 @@ class RecordingSetupDialog extends StatefulWidget {
     required this.initialProfile,
     required this.defaultDirectory,
     this.loadInputDevices,
+    this.voiceActivated = false,
   });
 
   final RecordingProfile initialProfile;
   final Directory defaultDirectory;
   final Future<List<InputDevice>> Function()? loadInputDevices;
+  final bool voiceActivated;
 
   @override
   State<RecordingSetupDialog> createState() => _RecordingSetupDialogState();
@@ -31,6 +33,15 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
     text: widget.initialProfile.namePattern,
   );
   late String? _microphoneId = widget.initialProfile.microphoneId;
+  late double _threshold = widget.initialProfile is VarProfile
+      ? (widget.initialProfile as VarProfile).threshold
+      : 0.15;
+  late int _prebufferSeconds = widget.initialProfile is VarProfile
+      ? (widget.initialProfile as VarProfile).prebufferSeconds
+      : 2;
+  late int _silenceSeconds = widget.initialProfile is VarProfile
+      ? (widget.initialProfile as VarProfile).silenceSeconds
+      : 3;
   List<InputDevice> _devices = [];
   bool _loadingDevices = true;
   Object? _deviceError;
@@ -172,7 +183,9 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
     final selectedDevice = _selectedDevice;
     final missingDevice = _microphoneId != null && selectedDevice == null;
     return AlertDialog(
-      title: Text(strings.normalRecording),
+      title: Text(
+        widget.voiceActivated ? strings.varRecording : strings.normalRecording,
+      ),
       content: SizedBox(
         width: 460,
         child: SingleChildScrollView(
@@ -226,6 +239,36 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                 Text(strings.recordingNamePreview(preview)),
               const SizedBox(height: 12),
               Text(strings.recordingWavFormat),
+              if (widget.voiceActivated) ...[
+                const SizedBox(height: 12),
+                Text(strings.varThreshold((_threshold * 100).round())),
+                Slider(
+                  value: _threshold.clamp(0.01, 1.0),
+                  min: 0.01,
+                  max: 1,
+                  divisions: 99,
+                  label: '${(_threshold * 100).round()}%',
+                  onChanged: (value) => setState(() => _threshold = value),
+                ),
+                Text(strings.varPrebuffer(_prebufferSeconds)),
+                Slider(
+                  value: _prebufferSeconds.toDouble(),
+                  min: 1,
+                  max: 3,
+                  divisions: 2,
+                  onChanged: (value) =>
+                      setState(() => _prebufferSeconds = value.round()),
+                ),
+                Text(strings.varSilence(_silenceSeconds)),
+                Slider(
+                  value: _silenceSeconds.clamp(1, 30).toDouble(),
+                  min: 1,
+                  max: 30,
+                  divisions: 29,
+                  onChanged: (value) =>
+                      setState(() => _silenceSeconds = value.round()),
+                ),
+              ],
               const SizedBox(height: 12),
               DropdownButtonFormField<String?>(
                 initialValue: _microphoneId,
@@ -343,17 +386,139 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
               : () async {
                   await _stopPreview();
                   if (!context.mounted) return;
-                  Navigator.pop(
-                    context,
-                    RecordingProfile(
-                      directory: _directory,
-                      namePattern: _nameController.text,
-                      microphoneId: _microphoneId,
-                      microphoneName: selectedDevice?.label,
-                    ),
-                  );
+                  final profile = widget.voiceActivated
+                      ? VarProfile(
+                          directory: _directory,
+                          namePattern: _nameController.text,
+                          microphoneId: _microphoneId,
+                          microphoneName: selectedDevice?.label,
+                          threshold: _threshold,
+                          prebufferSeconds: _prebufferSeconds,
+                          silenceSeconds: _silenceSeconds,
+                        )
+                      : RecordingProfile(
+                          directory: _directory,
+                          namePattern: _nameController.text,
+                          microphoneId: _microphoneId,
+                          microphoneName: selectedDevice?.label,
+                        );
+                  Navigator.pop(context, profile);
                 },
           child: Text(strings.startRecording),
+        ),
+      ],
+    );
+  }
+}
+
+class VarMonitoringDialog extends StatefulWidget {
+  const VarMonitoringDialog({
+    super.key,
+    required this.profile,
+    required this.level,
+    required this.onThresholdChanged,
+    required this.onSilenceChanged,
+  });
+
+  final VarProfile profile;
+  final ValueListenable<double> level;
+  final ValueChanged<double> onThresholdChanged;
+  final ValueChanged<int> onSilenceChanged;
+
+  @override
+  State<VarMonitoringDialog> createState() => _VarMonitoringDialogState();
+}
+
+class _VarMonitoringDialogState extends State<VarMonitoringDialog> {
+  late double _threshold = widget.profile.threshold;
+  late int _silenceSeconds = widget.profile.silenceSeconds;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    final colors = Theme.of(context).colorScheme;
+    return AlertDialog(
+      title: Text(strings.varRecording),
+      content: SizedBox(
+        width: 360,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(strings.microphoneLevel),
+            ValueListenableBuilder<double>(
+              valueListenable: widget.level,
+              builder: (context, level, child) => Semantics(
+                label: strings.microphoneLevel,
+                value: '${(level * 100).round()}%',
+                child: LayoutBuilder(
+                  builder: (context, constraints) => SizedBox(
+                    height: 12,
+                    child: Stack(
+                      children: [
+                        Center(
+                          child: LinearProgressIndicator(
+                            value: level,
+                            minHeight: 8,
+                          ),
+                        ),
+                        Positioned(
+                          left: constraints.maxWidth * _threshold - 1,
+                          top: 0,
+                          child: Container(
+                            width: 2,
+                            height: 12,
+                            color: colors.error,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 16),
+            Text(strings.varThreshold((_threshold * 100).round())),
+            Slider(
+              value: _threshold.clamp(0.01, 1.0),
+              min: 0.01,
+              max: 1,
+              divisions: 99,
+              onChanged: (value) {
+                widget.onThresholdChanged(value);
+                setState(() => _threshold = value);
+              },
+            ),
+            Text(strings.varSilence(_silenceSeconds)),
+            Slider(
+              value: _silenceSeconds.clamp(1, 30).toDouble(),
+              min: 1,
+              max: 30,
+              divisions: 29,
+              onChanged: (value) {
+                final seconds = value.round();
+                widget.onSilenceChanged(seconds);
+                setState(() => _silenceSeconds = seconds);
+              },
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(
+            context,
+            VarProfile(
+              directory: widget.profile.directory,
+              namePattern: widget.profile.namePattern,
+              microphoneId: widget.profile.microphoneId,
+              microphoneName: widget.profile.microphoneName,
+              threshold: _threshold,
+              prebufferSeconds: widget.profile.prebufferSeconds,
+              silenceSeconds: _silenceSeconds,
+            ),
+          ),
+          child: Text(strings.close),
         ),
       ],
     );

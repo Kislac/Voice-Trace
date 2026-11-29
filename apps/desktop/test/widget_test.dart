@@ -14,6 +14,118 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('VAR monitoring settings apply threshold and silence live', (
+    tester,
+  ) async {
+    final level = ValueNotifier<double>(0.2);
+    addTearDown(level.dispose);
+    VarProfile? result;
+    final thresholds = <double>[];
+    final silenceTimes = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => result = await showDialog<VarProfile>(
+                context: context,
+                builder: (context) => VarMonitoringDialog(
+                  profile: const VarProfile(
+                    directory: 'recordings',
+                    namePattern: 'VAR',
+                  ),
+                  level: level,
+                  onThresholdChanged: thresholds.add,
+                  onSilenceChanged: silenceTimes.add,
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.text('Activation threshold: 15%'), findsOneWidget);
+    expect(find.text('Close after: 3 seconds of silence'), findsOneWidget);
+    await tester.drag(find.byType(Slider).first, const Offset(70, 0));
+    await tester.drag(find.byType(Slider).last, const Offset(50, 0));
+    await tester.pumpAndSettle();
+    expect(thresholds, isNotEmpty);
+    expect(silenceTimes, isNotEmpty);
+    await tester.tap(find.text('Close'));
+    await tester.pumpAndSettle();
+    expect(result?.threshold, thresholds.last);
+    expect(result?.silenceSeconds, silenceTimes.last);
+  });
+
+  testWidgets('VAR setup uses separate defaults in both languages and themes', (
+    tester,
+  ) async {
+    for (final locale in [const Locale('en'), const Locale('hu')]) {
+      for (final brightness in [Brightness.light, Brightness.dark]) {
+        RecordingProfile? result;
+        await tester.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            theme: ThemeData(brightness: brightness),
+            localizationsDelegates: const [
+              AppLocalizations.delegate,
+              ...GlobalMaterialLocalizations.delegates,
+            ],
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => TextButton(
+                  onPressed: () async =>
+                      result = await showDialog<RecordingProfile>(
+                        context: context,
+                        builder: (context) => RecordingSetupDialog(
+                          voiceActivated: true,
+                          initialProfile: const VarProfile(
+                            directory: 'C:\\Recordings',
+                            namePattern: 'VAR-[00001]',
+                          ),
+                          defaultDirectory: Directory('C:\\Recordings'),
+                          loadInputDevices: () async => [
+                            const InputDevice(
+                              id: 'desk-input',
+                              label: 'Desk microphone',
+                            ),
+                          ],
+                        ),
+                      ),
+                  child: const Text('Open'),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.tap(find.text('Open'));
+        await tester.pumpAndSettle();
+        final strings = lookupAppLocalizations(locale);
+        expect(find.text(strings.varRecording), findsOneWidget);
+        expect(find.text(strings.varThreshold(15)), findsOneWidget);
+        expect(find.text(strings.varPrebuffer(2)), findsOneWidget);
+        expect(find.text(strings.varSilence(3)), findsOneWidget);
+        expect(find.byType(Slider), findsNWidgets(3));
+        await tester.tap(
+          find.widgetWithText(FilledButton, strings.startRecording),
+        );
+        await tester.pumpAndSettle();
+        expect(result, isA<VarProfile>());
+        expect((result! as VarProfile).prebufferSeconds, 2);
+        expect((result! as VarProfile).silenceSeconds, 3);
+      }
+    }
+  });
+
   testWidgets(
     'normal recording setup validates names in both languages and themes',
     (tester) async {

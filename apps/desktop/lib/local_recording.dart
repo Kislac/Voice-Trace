@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
 
@@ -21,12 +22,14 @@ class RecordingProfile {
   final String? microphoneId;
   final String? microphoneName;
 
-  String encode() => jsonEncode({
+  Map<String, Object?> toJson() => {
     'directory': directory,
     'namePattern': namePattern,
     if (microphoneId != null) 'microphoneId': microphoneId,
     if (microphoneName != null) 'microphoneName': microphoneName,
-  });
+  };
+
+  String encode() => jsonEncode(toJson());
 
   static RecordingProfile decode(String value) {
     final data = jsonDecode(value);
@@ -72,6 +75,55 @@ class RecordingProfile {
   }
 }
 
+class VarProfile extends RecordingProfile {
+  const VarProfile({
+    required super.directory,
+    required super.namePattern,
+    super.microphoneId,
+    super.microphoneName,
+    this.threshold = 0.15,
+    this.prebufferSeconds = 2,
+    this.silenceSeconds = 3,
+  });
+
+  final double threshold;
+  final int prebufferSeconds;
+  final int silenceSeconds;
+
+  @override
+  Map<String, Object?> toJson() => {
+    ...super.toJson(),
+    'threshold': threshold,
+    'prebufferSeconds': prebufferSeconds,
+    'silenceSeconds': silenceSeconds,
+  };
+
+  static VarProfile decode(String value) {
+    final base = RecordingProfile.decode(value);
+    final data = jsonDecode(value) as Map<String, dynamic>;
+    if (data['threshold'] is! num ||
+        data['prebufferSeconds'] is! int ||
+        data['silenceSeconds'] is! int) {
+      throw const FormatException('Invalid voice activation profile.');
+    }
+    final profile = VarProfile(
+      directory: base.directory,
+      namePattern: base.namePattern,
+      microphoneId: base.microphoneId,
+      microphoneName: base.microphoneName,
+      threshold: (data['threshold'] as num).toDouble(),
+      prebufferSeconds: data['prebufferSeconds'] as int,
+      silenceSeconds: data['silenceSeconds'] as int,
+    );
+    VarSegmenter(
+      threshold: profile.threshold,
+      prebufferSeconds: profile.prebufferSeconds,
+      silenceSeconds: profile.silenceSeconds,
+    );
+    return profile;
+  }
+}
+
 class RecordingDirectoryPreference {
   RecordingDirectoryPreference(this.settingsDirectory, this.defaultDirectory);
 
@@ -91,6 +143,138 @@ class RecordingDirectoryPreference {
   Future<void> save(Directory? directory) async {
     await settingsDirectory.create(recursive: true);
     await _file.writeAsString(directory?.path ?? '', flush: true);
+  }
+}
+
+File _reserveWavFile(Directory directory, String namePattern) {
+  final profile = RecordingProfile(
+    directory: directory.path,
+    namePattern: namePattern,
+  );
+  final startedAt = DateTime.now();
+  var index = 1;
+  while (true) {
+    final name = profile.fileName(startedAt, index);
+    final suffix = index == 1 || namePattern.contains('[00001]')
+        ? ''
+        : '-$index';
+    final file = File(
+      '${directory.path}${Platform.pathSeparator}$name$suffix.wav',
+    );
+    index++;
+    try {
+      file.createSync(exclusive: true);
+      return file;
+    } on FileSystemException {
+      if (!file.existsSync()) rethrow;
+    }
+  }
+}
+
+class VarSegmentChunk {
+  const VarSegmentChunk({this.bytes, this.started = false, this.ended = false});
+
+  final Uint8List? bytes;
+  final bool started;
+  final bool ended;
+}
+
+class VarSegmenter {
+  VarSegmenter({
+    required double threshold,
+    required int prebufferSeconds,
+    required int silenceSeconds,
+  }) : _threshold = threshold,
+       _silenceSeconds = silenceSeconds,
+       _prebufferLimit = prebufferSeconds * WavRecording.sampleRate * 2 {
+    if (threshold < 0.01 ||
+        threshold > 1 ||
+        prebufferSeconds < 1 ||
+        prebufferSeconds > 3 ||
+        silenceSeconds < 1 ||
+        silenceSeconds > 30) {
+      throw RangeError('Invalid voice activation settings.');
+    }
+  }
+
+  final Queue<Uint8List> _prebuffer = Queue<Uint8List>();
+  final int _prebufferLimit;
+  double _threshold;
+  int _silenceSeconds;
+  int _bufferedBytes = 0;
+  int _silentBytes = 0;
+  bool active = false;
+
+  int get bufferedBytes => _bufferedBytes;
+
+  set threshold(double value) {
+    if (value < 0.01 || value > 1) throw RangeError.value(value);
+    _threshold = value;
+  }
+
+  set silenceSeconds(int value) {
+    if (value < 1 || value > 30) throw RangeError.value(value);
+    _silenceSeconds = value;
+  }
+
+  VarSegmentChunk process(Uint8List bytes) {
+    if (bytes.length.isOdd) {
+      throw const FormatException('Incomplete PCM sample.');
+    }
+    if (bytes.isEmpty) return const VarSegmentChunk();
+    final loud = WavRecording.peakLevel(bytes) >= _threshold;
+    if (!active) {
+      if (!loud) {
+        if (bytes.length >= _prebufferLimit) {
+          _prebuffer
+            ..clear()
+            ..add(
+              Uint8List.fromList(bytes.sublist(bytes.length - _prebufferLimit)),
+            );
+          _bufferedBytes = _prebufferLimit;
+          return const VarSegmentChunk();
+        }
+        _prebuffer.add(Uint8List.fromList(bytes));
+        _bufferedBytes += bytes.length;
+        while (_bufferedBytes > _prebufferLimit) {
+          final oldest = _prebuffer.removeFirst();
+          final excess = _bufferedBytes - _prebufferLimit;
+          if (oldest.length > excess) {
+            _prebuffer.addFirst(Uint8List.fromList(oldest.sublist(excess)));
+            _bufferedBytes -= excess;
+          } else {
+            _bufferedBytes -= oldest.length;
+          }
+        }
+        return const VarSegmentChunk();
+      }
+      final result = Uint8List(_bufferedBytes + bytes.length);
+      var offset = 0;
+      for (final buffered in _prebuffer) {
+        result.setRange(offset, offset + buffered.length, buffered);
+        offset += buffered.length;
+      }
+      result.setRange(offset, result.length, bytes);
+      _prebuffer.clear();
+      _bufferedBytes = 0;
+      _silentBytes = 0;
+      active = true;
+      return VarSegmentChunk(bytes: result, started: true);
+    }
+    _silentBytes = loud ? 0 : _silentBytes + bytes.length;
+    final ended = _silentBytes >= _silenceSeconds * WavRecording.sampleRate * 2;
+    if (ended) {
+      active = false;
+      _silentBytes = 0;
+    }
+    return VarSegmentChunk(bytes: bytes, ended: ended);
+  }
+
+  void reset() {
+    _prebuffer.clear();
+    _bufferedBytes = 0;
+    _silentBytes = 0;
+    active = false;
   }
 }
 
@@ -130,6 +314,7 @@ class WavRecording {
   Object? _streamError;
   RecordStop? unexpectedStop;
   bool _stopping = false;
+  DateTime? _lastLevelUpdate;
 
   void _reportStreamFailure(Object error, {RecordStop? stop}) {
     if (_streamError != null) return;
@@ -162,30 +347,8 @@ class WavRecording {
       }
     }
     await directory.create(recursive: true);
-    final profile = RecordingProfile(
-      directory: directory.path,
-      namePattern: namePattern,
-    );
-    final startedAt = DateTime.now();
-    var index = 1;
-    File file;
-    RandomAccessFile output;
-    while (true) {
-      final name = profile.fileName(startedAt, index);
-      final suffix = index == 1 || namePattern.contains('[00001]')
-          ? ''
-          : '-$index';
-      file = File('${directory.path}${Platform.pathSeparator}$name$suffix.wav');
-      index++;
-      try {
-        await file.create(exclusive: true);
-      } on FileSystemException {
-        if (!await file.exists()) rethrow;
-        continue;
-      }
-      output = await file.open(mode: FileMode.write);
-      break;
-    }
+    final file = _reserveWavFile(directory, namePattern);
+    final output = await file.open(mode: FileMode.write);
     _file = file;
     _output = output;
     _writer = WavFileWriter(output);
@@ -213,7 +376,12 @@ class WavRecording {
         (bytes) {
           try {
             _writer!.write(bytes);
-            level.value = peakLevel(bytes);
+            final now = DateTime.now();
+            if (_lastLevelUpdate == null ||
+                now.difference(_lastLevelUpdate!).inMilliseconds >= 100) {
+              _lastLevelUpdate = now;
+              level.value = peakLevel(bytes);
+            }
           } catch (error) {
             _reportStreamFailure(error);
           }
@@ -276,6 +444,198 @@ class WavRecording {
   Future<void> dispose() async {
     try {
       if (_output != null) await stop();
+    } finally {
+      await _recorder.dispose();
+      level.dispose();
+    }
+  }
+}
+
+class VoiceActivatedRecording {
+  VoiceActivatedRecording(
+    this.profile, {
+    this.onSegmentChanged,
+    this.onUnexpectedStop,
+    AudioRecorder? recorder,
+  }) : _recorder = recorder ?? AudioRecorder(),
+       _segmenter = VarSegmenter(
+         threshold: profile.threshold,
+         prebufferSeconds: profile.prebufferSeconds,
+         silenceSeconds: profile.silenceSeconds,
+       );
+
+  final VarProfile profile;
+  final void Function()? onSegmentChanged;
+  final void Function(RecordStop)? onUnexpectedStop;
+  final AudioRecorder _recorder;
+  final VarSegmenter _segmenter;
+  final ValueNotifier<double> level = ValueNotifier<double>(0);
+  StreamSubscription<Uint8List>? _subscription;
+  StreamSubscription<RecordStop>? _stopSubscription;
+  RandomAccessFile? _output;
+  WavFileWriter? _writer;
+  Object? _streamError;
+  RecordStop? unexpectedStop;
+  String? currentPath;
+  String? lastSegmentPath;
+  Duration lastSegmentDuration = Duration.zero;
+  int segmentCount = 0;
+  bool monitoring = false;
+  bool _stopping = false;
+  DateTime? _lastLevelUpdate;
+
+  Duration get currentDuration => Duration(
+    microseconds:
+        (_writer?.audioBytes ?? 0) *
+        Duration.microsecondsPerSecond ~/
+        (WavRecording.sampleRate * WavRecording.channels * 2),
+  );
+
+  void setThreshold(double value) => _segmenter.threshold = value;
+
+  void setSilenceSeconds(int value) => _segmenter.silenceSeconds = value;
+
+  void _reportFailure(Object error, {RecordStop? stop}) {
+    if (_streamError != null) return;
+    _streamError = error;
+    unexpectedStop =
+        stop ?? RecordStop(reason: RecordStopReason.error, error: '$error');
+    onUnexpectedStop?.call(unexpectedStop!);
+  }
+
+  Future<void> start() async {
+    if (monitoring) throw StateError('Voice activation is already active.');
+    if (!await _recorder.hasPermission()) {
+      throw StateError('Microphone access is not available.');
+    }
+    InputDevice? selectedDevice;
+    if (profile.microphoneId != null) {
+      for (final device in await _recorder.listInputDevices()) {
+        if (device.id == profile.microphoneId) selectedDevice = device;
+      }
+      if (selectedDevice == null) {
+        throw StateError('Selected microphone is unavailable.');
+      }
+    }
+    await Directory(profile.directory).create(recursive: true);
+    _streamError = null;
+    unexpectedStop = null;
+    _segmenter.reset();
+    try {
+      _stopSubscription = _recorder.onStopped().listen((event) {
+        if (event.reason != RecordStopReason.stop) {
+          _reportFailure(
+            StateError(event.error ?? event.reason.name),
+            stop: event,
+          );
+        }
+      });
+      final stream = await _recorder.startStream(
+        RecordConfig(
+          encoder: AudioEncoder.pcm16bits,
+          sampleRate: WavRecording.sampleRate,
+          numChannels: WavRecording.channels,
+          device: selectedDevice,
+          audioRouteChange: AudioRouteChangeMode.stop,
+        ),
+      );
+      monitoring = true;
+      _subscription = stream.listen(
+        _receive,
+        onError: (Object error) => _reportFailure(error),
+        onDone: () {
+          if (!_stopping) {
+            _reportFailure(StateError('Microphone stream ended unexpectedly.'));
+          }
+        },
+      );
+    } catch (_) {
+      await _stopSubscription?.cancel();
+      _stopSubscription = null;
+      rethrow;
+    }
+  }
+
+  void _receive(Uint8List bytes) {
+    if (_streamError != null) return;
+    try {
+      final chunk = _segmenter.process(bytes);
+      if (chunk.started) _openSegment();
+      if (chunk.bytes != null) _writer!.write(chunk.bytes!);
+      if (chunk.ended) _closeSegment();
+      final now = DateTime.now();
+      if (_lastLevelUpdate == null ||
+          now.difference(_lastLevelUpdate!).inMilliseconds >= 100) {
+        _lastLevelUpdate = now;
+        level.value = WavRecording.peakLevel(bytes);
+      }
+    } catch (error) {
+      _reportFailure(error);
+    }
+  }
+
+  void _openSegment() {
+    final file = _reserveWavFile(
+      Directory(profile.directory),
+      profile.namePattern,
+    );
+    final output = file.openSync(mode: FileMode.write);
+    try {
+      final writer = WavFileWriter(output);
+      writer.write(Uint8List(0));
+      _output = output;
+      _writer = writer;
+      currentPath = file.path;
+      segmentCount++;
+      onSegmentChanged?.call();
+    } catch (_) {
+      output.closeSync();
+      rethrow;
+    }
+  }
+
+  void _closeSegment() {
+    final output = _output;
+    if (output != null) {
+      lastSegmentPath = currentPath;
+      lastSegmentDuration = currentDuration;
+    }
+    _output = null;
+    _writer = null;
+    currentPath = null;
+    if (output != null) {
+      output.closeSync();
+      onSegmentChanged?.call();
+    }
+  }
+
+  Future<void> stop() async {
+    if (!monitoring) return;
+    _stopping = true;
+    try {
+      await _recorder.stop();
+      if (_streamError != null) {
+        throw StateError('Voice activation failed: $_streamError');
+      }
+    } finally {
+      try {
+        await _subscription?.cancel();
+        await _stopSubscription?.cancel();
+      } finally {
+        _closeSegment();
+        _segmenter.reset();
+        _subscription = null;
+        _stopSubscription = null;
+        monitoring = false;
+        _stopping = false;
+        level.value = 0;
+      }
+    }
+  }
+
+  Future<void> dispose() async {
+    try {
+      if (monitoring) await stop();
     } finally {
       await _recorder.dispose();
       level.dispose();

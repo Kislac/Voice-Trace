@@ -136,7 +136,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   bool _isImporting = false;
   Directory? _recordingDirectory;
   RecordingProfile? _savedNormalProfile;
+  VarProfile? _savedVarProfile;
   WavRecording? _activeRecording;
+  VoiceActivatedRecording? _activeVarRecording;
+  double _varThreshold = 0.15;
+  int _varSilenceSeconds = 3;
   bool _recordingBusy = false;
   String? _activeRecordingPath;
   String? _activeMicrophoneName;
@@ -216,6 +220,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       final savedProfile = await archive.loadSetting(
         'normal_recording_profile',
       );
+      final savedVarProfile = await archive.loadSetting(
+        'var_recording_profile',
+      );
       setState(() {
         _folders.addAll(folders);
         _recordingDirectory = recordingDirectory;
@@ -224,6 +231,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             _savedNormalProfile = RecordingProfile.decode(savedProfile);
           } on FormatException {
             _savedNormalProfile = null;
+          }
+        }
+        if (savedVarProfile != null) {
+          try {
+            _savedVarProfile = VarProfile.decode(savedVarProfile);
+          } catch (_) {
+            _savedVarProfile = null;
           }
         }
         _transcriptPaths.addAll(transcriptPaths);
@@ -680,6 +694,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     _recordingTimer?.cancel();
     final recording = _activeRecording;
     if (recording != null) unawaited(recording.dispose());
+    final varRecording = _activeVarRecording;
+    if (varRecording != null) unawaited(varRecording.dispose());
     final archive = _archiveLibrary;
     if (archive != null) unawaited(archive.close());
     super.dispose();
@@ -820,12 +836,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
               '${_archiveLibrary!.directory.path}${Platform.pathSeparator}Recordings',
             ),
       onRecordingDirectoryChanged: _setRecordingDirectory,
-      recordingActive: _activeRecording != null,
+      recordingActive: _activeRecording != null || _activeVarRecording != null,
     ),
   );
 
   Future<void> _setRecordingDirectory(Directory? selected) async {
-    if (_activeRecording != null) {
+    if (_activeRecording != null || _activeVarRecording != null) {
       throw StateError('Stop recording before changing its folder.');
     }
     final archive = _archiveLibrary;
@@ -875,7 +891,239 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
   }
 
+  Future<void> _showVarRecordingSetup() async {
+    final directory = _recordingDirectory;
+    final archive = _archiveLibrary;
+    if (directory == null || archive == null) return;
+    final profile = await showDialog<VarProfile>(
+      context: context,
+      builder: (context) => RecordingSetupDialog(
+        voiceActivated: true,
+        initialProfile:
+            _savedVarProfile ??
+            VarProfile(
+              directory: directory.path,
+              namePattern: 'VAR-[YYYY-MM-DD]_[HH-MM-SS]_[00001]',
+            ),
+        defaultDirectory: Directory(
+          '${archive.directory.path}${Platform.pathSeparator}Recordings',
+        ),
+      ),
+    );
+    if (profile != null && mounted) {
+      await _startVarRecording(profile);
+    }
+  }
+
+  Future<void> _startVarRecording(VarProfile profile) async {
+    if (_recordingBusy ||
+        _activeRecording != null ||
+        _activeVarRecording != null) {
+      return;
+    }
+    setState(() => _recordingBusy = true);
+    try {
+      final archive = _archiveLibrary;
+      if (archive == null) return;
+      final folders = {..._folders, profile.directory}.toList();
+      await archive.saveFolders(folders);
+      if (mounted) {
+        setState(() {
+          _folders
+            ..clear()
+            ..addAll(folders);
+        });
+      }
+      late final VoiceActivatedRecording session;
+      session = VoiceActivatedRecording(
+        profile,
+        onSegmentChanged: () {
+          if (!mounted || _activeVarRecording != session) return;
+          final wasWriting = _activeRecordingPath != null;
+          setState(() => _activeRecordingPath = session.currentPath);
+          if (wasWriting && session.currentPath == null) {
+            unawaited(_refreshFolders());
+          }
+        },
+        onUnexpectedStop: (_) {
+          if (mounted && !_recordingBusy && _activeVarRecording == session) {
+            unawaited(_stopVarRecording());
+          }
+        },
+      );
+      try {
+        await session.start();
+        if (!mounted) {
+          await session.dispose();
+          return;
+        }
+        setState(() {
+          _activeVarRecording = session;
+          _varThreshold = profile.threshold;
+          _varSilenceSeconds = profile.silenceSeconds;
+          _activeRecordingPath = session.currentPath;
+          _activeMicrophoneName = profile.microphoneName;
+          _recordingStartedAt = DateTime.now();
+          _recordingElapsed = Duration.zero;
+        });
+        _recordingTimer?.cancel();
+        _recordingTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+          if (mounted) {
+            setState(
+              () => _recordingElapsed = DateTime.now().difference(
+                _recordingStartedAt!,
+              ),
+            );
+          }
+        });
+      } catch (_) {
+        await session.dispose();
+        rethrow;
+      }
+      try {
+        await archive.saveSetting('var_recording_profile', profile.encode());
+        if (mounted) setState(() => _savedVarProfile = profile);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.profileSaveFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _recordingBusy = false);
+        if (_activeVarRecording?.unexpectedStop != null) {
+          unawaited(_stopVarRecording());
+        }
+      }
+    }
+  }
+
+  Future<void> _stopVarRecording() async {
+    final active = _activeVarRecording;
+    if (_recordingBusy || active == null) return;
+    setState(() => _recordingBusy = true);
+    try {
+      try {
+        await active.stop();
+      } finally {
+        _recordingTimer?.cancel();
+        _activeVarRecording = null;
+        _activeRecordingPath = null;
+        _activeMicrophoneName = null;
+        _recordingStartedAt = null;
+        try {
+          await active.dispose();
+        } finally {
+          await _refreshFolders();
+        }
+      }
+      if (active.unexpectedStop != null && mounted) {
+        final stop = active.unexpectedStop!;
+        final strings = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              stop.reason == RecordStopReason.routeChange
+                  ? strings.microphoneDisconnected
+                  : strings.recordingFailed(stop.error ?? stop.reason.name),
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        final strings = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              active.unexpectedStop?.reason == RecordStopReason.routeChange
+                  ? strings.microphoneDisconnected
+                  : strings.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _recordingBusy = false);
+    }
+  }
+
+  Future<void> _showVarMonitoringSettings() async {
+    final active = _activeVarRecording;
+    final archive = _archiveLibrary;
+    if (active == null || archive == null) return;
+    final previous = _savedVarProfile ?? active.profile;
+    final adjusted = await showDialog<VarProfile>(
+      context: context,
+      barrierDismissible: false,
+      builder: (context) => VarMonitoringDialog(
+        profile: VarProfile(
+          directory: previous.directory,
+          namePattern: previous.namePattern,
+          microphoneId: previous.microphoneId,
+          microphoneName: previous.microphoneName,
+          threshold: _varThreshold,
+          prebufferSeconds: previous.prebufferSeconds,
+          silenceSeconds: _varSilenceSeconds,
+        ),
+        level: active.level,
+        onThresholdChanged: (value) {
+          active.setThreshold(value);
+          if (mounted) setState(() => _varThreshold = value);
+        },
+        onSilenceChanged: (value) {
+          active.setSilenceSeconds(value);
+          if (mounted) setState(() => _varSilenceSeconds = value);
+        },
+      ),
+    );
+    if (!mounted) return;
+    final profile = adjusted ?? VarProfile(
+      directory: previous.directory,
+      namePattern: previous.namePattern,
+      microphoneId: previous.microphoneId,
+      microphoneName: previous.microphoneName,
+      threshold: _varThreshold,
+      prebufferSeconds: previous.prebufferSeconds,
+      silenceSeconds: _varSilenceSeconds,
+    );
+    try {
+      await archive.saveSetting('var_recording_profile', profile.encode());
+      if (mounted) setState(() => _savedVarProfile = profile);
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.profileSaveFailed('$error'),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
   Future<void> _quickRecord() async {
+    if (_activeVarRecording != null) {
+      await _stopVarRecording();
+      return;
+    }
     if (_activeRecording != null) {
       await _stopRecording();
       return;
@@ -895,7 +1143,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     if (_recordingBusy) return;
     setState(() => _recordingBusy = true);
     try {
-      if (_activeRecording != null) return;
+      if (_activeRecording != null || _activeVarRecording != null) return;
       final archive = _archiveLibrary;
       if (archive == null) return;
       final folders = {..._folders, profile.directory}.toList();
@@ -1098,13 +1346,21 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             recordingDirectory: _recordingDirectory?.path,
             onRecord: _quickRecord,
             onNormalRecord: _showNormalRecordingSetup,
+            onVarRecord: _showVarRecordingSetup,
+            onVarSettings: _showVarMonitoringSettings,
             onPauseRecording: _toggleRecordingPause,
             activeRecording: _activeRecording,
+            activeVarRecording: _activeVarRecording,
+            varThreshold: _varThreshold,
             activeRecordingPath: _activeRecordingPath,
             activeMicrophoneName: _activeMicrophoneName,
             recordingElapsed: _recordingElapsed,
             recordedDuration:
-                _activeRecording?.recordedDuration ?? Duration.zero,
+                _activeRecording?.recordedDuration ??
+                (_activeVarRecording?.currentPath == null
+                    ? _activeVarRecording?.lastSegmentDuration
+                    : _activeVarRecording?.currentDuration) ??
+                Duration.zero,
             recordingPaused: _recordingPaused,
             recordingBusy: _recordingBusy,
             libraryReady: _archiveLibrary != null,
@@ -1731,8 +1987,12 @@ class _LibrarySidebar extends StatelessWidget {
     required this.recordingDirectory,
     required this.onRecord,
     required this.onNormalRecord,
+    required this.onVarRecord,
+    required this.onVarSettings,
     required this.onPauseRecording,
     required this.activeRecording,
+    required this.activeVarRecording,
+    required this.varThreshold,
     required this.activeRecordingPath,
     required this.activeMicrophoneName,
     required this.recordingElapsed,
@@ -1748,8 +2008,12 @@ class _LibrarySidebar extends StatelessWidget {
   final String? recordingDirectory;
   final VoidCallback onRecord;
   final VoidCallback onNormalRecord;
+  final VoidCallback onVarRecord;
+  final VoidCallback onVarSettings;
   final VoidCallback onPauseRecording;
   final WavRecording? activeRecording;
+  final VoiceActivatedRecording? activeVarRecording;
+  final double varThreshold;
   final String? activeRecordingPath;
   final String? activeMicrophoneName;
   final Duration recordingElapsed;
@@ -1762,7 +2026,7 @@ class _LibrarySidebar extends StatelessWidget {
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final strings = AppLocalizations.of(context)!;
-    final isRecording = activeRecording != null;
+    final isRecording = activeRecording != null || activeVarRecording != null;
     final elapsed =
         '${recordingElapsed.inHours.toString().padLeft(2, '0')}:${(recordingElapsed.inMinutes % 60).toString().padLeft(2, '0')}:${(recordingElapsed.inSeconds % 60).toString().padLeft(2, '0')}';
     final recorded =
@@ -1827,13 +2091,10 @@ class _LibrarySidebar extends StatelessWidget {
                 leadingIcon: const Icon(Icons.mic_outlined),
                 child: Text(strings.normalRecording),
               ),
-              Tooltip(
-                message: strings.varNotAvailable,
-                child: MenuItemButton(
-                  onPressed: null,
-                  leadingIcon: const Icon(Icons.graphic_eq),
-                  child: Text(strings.varRecording),
-                ),
+              MenuItemButton(
+                onPressed: onVarRecord,
+                leadingIcon: const Icon(Icons.graphic_eq),
+                child: Text(strings.varRecording),
               ),
             ],
             builder: (context, controller, child) => OutlinedButton.icon(
@@ -1848,23 +2109,60 @@ class _LibrarySidebar extends StatelessWidget {
           ),
           if (isRecording) ...[
             const SizedBox(height: 12),
+            if (activeVarRecording != null)
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      activeRecordingPath == null
+                          ? strings.varMonitoring
+                          : strings.varSegmentRecording,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: strings.varSettings,
+                    onPressed: recordingBusy ? null : onVarSettings,
+                    icon: const Icon(Icons.tune),
+                  ),
+                ],
+              ),
             Text(
-              activeRecordingPath!.split(Platform.pathSeparator).last,
+              activeRecordingPath == null
+                  ? strings.varRecording
+                  : activeRecordingPath!.split(Platform.pathSeparator).last,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
+            if (activeVarRecording?.lastSegmentPath != null &&
+                activeRecordingPath == null)
+              Text(
+                strings.varLastSegment(
+                  activeVarRecording!.lastSegmentPath!
+                      .split(Platform.pathSeparator)
+                      .last,
+                ),
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
             Text(
               activeMicrophoneName ?? strings.defaultMicrophone,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),
             if (recordingPaused) Text(strings.recordingPaused),
+            if (activeVarRecording != null) ...[
+              Text(strings.varSegmentsCount(activeVarRecording!.segmentCount)),
+              Text(strings.varThreshold((varThreshold * 100).round())),
+            ],
             Text(strings.recordingElapsed(elapsed)),
             Text(strings.recordedDuration(recorded)),
             const SizedBox(height: 6),
             Text(strings.inputLevel),
             ValueListenableBuilder<double>(
-              valueListenable: activeRecording!.level,
+              valueListenable:
+                  activeRecording?.level ?? activeVarRecording!.level,
               builder: (context, level, child) => Semantics(
                 label: strings.inputLevel,
                 value: '${(level * 100).round()}%',
@@ -1872,18 +2170,19 @@ class _LibrarySidebar extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 8),
-            OutlinedButton.icon(
-              onPressed: recordingBusy ? null : onPauseRecording,
-              icon: Icon(
-                recordingPaused ? Icons.play_arrow : Icons.pause,
-                size: 18,
+            if (activeRecording != null)
+              OutlinedButton.icon(
+                onPressed: recordingBusy ? null : onPauseRecording,
+                icon: Icon(
+                  recordingPaused ? Icons.play_arrow : Icons.pause,
+                  size: 18,
+                ),
+                label: Text(
+                  recordingPaused
+                      ? strings.resumeRecording
+                      : strings.pauseRecording,
+                ),
               ),
-              label: Text(
-                recordingPaused
-                    ? strings.resumeRecording
-                    : strings.pauseRecording,
-              ),
-            ),
           ],
           const SizedBox(height: 16),
           _SidebarItem(

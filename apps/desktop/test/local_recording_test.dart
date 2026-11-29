@@ -8,6 +8,207 @@ import 'package:record/record.dart';
 import 'package:voice_trace/local_recording.dart';
 
 void main() {
+  test('VAR keeps two seconds before trigger and three seconds of trailing silence', () {
+    final segmenter = VarSegmenter(
+      threshold: 0.1,
+      prebufferSeconds: 2,
+      silenceSeconds: 3,
+    );
+    Uint8List quiet(int value) => Uint8List.fromList(
+      List.generate(32000, (index) => index.isEven ? value : 0),
+    );
+    final first = quiet(1);
+    final second = quiet(2);
+    final third = quiet(3);
+    expect(segmenter.process(first).bytes, isNull);
+    segmenter.process(second);
+    segmenter.process(third);
+    expect(segmenter.bufferedBytes, 64000);
+    final started = segmenter.process(Uint8List.fromList([0, 64]));
+    expect(started.started, isTrue);
+    expect(started.bytes!.length, 64002);
+    expect(started.bytes!.sublist(0, 2), [2, 0]);
+    expect(started.bytes!.sublist(32000, 32002), [3, 0]);
+    expect(started.bytes!.sublist(64000), [0, 64]);
+    expect(segmenter.process(quiet(0)).ended, isFalse);
+    expect(segmenter.process(quiet(0)).ended, isFalse);
+    final closed = segmenter.process(quiet(0));
+    expect(closed.ended, isTrue);
+    expect(closed.bytes!.length, 32000);
+    final next = segmenter.process(Uint8List.fromList([0, 64]));
+    expect(next.started, isTrue);
+    expect(next.bytes, [0, 64]);
+  });
+
+  test('VAR threshold and silence time can change while monitoring', () {
+    final segmenter = VarSegmenter(
+      threshold: 0.9,
+      prebufferSeconds: 1,
+      silenceSeconds: 3,
+    );
+    expect(segmenter.process(Uint8List.fromList([0, 64])).started, isFalse);
+    segmenter.threshold = 0.4;
+    expect(segmenter.process(Uint8List.fromList([0, 64])).started, isTrue);
+    segmenter.silenceSeconds = 1;
+    expect(segmenter.process(Uint8List(32000)).ended, isTrue);
+    expect(segmenter.bufferedBytes, 0);
+  });
+
+  test('VAR discards empty input and bounds large quiet blocks', () {
+    final segmenter = VarSegmenter(
+      threshold: 0.1,
+      prebufferSeconds: 1,
+      silenceSeconds: 3,
+    );
+    for (var index = 0; index < 100; index++) {
+      segmenter.process(Uint8List(0));
+    }
+    expect(segmenter.bufferedBytes, 0);
+    segmenter.process(Uint8List(320000));
+    expect(segmenter.bufferedBytes, 32000);
+    expect(segmenter.process(Uint8List.fromList([0, 64])).bytes!.length, 32002);
+  });
+
+  test(
+    'VAR profile persists independently with validated activation settings',
+    () {
+      final profile = VarProfile(
+        directory: 'recordings',
+        namePattern: 'VAR-[00001]',
+        microphoneId: 'desk-input',
+        threshold: 0.25,
+        prebufferSeconds: 2,
+        silenceSeconds: 3,
+      );
+      final loaded = VarProfile.decode(profile.encode());
+      expect(loaded.threshold, 0.25);
+      expect(loaded.prebufferSeconds, 2);
+      expect(loaded.silenceSeconds, 3);
+      expect(loaded.microphoneId, 'desk-input');
+      expect(
+        () => VarProfile.decode(
+          '{"directory":"a","namePattern":"VAR","threshold":0,"prebufferSeconds":2,"silenceSeconds":3}',
+        ),
+        throwsRangeError,
+      );
+      expect(
+        () => VarProfile.decode(
+          '{"directory":"a","namePattern":"VAR","threshold":0.005,"prebufferSeconds":2,"silenceSeconds":3}',
+        ),
+        throwsRangeError,
+      );
+      expect(
+        () => VarProfile.decode(
+          '{"directory":"a","namePattern":"VAR","threshold":0.15,"prebufferSeconds":2,"silenceSeconds":31}',
+        ),
+        throwsRangeError,
+      );
+    },
+  );
+
+  test(
+    'VAR monitoring writes only triggered, separate recoverable WAV segments',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_var_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final recorder = _TestAudioRecorder();
+      final session = VoiceActivatedRecording(
+        VarProfile(
+          directory: directory.path,
+          namePattern: 'VAR-[00001]',
+          threshold: 0.1,
+        ),
+        recorder: recorder,
+      );
+      await session.start();
+      recorder.samples.add(Uint8List(32000));
+      recorder.samples.add(Uint8List(32000));
+      expect(directory.listSync(), isEmpty);
+      expect(session.currentPath, isNull);
+      recorder.samples.add(Uint8List.fromList([0, 64]));
+      final firstPath = session.currentPath!;
+      expect(session.segmentCount, 1);
+      expect(
+        ByteData.sublistView(File(firstPath).readAsBytesSync())
+            .getUint32(40, Endian.little),
+        64002,
+      );
+      for (var index = 0; index < 3; index++) {
+        recorder.samples.add(Uint8List(32000));
+      }
+      expect(session.currentPath, isNull);
+      final firstLength = File(firstPath).lengthSync();
+      expect(firstLength, 44 + 64002 + 96000);
+      expect(session.lastSegmentPath, firstPath);
+      expect(
+        session.lastSegmentDuration,
+        greaterThan(const Duration(seconds: 4)),
+      );
+      recorder.samples.add(Uint8List.fromList([0, 64]));
+      final secondPath = session.currentPath!;
+      expect(secondPath, isNot(firstPath));
+      expect(session.segmentCount, 2);
+      await session.stop();
+      await session.dispose();
+      expect(File(firstPath).lengthSync(), firstLength);
+      expect(File(secondPath).lengthSync(), 46);
+    },
+  );
+
+  test('VAR interruption preserves the active segment', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_var_stop_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final recorder = _TestAudioRecorder();
+    RecordStop? interruption;
+    final session = VoiceActivatedRecording(
+      VarProfile(directory: directory.path, namePattern: 'VAR', threshold: 0.1),
+      recorder: recorder,
+      onUnexpectedStop: (event) => interruption = event,
+    );
+    await session.start();
+    recorder.samples.add(Uint8List.fromList([0, 64]));
+    final path = session.currentPath!;
+    recorder.stopped.add(
+      const RecordStop(reason: RecordStopReason.routeChange),
+    );
+    expect(interruption?.reason, RecordStopReason.routeChange);
+    await expectLater(session.stop(), throwsStateError);
+    await session.dispose();
+    expect(
+      ByteData.sublistView(File(path).readAsBytesSync())
+          .getUint32(40, Endian.little),
+      2,
+    );
+  });
+
+  test('VAR session changes threshold and silence time without restarting microphone', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_var_tune_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final recorder = _TestAudioRecorder();
+    final session = VoiceActivatedRecording(
+      VarProfile(directory: directory.path, namePattern: 'VAR', threshold: 0.9),
+      recorder: recorder,
+    );
+    await session.start();
+    recorder.samples.add(Uint8List.fromList([0, 64]));
+    expect(session.segmentCount, 0);
+    session.setThreshold(0.4);
+    recorder.samples.add(Uint8List.fromList([0, 64]));
+    expect(session.segmentCount, 1);
+    session.setSilenceSeconds(1);
+    recorder.samples.add(Uint8List(32000));
+    expect(session.currentPath, isNull);
+    expect(recorder.config?.device, isNull);
+    await session.stop();
+    await session.dispose();
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   const recorderChannel = MethodChannel('com.llfbandit.record/messages');
   setUp(() {
