@@ -914,83 +914,121 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     final archive = _archiveLibrary;
     if (archive == null) return;
     try {
-      final transcripts = await TranscriptStore(archive)
-          .loadFor(recording.path);
+      var transcripts = await TranscriptStore(archive).loadFor(recording.path);
       if (!mounted) return;
       await showDialog<void>(
         context: context,
-        builder: (context) => AlertDialog(
-          title: Text(
-            AppLocalizations.of(context)!.transcriptsTitle(recording.name),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
-          content: SizedBox(
-            width: 600,
-            child: transcripts.isEmpty
-                ? Text(AppLocalizations.of(context)!.noTranscripts)
-                : SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final transcript in [
-                          ...transcripts.where(
-                            (item) => item['id'] == selectedTranscriptId,
-                          ),
-                          ...transcripts.where(
-                            (item) => item['id'] != selectedTranscriptId,
-                          ),
-                        ])
-                          ExpansionTile(
-                            initiallyExpanded:
-                                transcript['id'] == selectedTranscriptId,
-                            title: Text(
-                              '${transcript['engine']} / ${transcript['model']}',
-                            ),
-                            subtitle: Text(
-                              '${_formatDate(context, DateTime.parse(transcript['createdAt'] as String))}\n${transcriptLanguageLabel(AppLocalizations.of(context)!, transcript['selectedLanguage'] as String?, transcript['detectedLanguage'] as String?)}',
-                            ),
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _TranscriptContent(
-                                      text: transcript['text'] as String,
-                                      segments:
-                                          transcript['segments']
-                                              as List<TranscriptSegment>,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    OutlinedButton.icon(
-                                      onPressed: () => _exportTranscript(
-                                        recording,
-                                        transcript,
-                                      ),
-                                      icon: const Icon(
-                                        Icons.file_download_outlined,
-                                      ),
-                                      label: Text(
-                                        AppLocalizations.of(context)!
-                                            .exportTranscript,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
-                  ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(context),
-              child: Text(AppLocalizations.of(context)!.close),
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: Text(
+              AppLocalizations.of(context)!.transcriptsTitle(recording.name),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
             ),
-          ],
+            content: SizedBox(
+              width: 600,
+              child: transcripts.isEmpty
+                  ? Text(AppLocalizations.of(context)!.noTranscripts)
+                  : SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final transcript in [
+                            ...transcripts.where(
+                              (item) => item['id'] == selectedTranscriptId,
+                            ),
+                            ...transcripts.where(
+                              (item) => item['id'] != selectedTranscriptId,
+                            ),
+                          ])
+                            ExpansionTile(
+                              key: ValueKey(transcript['id']),
+                              initiallyExpanded:
+                                  transcript['id'] == selectedTranscriptId,
+                              title: Text(
+                                '${transcript['engine']} / ${transcript['model']}',
+                              ),
+                              subtitle: Text(
+                                '${_formatDate(context, DateTime.parse(transcript['createdAt'] as String))}\n${transcriptLanguageLabel(AppLocalizations.of(context)!, transcript['selectedLanguage'] as String?, transcript['detectedLanguage'] as String?)}',
+                              ),
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      _TranscriptContent(
+                                        text: transcript['text'] as String,
+                                        segments:
+                                            transcript['segments']
+                                                as List<TranscriptSegment>,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 8,
+                                        children: [
+                                          OutlinedButton.icon(
+                                            onPressed: () async {
+                                              final saved =
+                                                  await _editTranscript(
+                                                    recording,
+                                                    transcript,
+                                                  );
+                                              if (!saved || !context.mounted) {
+                                                return;
+                                              }
+                                              final refreshed = await archive
+                                                  .loadTranscriptsFor(
+                                                    recording.path,
+                                                  );
+                                              if (!context.mounted) return;
+                                              update(() {
+                                                transcripts = refreshed;
+                                                selectedTranscriptId =
+                                                    refreshed.first['id']
+                                                        as int;
+                                              });
+                                            },
+                                            icon: const Icon(
+                                              Icons.edit_outlined,
+                                            ),
+                                            label: Text(
+                                              AppLocalizations.of(context)!
+                                                  .editTranscript,
+                                            ),
+                                          ),
+                                          OutlinedButton.icon(
+                                            onPressed: () => _exportTranscript(
+                                              recording,
+                                              transcript,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.file_download_outlined,
+                                            ),
+                                            label: Text(
+                                              AppLocalizations.of(context)!
+                                                  .exportTranscript,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(AppLocalizations.of(context)!.close),
+              ),
+            ],
+          ),
         ),
       );
     } catch (error) {
@@ -1004,6 +1042,100 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         );
       }
     }
+  }
+
+  Future<bool> _editTranscript(
+    ImportedAudio recording,
+    Map<String, dynamic> transcript,
+  ) async {
+    final archive = _archiveLibrary;
+    if (archive == null) return false;
+    final strings = AppLocalizations.of(context)!;
+    var text = transcript['text'] as String;
+    var saving = false;
+    String? error;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => StatefulBuilder(
+            builder: (context, update) => AlertDialog(
+              title: Text(strings.editTranscript),
+              content: SizedBox(
+                width: 600,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(strings.editedTranscriptTimingNote),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      initialValue: text,
+                      maxLines: 12,
+                      minLines: 5,
+                      decoration: InputDecoration(
+                        labelText: strings.fullTranscript,
+                      ),
+                      onChanged: (value) => update(() => text = value),
+                    ),
+                    if (error != null)
+                      Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving
+                      ? null
+                      : () => Navigator.pop(context, false),
+                  child: Text(strings.cancel),
+                ),
+                FilledButton(
+                  onPressed:
+                      saving ||
+                          text.trim().isEmpty ||
+                          text == transcript['text']
+                      ? null
+                      : () async {
+                          update(() {
+                            saving = true;
+                            error = null;
+                          });
+                          try {
+                            await archive.saveTranscript(
+                              audioPath: recording.path,
+                              engine: 'manual',
+                              model: transcript['model'] as String,
+                              text: text,
+                              selectedLanguage:
+                                  transcript['selectedLanguage'] as String?,
+                              detectedLanguage:
+                                  transcript['detectedLanguage'] as String?,
+                            );
+                            if (context.mounted) {
+                              Navigator.pop(context, true);
+                            }
+                          } catch (failure) {
+                            if (context.mounted) {
+                              update(() {
+                                saving = false;
+                                error = strings.saveTranscriptFailed(
+                                  '$failure',
+                                );
+                              });
+                            }
+                          }
+                        },
+                  child: Text(strings.saveCorrection),
+                ),
+              ],
+            ),
+          ),
+        ) ??
+        false;
   }
 
   Future<void> _exportTranscript(

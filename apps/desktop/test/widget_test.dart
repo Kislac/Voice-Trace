@@ -1258,6 +1258,103 @@ void main() {
     expect(find.text('old text'), findsOneWidget);
   });
 
+  testWidgets('manual correction preserves the timed original version', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    late Directory temporary;
+    late Directory archiveDir;
+    late String audioPath;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp('voice_trace_edit_ui_');
+      archiveDir = Directory(p.join(temporary.path, 'archive'));
+      audioPath = p.join(temporary.path, 'sample.wav');
+      await File(audioPath).writeAsString('audio');
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.addIndividualFiles([audioPath]);
+      await archive.saveTranscript(
+        audioPath: audioPath,
+        engine: 'whisper.cpp',
+        model: 'tiny',
+        text: 'Original recognized words',
+        segments: const [
+          TranscriptSegment(startMs: 1200, endMs: 3450, text: 'Original words'),
+        ],
+      );
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(archiveDirectory: archiveDir, supportDirectory: temporary),
+    );
+    for (
+      var index = 0;
+      index < 80 && find.byTooltip('Transcript available').evaluate().isEmpty;
+      index++
+    ) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    await tester.tap(find.byTooltip('Transcript available'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('whisper.cpp / tiny'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit transcript'));
+    await tester.pumpAndSettle();
+    expect(
+      find.textContaining('edited version has no timestamps'),
+      findsOneWidget,
+    );
+    final editor = find.descendant(
+      of: find.byType(AlertDialog).last,
+      matching: find.byType(TextFormField),
+    );
+    await tester.enterText(editor, 'Corrected transcript');
+    await tester.pump();
+    expect(
+      tester
+          .widget<FilledButton>(
+            find.widgetWithText(FilledButton, 'Save as new version'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.text('Save as new version'));
+    await tester.pumpAndSettle();
+    final versions = await tester.runAsync(() async {
+      final archive = await ArchiveLibrary.open(archiveDir);
+      try {
+        return await archive.loadTranscriptsFor(audioPath);
+      } finally {
+        await archive.close();
+      }
+    });
+    expect(versions, hasLength(2));
+    await tester.pump();
+    expect(
+      find.text('manual / tiny'),
+      findsOneWidget,
+      reason: tester
+          .widgetList<Text>(find.byType(Text))
+          .map((widget) => widget.data)
+          .where((text) => text?.contains('tiny') ?? false)
+          .join(' | '),
+    );
+    expect(find.text('Corrected transcript'), findsOneWidget);
+    expect(versions![0]['text'], 'Corrected transcript');
+    expect(versions[0]['segments'], isEmpty);
+    expect(versions[1]['text'], 'Original recognized words');
+    expect(versions[1]['segments'], hasLength(1));
+  });
+
   testWidgets('restores an interrupted queue without starting it', (
     tester,
   ) async {

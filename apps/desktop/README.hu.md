@@ -24,4 +24,6 @@ Az új normál és VAR (Voice Activated Recording) profilok alapból a beállít
 
 A fájlnévszűrő melletti átiratkeresővel minden mentett átiratverzió teljes szövegében lehet keresni. A találat a felvételt, a verziót és az egyező szövegrészletet mutatja; kiválasztva az adott verzió nyílik meg az átiratok között. A fájlnév szerinti szűrés ettől független.
 
+A mentett átiratverzió **Átirat szerkesztése** gombjával javítható a teljes szöveg. A **Mentés új verzióként** külön, kézzel javított változatot hoz létre; sem a forrásváltozatot, sem a hangot nem módosítja. A javított verzió nem örökli az eredeti szakaszidőket, mert az igazítás pontatlanná válhat. Az eredeti időbélyeges átirat továbbra is elérhető.
+
 A futtatási és ellenőrzési parancsokat az angol [app README](README.md), a környezet felállítását és a futtató fordítását pedig a [Windows setup útmutató](../../docs/development/windows-setup.hu.md) tartalmazza.
