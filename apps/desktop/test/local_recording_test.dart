@@ -1,16 +1,170 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:record/record.dart';
 import 'package:voice_trace/local_recording.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  const recorderChannel = MethodChannel('com.llfbandit.record/messages');
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(recorderChannel, (_) async => null);
+  });
+  tearDown(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(recorderChannel, null);
+  });
+
+  test(
+    'selected microphone writes a new WAV without replacing an old take',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_input_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final oldFile = File(
+        '${directory.path}${Platform.pathSeparator}Meeting.wav',
+      );
+      await oldFile.writeAsString('keep');
+      final recorder = _TestAudioRecorder();
+      final recording = WavRecording(
+        directory,
+        namePattern: 'Meeting',
+        microphoneId: 'desk-input',
+        recorder: recorder,
+      );
+      final file = await recording.start();
+      expect(file.path, endsWith('Meeting-2.wav'));
+      expect(recorder.config?.device?.id, 'desk-input');
+      expect(recorder.config?.audioRouteChange, AudioRouteChangeMode.stop);
+      recorder.samples.add(Uint8List.fromList([0, 64, 0, 128]));
+      expect(recording.level.value, 1);
+      expect(recording.recordedDuration, greaterThan(Duration.zero));
+      await recording.stop();
+      await recording.dispose();
+      expect(await oldFile.readAsString(), 'keep');
+      final bytes = await file.readAsBytes();
+      expect(ByteData.sublistView(bytes).getUint32(40, Endian.little), 4);
+      expect(bytes.sublist(44), [0, 64, 0, 128]);
+    },
+  );
+
+  test('missing selected microphone creates no recording file', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_missing_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final recording = WavRecording(
+      directory,
+      microphoneId: 'missing',
+      recorder: _TestAudioRecorder(),
+    );
+    await expectLater(recording.start(), throwsStateError);
+    expect(directory.listSync(), isEmpty);
+    await recording.dispose();
+  });
+
+  test('capture failure preserves the WAV and reports interruption', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_interrupt_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final recorder = _TestAudioRecorder();
+    RecordStop? interruption;
+    final recording = WavRecording(
+      directory,
+      recorder: recorder,
+      onUnexpectedStop: (event) => interruption = event,
+    );
+    final file = await recording.start();
+    recorder.samples.add(Uint8List.fromList([1, 2]));
+    recorder.stopped.add(
+      const RecordStop(reason: RecordStopReason.routeChange),
+    );
+    expect(interruption?.reason, RecordStopReason.routeChange);
+    await expectLater(recording.stop(), throwsStateError);
+    await recording.dispose();
+    expect(
+      ByteData.sublistView(await file.readAsBytes())
+          .getUint32(40, Endian.little),
+      2,
+    );
+  });
+
+  test('pause resumes writing the same WAV file', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_pause_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final recorder = _TestAudioRecorder();
+    final recording = WavRecording(directory, recorder: recorder);
+    final file = await recording.start();
+    recorder.samples.add(Uint8List.fromList([1, 2]));
+    await recording.pause();
+    expect(recording.level.value, 0);
+    await recording.resume();
+    recorder.samples.add(Uint8List.fromList([3, 4]));
+    await recording.stop();
+    await recording.dispose();
+    expect(file.readAsBytesSync().sublist(44), [1, 2, 3, 4]);
+    expect(directory.listSync().whereType<File>(), hasLength(1));
+  });
+
+  test(
+    'PCM stream error reports failure without deleting saved samples',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_stream_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final recorder = _TestAudioRecorder();
+      RecordStop? interruption;
+      final recording = WavRecording(
+        directory,
+        recorder: recorder,
+        onUnexpectedStop: (event) => interruption = event,
+      );
+      final file = await recording.start();
+      recorder.samples.add(Uint8List.fromList([1, 2]));
+      recorder.samples.addError(StateError('input failed'));
+      expect(interruption?.reason, RecordStopReason.error);
+      await expectLater(recording.stop(), throwsStateError);
+      await recording.dispose();
+      expect(
+        ByteData.sublistView(await file.readAsBytes())
+            .getUint32(40, Endian.little),
+        2,
+      );
+    },
+  );
+
+  test('microphone level follows signed 16-bit PCM peaks', () {
+    expect(WavRecording.peakLevel(Uint8List.fromList([0, 0])), 0);
+    expect(WavRecording.peakLevel(Uint8List.fromList([0, 64])), 0.5);
+    expect(WavRecording.peakLevel(Uint8List.fromList([0, 128])), 1);
+  });
+
   test('recording profile names files locally and rejects unsafe paths', () {
     final profile = RecordingProfile(
       directory: 'recordings',
       namePattern: 'Meeting-[YYYY-MM-DD]_[HH-MM-SS]-[00001]',
     );
     expect(RecordingProfile.decode(profile.encode()).directory, 'recordings');
+    final selected = RecordingProfile(
+      directory: 'recordings',
+      namePattern: 'Meeting',
+      microphoneId: 'input-1',
+      microphoneName: 'Desk microphone',
+    );
+    expect(RecordingProfile.decode(selected.encode()).microphoneId, 'input-1');
+    expect(
+      RecordingProfile.decode(selected.encode()).microphoneName,
+      'Desk microphone',
+    );
     expect(
       () => RecordingProfile.decode('{"namePattern":"x"}'),
       throwsFormatException,
@@ -85,4 +239,45 @@ void main() {
       expect((await preference.load()).path, preference.defaultDirectory.path);
     },
   );
+}
+
+class _TestAudioRecorder extends AudioRecorder {
+  final samples = StreamController<Uint8List>.broadcast(sync: true);
+  final stopped = StreamController<RecordStop>.broadcast(sync: true);
+  RecordConfig? config;
+
+  @override
+  Future<bool> hasPermission({bool request = true}) async => true;
+
+  @override
+  Future<List<InputDevice>> listInputDevices() async => [
+    const InputDevice(id: 'desk-input', label: 'Desk microphone'),
+  ];
+
+  @override
+  Stream<RecordStop> onStopped() => stopped.stream;
+
+  @override
+  Future<Stream<Uint8List>> startStream(RecordConfig config) async {
+    this.config = config;
+    return samples.stream;
+  }
+
+  @override
+  Future<void> pause() async {}
+
+  @override
+  Future<void> resume() async {}
+
+  @override
+  Future<String?> stop() async {
+    stopped.add(const RecordStop(reason: RecordStopReason.stop));
+    return null;
+  }
+
+  @override
+  Future<void> dispose() async {
+    await samples.close();
+    await stopped.close();
+  }
 }

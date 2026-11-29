@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_build_info.dart';
@@ -138,6 +139,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   WavRecording? _activeRecording;
   bool _recordingBusy = false;
   String? _activeRecordingPath;
+  String? _activeMicrophoneName;
   bool _recordingPaused = false;
   DateTime? _recordingStartedAt;
   Duration _recordingElapsed = Duration.zero;
@@ -905,9 +907,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             ..addAll(folders);
         });
       }
-      final recording = WavRecording(
+      late final WavRecording recording;
+      recording = WavRecording(
         Directory(profile.directory),
         namePattern: profile.namePattern,
+        microphoneId: profile.microphoneId,
+        onUnexpectedStop: (_) {
+          if (mounted && !_recordingBusy && _activeRecording == recording) {
+            unawaited(_stopRecording());
+          }
+        },
       );
       try {
         final file = await recording.start();
@@ -918,6 +927,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         setState(() {
           _activeRecording = recording;
           _activeRecordingPath = file.path;
+          _activeMicrophoneName = profile.microphoneName;
           _recordingStartedAt = DateTime.now();
           _recordingElapsed = Duration.zero;
           _recordingPaused = false;
@@ -965,7 +975,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _recordingBusy = false);
+      if (mounted) {
+        setState(() => _recordingBusy = false);
+        if (_activeRecording?.unexpectedStop != null) {
+          unawaited(_stopRecording());
+        }
+      }
     }
   }
 
@@ -996,21 +1011,27 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _recordingBusy = false);
+      if (mounted) {
+        setState(() => _recordingBusy = false);
+        if (_activeRecording?.unexpectedStop != null) {
+          unawaited(_stopRecording());
+        }
+      }
     }
   }
 
   Future<void> _stopRecording() async {
-    if (_recordingBusy || _activeRecording == null) return;
+    final active = _activeRecording;
+    if (_recordingBusy || active == null) return;
     setState(() => _recordingBusy = true);
     try {
-      final active = _activeRecording!;
       try {
         await active.stop();
       } finally {
         _recordingTimer?.cancel();
         _activeRecording = null;
         _activeRecordingPath = null;
+        _activeMicrophoneName = null;
         _recordingStartedAt = null;
         _recordingPaused = false;
         try {
@@ -1019,12 +1040,28 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           await _refreshFolders();
         }
       }
-    } catch (error) {
-      if (mounted) {
+      if (active.unexpectedStop != null && mounted) {
+        final stop = active.unexpectedStop!;
+        final strings = AppLocalizations.of(context)!;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text(
-              AppLocalizations.of(context)!.recordingFailed('$error'),
+              stop.reason == RecordStopReason.routeChange
+                  ? strings.microphoneDisconnected
+                  : strings.recordingFailed(stop.error ?? stop.reason.name),
+            ),
+          ),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        final strings = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              active.unexpectedStop?.reason == RecordStopReason.routeChange
+                  ? strings.microphoneDisconnected
+                  : strings.recordingFailed('$error'),
             ),
           ),
         );
@@ -1064,6 +1101,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             onPauseRecording: _toggleRecordingPause,
             activeRecording: _activeRecording,
             activeRecordingPath: _activeRecordingPath,
+            activeMicrophoneName: _activeMicrophoneName,
             recordingElapsed: _recordingElapsed,
             recordedDuration:
                 _activeRecording?.recordedDuration ?? Duration.zero,
@@ -1696,6 +1734,7 @@ class _LibrarySidebar extends StatelessWidget {
     required this.onPauseRecording,
     required this.activeRecording,
     required this.activeRecordingPath,
+    required this.activeMicrophoneName,
     required this.recordingElapsed,
     required this.recordedDuration,
     required this.recordingPaused,
@@ -1712,6 +1751,7 @@ class _LibrarySidebar extends StatelessWidget {
   final VoidCallback onPauseRecording;
   final WavRecording? activeRecording;
   final String? activeRecordingPath;
+  final String? activeMicrophoneName;
   final Duration recordingElapsed;
   final Duration recordedDuration;
   final bool recordingPaused;
@@ -1810,6 +1850,11 @@ class _LibrarySidebar extends StatelessWidget {
             const SizedBox(height: 12),
             Text(
               activeRecordingPath!.split(Platform.pathSeparator).last,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            Text(
+              activeMicrophoneName ?? strings.defaultMicrophone,
               maxLines: 2,
               overflow: TextOverflow.ellipsis,
             ),

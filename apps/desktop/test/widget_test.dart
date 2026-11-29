@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:record/record.dart';
 import 'package:voice_trace/l10n/app_localizations.dart';
 import 'package:voice_trace/language_dropdown.dart';
 import 'package:voice_trace/main.dart';
@@ -38,8 +39,16 @@ void main() {
                             initialProfile: const RecordingProfile(
                               directory: 'C:\\Recordings',
                               namePattern: RecordingProfile.defaultPattern,
+                              microphoneId: 'missing-input',
+                              microphoneName: 'Old microphone',
                             ),
                             defaultDirectory: Directory('C:\\Recordings'),
+                            loadInputDevices: () async => [
+                              const InputDevice(
+                                id: 'desk-input',
+                                label: 'Desk microphone',
+                              ),
+                            ],
                           ),
                         ),
                     child: const Text('Open'),
@@ -53,6 +62,26 @@ void main() {
           final strings = lookupAppLocalizations(locale);
           expect(find.text(strings.normalRecording), findsOneWidget);
           expect(find.text(strings.recordingWavFormat), findsOneWidget);
+          expect(
+            find.text(strings.missingMicrophone('Old microphone')),
+            findsWidgets,
+          );
+          expect(
+            tester
+                .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, strings.startRecording),
+                )
+                .onPressed,
+            isNull,
+          );
+          await tester.ensureVisible(
+            find.byType(DropdownButtonFormField<String?>),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byType(DropdownButtonFormField<String?>));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text('Desk microphone').last);
+          await tester.pumpAndSettle();
           await tester.enterText(find.byType(TextField), 'bad/name');
           await tester.pumpAndSettle();
           expect(find.text(strings.invalidRecordingName), findsOneWidget);
@@ -71,6 +100,8 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(result?.namePattern, 'Meeting-[00001]');
+          expect(result?.microphoneId, 'desk-input');
+          expect(result?.microphoneName, 'Desk microphone');
         }
       }
     },

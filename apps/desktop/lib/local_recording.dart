@@ -7,27 +7,44 @@ import 'package:intl/intl.dart';
 import 'package:record/record.dart';
 
 class RecordingProfile {
-  const RecordingProfile({required this.directory, required this.namePattern});
+  const RecordingProfile({
+    required this.directory,
+    required this.namePattern,
+    this.microphoneId,
+    this.microphoneName,
+  });
 
   static const defaultPattern = 'Recording-[YYYY-MM-DD]_[HH-MM-SS]';
 
   final String directory;
   final String namePattern;
+  final String? microphoneId;
+  final String? microphoneName;
 
-  String encode() =>
-      jsonEncode({'directory': directory, 'namePattern': namePattern});
+  String encode() => jsonEncode({
+    'directory': directory,
+    'namePattern': namePattern,
+    if (microphoneId != null) 'microphoneId': microphoneId,
+    if (microphoneName != null) 'microphoneName': microphoneName,
+  });
 
   static RecordingProfile decode(String value) {
     final data = jsonDecode(value);
     if (data is! Map<String, dynamic> ||
         data['directory'] is! String ||
         (data['directory'] as String).trim().isEmpty ||
-        data['namePattern'] is! String) {
+        data['namePattern'] is! String ||
+        (data['microphoneId'] != null &&
+            (data['microphoneId'] is! String ||
+                (data['microphoneId'] as String).isEmpty)) ||
+        (data['microphoneName'] != null && data['microphoneName'] is! String)) {
       throw const FormatException('Invalid recording profile.');
     }
     final profile = RecordingProfile(
       directory: data['directory'] as String,
       namePattern: data['namePattern'] as String,
+      microphoneId: data['microphoneId'] as String?,
+      microphoneName: data['microphoneName'] as String?,
     );
     profile.fileName(DateTime.now(), 1);
     return profile;
@@ -81,20 +98,46 @@ class WavRecording {
   WavRecording(
     this.directory, {
     this.namePattern = RecordingProfile.defaultPattern,
-  });
+    this.microphoneId,
+    this.onUnexpectedStop,
+    AudioRecorder? recorder,
+  }) : _recorder = recorder ?? AudioRecorder();
 
   static const sampleRate = 16000;
   static const channels = 1;
 
+  static double peakLevel(Uint8List bytes) {
+    final samples = ByteData.sublistView(bytes);
+    var peak = 0;
+    for (var offset = 0; offset + 1 < samples.lengthInBytes; offset += 2) {
+      final value = samples.getInt16(offset, Endian.little).abs();
+      if (value > peak) peak = value;
+    }
+    return peak / 32768;
+  }
+
   final Directory directory;
   final String namePattern;
+  final String? microphoneId;
+  final void Function(RecordStop)? onUnexpectedStop;
   final ValueNotifier<double> level = ValueNotifier<double>(0);
-  final AudioRecorder _recorder = AudioRecorder();
+  final AudioRecorder _recorder;
   RandomAccessFile? _output;
   WavFileWriter? _writer;
   StreamSubscription<Uint8List>? _subscription;
+  StreamSubscription<RecordStop>? _stopSubscription;
   File? _file;
   Object? _streamError;
+  RecordStop? unexpectedStop;
+  bool _stopping = false;
+
+  void _reportStreamFailure(Object error, {RecordStop? stop}) {
+    if (_streamError != null) return;
+    _streamError = error;
+    unexpectedStop =
+        stop ?? RecordStop(reason: RecordStopReason.error, error: '$error');
+    onUnexpectedStop?.call(unexpectedStop!);
+  }
 
   Duration get recordedDuration => Duration(
     microseconds:
@@ -107,6 +150,16 @@ class WavRecording {
     if (_output != null) throw StateError('Recording is already active.');
     if (!await _recorder.hasPermission()) {
       throw StateError('Microphone access is not available.');
+    }
+    InputDevice? selectedDevice;
+    if (microphoneId != null) {
+      final devices = await _recorder.listInputDevices();
+      for (final device in devices) {
+        if (device.id == microphoneId) selectedDevice = device;
+      }
+      if (selectedDevice == null) {
+        throw StateError('Selected microphone is unavailable.');
+      }
     }
     await directory.create(recursive: true);
     final profile = RecordingProfile(
@@ -137,35 +190,47 @@ class WavRecording {
     _output = output;
     _writer = WavFileWriter(output);
     _streamError = null;
-    _writer!.write(Uint8List(0));
+    unexpectedStop = null;
     try {
+      _writer!.write(Uint8List(0));
+      _stopSubscription = _recorder.onStopped().listen((event) {
+        if (event.reason == RecordStopReason.stop) return;
+        _reportStreamFailure(
+          StateError(event.error ?? event.reason.name),
+          stop: event,
+        );
+      });
       final stream = await _recorder.startStream(
-        const RecordConfig(
+        RecordConfig(
           encoder: AudioEncoder.pcm16bits,
           sampleRate: sampleRate,
           numChannels: channels,
+          device: selectedDevice,
+          audioRouteChange: AudioRouteChangeMode.stop,
         ),
       );
-      _subscription = stream.listen((bytes) {
-        try {
-          _writer!.write(bytes);
-          final samples = ByteData.sublistView(bytes);
-          var peak = 0;
-          for (
-            var offset = 0;
-            offset + 1 < samples.lengthInBytes;
-            offset += 2
-          ) {
-            final value = samples.getInt16(offset, Endian.little).abs();
-            if (value > peak) peak = value;
+      _subscription = stream.listen(
+        (bytes) {
+          try {
+            _writer!.write(bytes);
+            level.value = peakLevel(bytes);
+          } catch (error) {
+            _reportStreamFailure(error);
           }
-          level.value = peak / 32768;
-        } catch (error) {
-          _streamError = error;
-        }
-      }, onError: (Object error) => _streamError = error);
+        },
+        onError: (Object error) => _reportStreamFailure(error),
+        onDone: () {
+          if (!_stopping) {
+            _reportStreamFailure(
+              StateError('Microphone stream ended unexpectedly.'),
+            );
+          }
+        },
+      );
       return file;
     } catch (_) {
+      await _stopSubscription?.cancel();
+      _stopSubscription = null;
       await output.close();
       _output = null;
       _writer = null;
@@ -187,6 +252,7 @@ class WavRecording {
 
   Future<File?> stop() async {
     if (_output == null) return null;
+    _stopping = true;
     try {
       await _recorder.stop();
       if (_streamError != null) {
@@ -195,12 +261,15 @@ class WavRecording {
       return _file;
     } finally {
       await _subscription?.cancel();
+      await _stopSubscription?.cancel();
       await _output?.close();
       _output = null;
       _writer = null;
       _subscription = null;
+      _stopSubscription = null;
       _file = null;
       level.value = 0;
+      _stopping = false;
     }
   }
 
