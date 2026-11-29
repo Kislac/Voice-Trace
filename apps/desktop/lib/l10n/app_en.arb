@@ -22,6 +22,7 @@
   "whisperModel": "Whisper {model}",
   "@whisperModel": {"placeholders": {"model": {"type": "String"}}},
   "addFolder": "Add folder",
+  "add": "Add",
   "importing": "Importing...",
   "importAudio": "Import audio",
   "startRecording": "Record",

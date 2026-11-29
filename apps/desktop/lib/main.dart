@@ -1805,10 +1805,39 @@ class _TopBar extends StatelessWidget {
               ),
             ),
             const SizedBox(width: 8),
-            OutlinedButton.icon(
-              onPressed: onAddFolder,
-              icon: const Icon(Icons.create_new_folder_outlined, size: 18),
-              label: Text(strings.addFolder),
+            MenuAnchor(
+              menuChildren: [
+                MenuItemButton(
+                  onPressed: onImport,
+                  leadingIcon: const Icon(Icons.audio_file_outlined),
+                  child: Text(strings.importAudio),
+                ),
+                MenuItemButton(
+                  onPressed: onAddFolder,
+                  leadingIcon: const Icon(Icons.create_new_folder_outlined),
+                  child: Text(strings.addFolder),
+                ),
+              ],
+              builder: (context, controller, child) => FilledButton.icon(
+                onPressed: isImporting
+                    ? null
+                    : () => controller.isOpen
+                          ? controller.close()
+                          : controller.open(),
+                icon: isImporting
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.add, size: 18),
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(isImporting ? strings.importing : strings.add),
+                    if (!isImporting) const Icon(Icons.arrow_drop_down),
+                  ],
+                ),
+              ),
             ),
             const SizedBox(width: 8),
             FilledButton.icon(
@@ -1822,19 +1851,6 @@ class _TopBar extends StatelessWidget {
               icon: Icon(isRecording ? Icons.stop : Icons.mic, size: 18),
               label: Text(
                 isRecording ? strings.stopRecording : strings.startRecording,
-              ),
-            ),
-            const SizedBox(width: 8),
-            FilledButton.icon(
-              onPressed: isImporting ? null : onImport,
-              icon: isImporting
-                  ? const SizedBox.square(
-                      dimension: 16,
-                      child: CircularProgressIndicator(strokeWidth: 2),
-                    )
-                  : const Icon(Icons.file_upload_outlined, size: 18),
-              label: Text(
-                isImporting ? strings.importing : strings.importAudio,
               ),
             ),
             const SizedBox(width: 8),
@@ -1857,22 +1873,19 @@ class _SelectionButtonLabel extends StatelessWidget {
   final String selection;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 140,
-    child: Column(
-      mainAxisSize: MainAxisSize.min,
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        Text(
-          selection,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall
-              ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
-        ),
-      ],
-    ),
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      Text(
+        selection,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      ),
+    ],
   );
 }
 

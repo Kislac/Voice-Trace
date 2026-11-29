@@ -21,6 +21,7 @@
   "speechLanguageButton": "Nyelv",
   "whisperModel": "Whisper {model}",
   "addFolder": "Mappa hozzáadása",
+  "add": "Hozzáadás",
   "importing": "Importálás...",
   "importAudio": "Hang importálása",
   "startRecording": "Felvétel indítása",

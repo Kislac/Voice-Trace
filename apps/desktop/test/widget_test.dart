@@ -557,6 +557,42 @@ void main() {
     expect(find.text('Select model'), findsOneWidget);
     expect(find.text('Language'), findsOneWidget);
     expect(find.text('Automatic'), findsOneWidget);
+    for (final (label, selection) in [
+      ('Models', 'Select model'),
+      ('Language', 'Automatic'),
+    ]) {
+      final button = find.ancestor(
+        of: find.text(label),
+        matching: find.byType(OutlinedButton),
+      );
+      final textWidth = [
+        tester.getSize(find.text(label)).width,
+        tester.getSize(find.text(selection)).width,
+      ].reduce((first, second) => first > second ? first : second);
+      expect(tester.getSize(button).width, lessThan(textWidth + 76));
+    }
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
+    expect(find.text('Import audio'), findsOneWidget);
+    expect(find.text('Add folder'), findsOneWidget);
+    expect(
+      tester
+          .widget<MenuItemButton>(
+            find.widgetWithText(MenuItemButton, 'Import audio'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    expect(
+      tester
+          .widget<MenuItemButton>(
+            find.widgetWithText(MenuItemButton, 'Add folder'),
+          )
+          .onPressed,
+      isNotNull,
+    );
+    await tester.tap(find.text('Add'));
+    await tester.pumpAndSettle();
     expect(find.text('About'), findsOneWidget);
     expect(find.byTooltip('Default speech language'), findsOneWidget);
     expect(find.byType(LanguageDropdown), findsNothing);
