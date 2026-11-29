@@ -216,6 +216,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   double _varThreshold = 0.15;
   int _varSilenceSeconds = 3;
   Future<void> _varSettingsSave = Future<void>.value();
+  Future<void> _automaticEnqueues = Future<void>.value();
+  bool _autoQueuePending = false;
+  String? _recordingTranscriptionModel;
+  String? _recordingTranscriptionLanguage;
   bool _recordingBusy = false;
   String? _activeRecordingPath;
   String? _activeMicrophoneName;
@@ -643,6 +647,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       recording.name,
     );
     if (selected == null || !mounted) return;
+    if (_isQueueRunning || _isPreparingQueue) return;
     final model = selected.model;
     final selectedLanguage = selected.language;
     setState(() {
@@ -754,6 +759,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _activeModelId = null;
           _transcriptionProgress = null;
         });
+        if (_autoQueuePending && _queueTask == null && !_pauseQueue) {
+          _startQueue();
+        }
       }
     }
   }
@@ -1194,9 +1202,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     if (archive != null) {
       final queueTask = _queueTask;
       if (queueTask == null) {
-        unawaited(archive.close());
+        unawaited(_automaticEnqueues.then((_) => archive.close()));
       } else {
-        unawaited(queueTask.whenComplete(archive.close));
+        unawaited(
+          Future.wait([queueTask, _automaticEnqueues])
+              .then((_) => archive.close()),
+        );
       }
     }
     super.dispose();
@@ -1209,7 +1220,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       stopNormal: _activeRecording == null ? null : _stopRecording,
       stopVar: _activeVarRecording == null ? null : _stopVarRecording,
     );
-    if (response == AppExitResponse.exit) await _varSettingsSave;
+    if (response == AppExitResponse.exit) {
+      await _varSettingsSave;
+      await _automaticEnqueues;
+    }
     return response;
   }
 
@@ -1317,13 +1331,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         );
       }
     } finally {
-      if (mounted) setState(() => _isPreparingQueue = false);
+      if (mounted) {
+        setState(() => _isPreparingQueue = false);
+        if (_autoQueuePending &&
+            _queueTask == null &&
+            _transcribingPath == null &&
+            !_pauseQueue) {
+          _startQueue();
+        }
+      }
     }
   }
 
   void _startQueue() {
     if (_queueTask != null || _transcribingPath != null) return;
     setState(() {
+      _autoQueuePending = false;
       _isQueueRunning = true;
       _pauseQueue = false;
       _queueError = null;
@@ -1343,9 +1366,51 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             _queueProgress.value = {};
             _jobsNotifier.value = List.of(_jobs);
           });
+          if (_autoQueuePending && !_pauseQueue && _queueError == null) {
+            _autoQueuePending = false;
+            _startQueue();
+          }
         }
       }),
     );
+  }
+
+  void _enqueueClosedRecording(String path, String model, String language) {
+    final archive = _archiveLibrary;
+    if (archive == null) return;
+    _automaticEnqueues = _automaticEnqueues
+        .then((_) async {
+          await archive.enqueueTranscriptions(
+            audioPaths: [path],
+            model: model,
+            language: language,
+          );
+          if (!mounted) return;
+          final jobs = await archive.loadTranscriptionJobs();
+          if (!mounted) return;
+          setState(() {
+            _jobs = jobs;
+            _jobsNotifier.value = jobs;
+          });
+          if (_queueTask != null ||
+              _transcribingPath != null ||
+              _isPreparingQueue) {
+            _autoQueuePending = true;
+          } else if (!_pauseQueue && _transcribingPath == null) {
+            _startQueue();
+          }
+        })
+        .catchError((Object error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  AppLocalizations.of(context)!.queueFailed('$error'),
+                ),
+              ),
+            );
+          }
+        });
   }
 
   Future<void> _runQueue() async {
@@ -1845,6 +1910,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     final profile = await showDialog<RecordingProfile>(
       context: context,
       builder: (context) => RecordingSetupDialog(
+        offlineModelName: _whisperSelection?.model.id,
         initialProfile:
             _savedNormalProfile ??
             RecordingProfile(
@@ -1869,6 +1935,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       context: context,
       builder: (context) => RecordingSetupDialog(
         voiceActivated: true,
+        offlineModelName: _whisperSelection?.model.id,
         initialProfile:
             _savedVarProfile ??
             VarProfile(
@@ -1885,6 +1952,21 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     }
   }
 
+  String? _autoTranscriptionModel(RecordingProfile profile) {
+    if (!profile.autoTranscribe) return null;
+    final model = _whisperSelection?.model.id;
+    if (model == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context)!.autoTranscribeUnavailable,
+          ),
+        ),
+      );
+    }
+    return model;
+  }
+
   Future<void> _startVarRecording(VarProfile profile) async {
     if (_recordingBusy ||
         _activeRecording != null ||
@@ -1895,6 +1977,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     try {
       final archive = _archiveLibrary;
       if (archive == null) return;
+      final transcriptionModel = _autoTranscriptionModel(profile);
       final folders = {..._folders, profile.directory}.toList();
       await archive.saveFolders(folders);
       if (mounted) {
@@ -1914,6 +1997,15 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           setState(() => _activeRecordingPath = session.currentPath);
           if (wasWriting && session.currentPath == null) {
             unawaited(_refreshFolders());
+            final model = _recordingTranscriptionModel;
+            final language = _recordingTranscriptionLanguage;
+            final path = session.lastSegmentPath;
+            if (session.unexpectedStop == null &&
+                path != null &&
+                model != null &&
+                language != null) {
+              _enqueueClosedRecording(path, model, language);
+            }
           }
         },
         onUnexpectedStop: (_) {
@@ -1936,6 +2028,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _activeRecordingPath = session.currentPath;
           _activeMicrophoneName = profile.microphoneName;
           _recordingStartedAt = DateTime.now();
+          _recordingTranscriptionModel = transcriptionModel;
+          _recordingTranscriptionLanguage = _defaultLanguage;
         });
       } catch (_) {
         await session.dispose();
@@ -1988,6 +2082,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
         _recordingStartedAt = null;
+        _recordingTranscriptionModel = null;
+        _recordingTranscriptionLanguage = null;
         try {
           await active.dispose();
           _activeVarRecording = null;
@@ -2053,6 +2149,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       namePattern: previous.namePattern,
       microphoneId: previous.microphoneId,
       microphoneName: previous.microphoneName,
+      autoTranscribe: previous.autoTranscribe,
       threshold: _varThreshold,
       prebufferMilliseconds: previous.prebufferMilliseconds,
       silenceSeconds: _varSilenceSeconds,
@@ -2105,6 +2202,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             microphoneName: _activeMicrophoneName,
             normalRecording: normal,
             varRecording: voiceActivated,
+            offlineTranscriptionModel: _recordingTranscriptionModel,
             currentPath: () => _activeRecordingPath,
             recordedDuration: () =>
                 normal?.recordedDuration ??
@@ -2147,6 +2245,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       if (_activeRecording != null || _activeVarRecording != null) return;
       final archive = _archiveLibrary;
       if (archive == null) return;
+      final transcriptionModel = _autoTranscriptionModel(profile);
       final folders = {..._folders, profile.directory}.toList();
       await archive.saveFolders(folders);
       if (mounted) {
@@ -2181,6 +2280,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _activeMicrophoneName = profile.microphoneName;
           _recordingStartedAt = DateTime.now();
           _recordingPaused = false;
+          _recordingTranscriptionModel = transcriptionModel;
+          _recordingTranscriptionLanguage = _defaultLanguage;
         });
       } catch (_) {
         await recording.dispose();
@@ -2266,15 +2367,20 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   Future<bool> _stopRecording() async {
     final active = _activeRecording;
     if (_recordingBusy || active == null) return false;
+    final model = _recordingTranscriptionModel;
+    final language = _recordingTranscriptionLanguage;
+    File? closedFile;
     setState(() => _recordingBusy = true);
     try {
       try {
-        await active.stop();
+        closedFile = await active.stop();
       } finally {
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
         _recordingStartedAt = null;
         _recordingPaused = false;
+        _recordingTranscriptionModel = null;
+        _recordingTranscriptionLanguage = null;
         try {
           await active.dispose();
           _activeRecording = null;
@@ -2282,6 +2388,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         } finally {
           await _refreshFolders();
         }
+      }
+      if (closedFile != null &&
+          active.unexpectedStop == null &&
+          model != null &&
+          language != null) {
+        _enqueueClosedRecording(closedFile.path, model, language);
       }
       if (active.unexpectedStop != null && mounted) {
         final stop = active.unexpectedStop!;

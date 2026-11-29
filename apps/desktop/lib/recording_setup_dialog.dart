@@ -17,12 +17,14 @@ class RecordingSetupDialog extends StatefulWidget {
     required this.defaultDirectory,
     this.loadInputDevices,
     this.voiceActivated = false,
+    this.offlineModelName,
   });
 
   final RecordingProfile initialProfile;
   final Directory defaultDirectory;
   final Future<List<InputDevice>> Function()? loadInputDevices;
   final bool voiceActivated;
+  final String? offlineModelName;
 
   @override
   State<RecordingSetupDialog> createState() => _RecordingSetupDialogState();
@@ -34,6 +36,7 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
     text: widget.initialProfile.namePattern,
   );
   late String? _microphoneId = widget.initialProfile.microphoneId;
+  late bool _autoTranscribe = widget.initialProfile.autoTranscribe;
   late double _threshold = widget.initialProfile is VarProfile
       ? (widget.initialProfile as VarProfile).threshold
       : 0.15;
@@ -362,6 +365,20 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                   strings.microphoneTestFailed('$_previewError'),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(strings.autoTranscribeRecording),
+                subtitle: Text(
+                  widget.offlineModelName == null
+                      ? strings.autoTranscribeRequiresModel
+                      : strings.autoTranscribeModel(widget.offlineModelName!),
+                ),
+                value: _autoTranscribe && widget.offlineModelName != null,
+                onChanged: widget.offlineModelName == null
+                    ? null
+                    : (value) =>
+                          setState(() => _autoTranscribe = value ?? false),
+              ),
             ],
           ),
         ),
@@ -393,6 +410,9 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                           namePattern: _nameController.text,
                           microphoneId: _microphoneId,
                           microphoneName: selectedDevice?.label,
+                          autoTranscribe:
+                              _autoTranscribe &&
+                              widget.offlineModelName != null,
                           threshold: _threshold,
                           prebufferMilliseconds: _prebufferMilliseconds,
                           silenceSeconds: _silenceSeconds,
@@ -402,6 +422,9 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                           namePattern: _nameController.text,
                           microphoneId: _microphoneId,
                           microphoneName: selectedDevice?.label,
+                          autoTranscribe:
+                              _autoTranscribe &&
+                              widget.offlineModelName != null,
                         );
                   Navigator.pop(context, profile);
                 },
@@ -444,6 +467,7 @@ class LiveRecordingDialog extends StatefulWidget {
     required this.onPause,
     this.normalRecording,
     this.varRecording,
+    this.offlineTranscriptionModel,
     this.threshold = 0.15,
     this.silenceSeconds = 3,
     this.onThresholdChanged,
@@ -462,6 +486,7 @@ class LiveRecordingDialog extends StatefulWidget {
   final Future<void> Function() onPause;
   final WavRecording? normalRecording;
   final VoiceActivatedRecording? varRecording;
+  final String? offlineTranscriptionModel;
   final double threshold;
   final int silenceSeconds;
   final ValueChanged<double>? onThresholdChanged;
@@ -593,6 +618,14 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                         overflow: TextOverflow.ellipsis,
                       ),
                       Text(widget.microphoneName ?? strings.defaultMicrophone),
+                      if (widget.offlineTranscriptionModel != null) ...[
+                        Text(strings.autoTranscribeRecording),
+                        Text(
+                          strings.autoTranscribeModel(
+                            widget.offlineTranscriptionModel!,
+                          ),
+                        ),
+                      ],
                       const SizedBox(height: 12),
                       Wrap(
                         spacing: 24,
@@ -962,6 +995,7 @@ class _VarMonitoringDialogState extends State<VarMonitoringDialog> {
               namePattern: widget.profile.namePattern,
               microphoneId: widget.profile.microphoneId,
               microphoneName: widget.profile.microphoneName,
+              autoTranscribe: widget.profile.autoTranscribe,
               threshold: _threshold,
               prebufferMilliseconds: widget.profile.prebufferMilliseconds,
               silenceSeconds: _silenceSeconds,

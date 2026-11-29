@@ -104,6 +104,7 @@ void main() {
         directory: 'recordings',
         namePattern: 'VAR-[00001]',
         microphoneId: 'desk-input',
+        autoTranscribe: true,
         threshold: 0.25,
         prebufferMilliseconds: 2000,
         silenceSeconds: 3,
@@ -113,6 +114,13 @@ void main() {
       expect(loaded.prebufferMilliseconds, 2000);
       expect(loaded.silenceSeconds, 3);
       expect(loaded.microphoneId, 'desk-input');
+      expect(loaded.autoTranscribe, isTrue);
+      expect(
+        VarProfile.decode(
+          '{"directory":"a","namePattern":"VAR","threshold":0.15,"prebufferMilliseconds":1000,"silenceSeconds":3}',
+        ).autoTranscribe,
+        isFalse,
+      );
       expect(
         const VarProfile(
           directory: 'a',
@@ -155,13 +163,25 @@ void main() {
       );
       addTearDown(() => directory.delete(recursive: true));
       final recorder = _TestAudioRecorder();
-      final session = VoiceActivatedRecording(
+      final closedSegments = <String>[];
+      late final VoiceActivatedRecording session;
+      session = VoiceActivatedRecording(
         VarProfile(
           directory: directory.path,
           namePattern: 'VAR-[00001]',
           threshold: 0.1,
         ),
         recorder: recorder,
+        onSegmentChanged: () {
+          if (session.currentPath != null) return;
+          final path = session.lastSegmentPath!;
+          final bytes = File(path).readAsBytesSync();
+          expect(
+            ByteData.sublistView(bytes).getUint32(40, Endian.little),
+            bytes.length - 44,
+          );
+          closedSegments.add(path);
+        },
       );
       await session.start();
       recorder.samples.add(Uint8List(32000));
@@ -183,6 +203,7 @@ void main() {
       final firstLength = File(firstPath).lengthSync();
       expect(firstLength, 44 + 32002 + 96000);
       expect(session.lastSegmentPath, firstPath);
+      expect(closedSegments, [firstPath]);
       expect(
         session.lastSegmentDuration,
         greaterThan(const Duration(seconds: 3)),
@@ -193,6 +214,7 @@ void main() {
       expect(session.segmentCount, 2);
       await session.stop();
       await session.dispose();
+      expect(closedSegments, [firstPath, secondPath]);
       expect(File(firstPath).lengthSync(), firstLength);
       expect(File(secondPath).lengthSync(), 46);
     },
@@ -420,13 +442,22 @@ void main() {
       namePattern: 'Meeting-[YYYY-MM-DD]_[HH-MM-SS]-[00001]',
     );
     expect(RecordingProfile.decode(profile.encode()).directory, 'recordings');
+    expect(RecordingProfile.decode(profile.encode()).autoTranscribe, isFalse);
     final selected = RecordingProfile(
       directory: 'recordings',
       namePattern: 'Meeting',
       microphoneId: 'input-1',
       microphoneName: 'Desk microphone',
+      autoTranscribe: true,
     );
     expect(RecordingProfile.decode(selected.encode()).microphoneId, 'input-1');
+    expect(RecordingProfile.decode(selected.encode()).autoTranscribe, isTrue);
+    expect(
+      () => RecordingProfile.decode(
+        '{"directory":"a","namePattern":"x","autoTranscribe":"yes"}',
+      ),
+      throwsFormatException,
+    );
     expect(
       RecordingProfile.decode(selected.encode()).microphoneName,
       'Desk microphone',

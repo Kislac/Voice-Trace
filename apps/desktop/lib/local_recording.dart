@@ -14,6 +14,7 @@ class RecordingProfile {
     required this.namePattern,
     this.microphoneId,
     this.microphoneName,
+    this.autoTranscribe = false,
   });
 
   static const defaultPattern = 'Recording-[YYYY-MM-DD]_[HH-MM-SS]';
@@ -22,12 +23,14 @@ class RecordingProfile {
   final String namePattern;
   final String? microphoneId;
   final String? microphoneName;
+  final bool autoTranscribe;
 
   Map<String, Object?> toJson() => {
     'directory': directory,
     'namePattern': namePattern,
     if (microphoneId != null) 'microphoneId': microphoneId,
     if (microphoneName != null) 'microphoneName': microphoneName,
+    'autoTranscribe': autoTranscribe,
   };
 
   String encode() => jsonEncode(toJson());
@@ -41,7 +44,8 @@ class RecordingProfile {
         (data['microphoneId'] != null &&
             (data['microphoneId'] is! String ||
                 (data['microphoneId'] as String).isEmpty)) ||
-        (data['microphoneName'] != null && data['microphoneName'] is! String)) {
+        (data['microphoneName'] != null && data['microphoneName'] is! String) ||
+        (data['autoTranscribe'] != null && data['autoTranscribe'] is! bool)) {
       throw const FormatException('Invalid recording profile.');
     }
     final profile = RecordingProfile(
@@ -49,6 +53,7 @@ class RecordingProfile {
       namePattern: data['namePattern'] as String,
       microphoneId: data['microphoneId'] as String?,
       microphoneName: data['microphoneName'] as String?,
+      autoTranscribe: data['autoTranscribe'] as bool? ?? false,
     );
     profile.fileName(DateTime.now(), 1);
     return profile;
@@ -82,6 +87,7 @@ class VarProfile extends RecordingProfile {
     required super.namePattern,
     super.microphoneId,
     super.microphoneName,
+    super.autoTranscribe,
     this.threshold = 0.15,
     this.prebufferMilliseconds = 1000,
     this.silenceSeconds = 3,
@@ -113,6 +119,7 @@ class VarProfile extends RecordingProfile {
       namePattern: base.namePattern,
       microphoneId: base.microphoneId,
       microphoneName: base.microphoneName,
+      autoTranscribe: base.autoTranscribe,
       threshold: (data['threshold'] as num).toDouble(),
       prebufferMilliseconds: data['prebufferMilliseconds'] is int
           ? data['prebufferMilliseconds'] as int

@@ -140,6 +140,7 @@ void main() {
                     },
                     onPause: () async {},
                     varRecording: recording,
+                    offlineTranscriptionModel: 'tiny',
                     onThresholdChanged: thresholds.add,
                     onSilenceChanged: silenceTimes.add,
                     onVarSettingsSaved: () => saves++,
@@ -155,6 +156,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Input: 50%'), findsOneWidget);
       expect(find.text('Live waveform'), findsOneWidget);
+      expect(
+        find.text('Transcribe saved recording automatically (offline)'),
+        findsOneWidget,
+      );
+      expect(find.text('Using model: tiny'), findsOneWidget);
       await tester.ensureVisible(find.byType(Slider).first);
       await tester.pumpAndSettle();
       await tester.drag(find.byType(Slider).first, const Offset(70, 0));
@@ -386,6 +392,98 @@ void main() {
         expect(result, isA<VarProfile>());
         expect((result! as VarProfile).prebufferMilliseconds, 1000);
         expect((result! as VarProfile).silenceSeconds, 3);
+        expect(result!.autoTranscribe, isFalse);
+      }
+    }
+  });
+
+  testWidgets('offline auto transcription requires a model and is opt-in', (
+    tester,
+  ) async {
+    for (final locale in [const Locale('en'), const Locale('hu')]) {
+      for (final brightness in [Brightness.light, Brightness.dark]) {
+        for (final voiceActivated in [false, true]) {
+          RecordingProfile? result;
+          String? modelName;
+          await tester.pumpWidget(
+            MaterialApp(
+              locale: locale,
+              theme: ThemeData(brightness: brightness),
+              localizationsDelegates: const [
+                AppLocalizations.delegate,
+                ...GlobalMaterialLocalizations.delegates,
+              ],
+              supportedLocales: AppLocalizations.supportedLocales,
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () async =>
+                        result = await showDialog<RecordingProfile>(
+                          context: context,
+                          builder: (context) => RecordingSetupDialog(
+                            voiceActivated: voiceActivated,
+                            offlineModelName: modelName,
+                            initialProfile: voiceActivated
+                                ? const VarProfile(
+                                    directory: 'C:\\Recordings',
+                                    namePattern: 'VAR',
+                                  )
+                                : const RecordingProfile(
+                                    directory: 'C:\\Recordings',
+                                    namePattern: 'Recording',
+                                  ),
+                            defaultDirectory: Directory('C:\\Recordings'),
+                            loadInputDevices: () async => [
+                              const InputDevice(
+                                id: 'desk',
+                                label: 'Desk microphone',
+                              ),
+                            ],
+                          ),
+                        ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('Open'));
+          await tester.pumpAndSettle();
+          final strings = lookupAppLocalizations(locale);
+          final checkbox = find.widgetWithText(
+            CheckboxListTile,
+            strings.autoTranscribeRecording,
+          );
+          await tester.ensureVisible(checkbox);
+          await tester.pumpAndSettle();
+          expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+          expect(tester.widget<CheckboxListTile>(checkbox).onChanged, isNull);
+          expect(
+            find.text(strings.autoTranscribeRequiresModel),
+            findsOneWidget,
+          );
+          await tester.tap(find.text(strings.cancel));
+          await tester.pumpAndSettle();
+
+          modelName = 'tiny';
+          await tester.tap(find.text('Open'));
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(checkbox);
+          await tester.pumpAndSettle();
+          expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+          expect(
+            find.text(strings.autoTranscribeModel('tiny')),
+            findsOneWidget,
+          );
+          await tester.tap(checkbox);
+          await tester.pumpAndSettle();
+          expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
+          await tester.tap(
+            find.widgetWithText(FilledButton, strings.startRecording),
+          );
+          await tester.pumpAndSettle();
+          expect(result?.autoTranscribe, isTrue);
+        }
       }
     }
   });
