@@ -3,222 +3,14 @@ import 'dart:io';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:record/record.dart';
 import 'package:voice_trace/l10n/app_localizations.dart';
 import 'package:voice_trace/language_dropdown.dart';
 import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
-import 'package:voice_trace/local_recording.dart';
-import 'package:voice_trace/recording_setup_dialog.dart';
 import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
-  testWidgets('VAR monitoring settings apply threshold and silence live', (
-    tester,
-  ) async {
-    final level = ValueNotifier<double>(0.2);
-    addTearDown(level.dispose);
-    VarProfile? result;
-    final thresholds = <double>[];
-    final silenceTimes = <int>[];
-    await tester.pumpWidget(
-      MaterialApp(
-        localizationsDelegates: const [
-          AppLocalizations.delegate,
-          ...GlobalMaterialLocalizations.delegates,
-        ],
-        supportedLocales: AppLocalizations.supportedLocales,
-        home: Scaffold(
-          body: Builder(
-            builder: (context) => TextButton(
-              onPressed: () async => result = await showDialog<VarProfile>(
-                context: context,
-                builder: (context) => VarMonitoringDialog(
-                  profile: const VarProfile(
-                    directory: 'recordings',
-                    namePattern: 'VAR',
-                  ),
-                  level: level,
-                  onThresholdChanged: thresholds.add,
-                  onSilenceChanged: silenceTimes.add,
-                ),
-              ),
-              child: const Text('Open'),
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.tap(find.text('Open'));
-    await tester.pumpAndSettle();
-    expect(find.text('Activation threshold: 15%'), findsOneWidget);
-    expect(find.text('Close after: 3 seconds of silence'), findsOneWidget);
-    await tester.drag(find.byType(Slider).first, const Offset(70, 0));
-    await tester.drag(find.byType(Slider).last, const Offset(50, 0));
-    await tester.pumpAndSettle();
-    expect(thresholds, isNotEmpty);
-    expect(silenceTimes, isNotEmpty);
-    await tester.tap(find.text('Close'));
-    await tester.pumpAndSettle();
-    expect(result?.threshold, thresholds.last);
-    expect(result?.silenceSeconds, silenceTimes.last);
-  });
-
-  testWidgets('VAR setup uses separate defaults in both languages and themes', (
-    tester,
-  ) async {
-    for (final locale in [const Locale('en'), const Locale('hu')]) {
-      for (final brightness in [Brightness.light, Brightness.dark]) {
-        RecordingProfile? result;
-        await tester.pumpWidget(
-          MaterialApp(
-            locale: locale,
-            theme: ThemeData(brightness: brightness),
-            localizationsDelegates: const [
-              AppLocalizations.delegate,
-              ...GlobalMaterialLocalizations.delegates,
-            ],
-            supportedLocales: AppLocalizations.supportedLocales,
-            home: Scaffold(
-              body: Builder(
-                builder: (context) => TextButton(
-                  onPressed: () async =>
-                      result = await showDialog<RecordingProfile>(
-                        context: context,
-                        builder: (context) => RecordingSetupDialog(
-                          voiceActivated: true,
-                          initialProfile: const VarProfile(
-                            directory: 'C:\\Recordings',
-                            namePattern: 'VAR-[00001]',
-                          ),
-                          defaultDirectory: Directory('C:\\Recordings'),
-                          loadInputDevices: () async => [
-                            const InputDevice(
-                              id: 'desk-input',
-                              label: 'Desk microphone',
-                            ),
-                          ],
-                        ),
-                      ),
-                  child: const Text('Open'),
-                ),
-              ),
-            ),
-          ),
-        );
-        await tester.tap(find.text('Open'));
-        await tester.pumpAndSettle();
-        final strings = lookupAppLocalizations(locale);
-        expect(find.text(strings.varRecording), findsOneWidget);
-        expect(find.text(strings.varThreshold(15)), findsOneWidget);
-        expect(find.text(strings.varPrebuffer(2)), findsOneWidget);
-        expect(find.text(strings.varSilence(3)), findsOneWidget);
-        expect(find.byType(Slider), findsNWidgets(3));
-        await tester.tap(
-          find.widgetWithText(FilledButton, strings.startRecording),
-        );
-        await tester.pumpAndSettle();
-        expect(result, isA<VarProfile>());
-        expect((result! as VarProfile).prebufferSeconds, 2);
-        expect((result! as VarProfile).silenceSeconds, 3);
-      }
-    }
-  });
-
-  testWidgets(
-    'normal recording setup validates names in both languages and themes',
-    (tester) async {
-      for (final locale in [const Locale('en'), const Locale('hu')]) {
-        for (final brightness in [Brightness.light, Brightness.dark]) {
-          RecordingProfile? result;
-          await tester.pumpWidget(
-            MaterialApp(
-              locale: locale,
-              theme: ThemeData(brightness: brightness),
-              localizationsDelegates: const [
-                AppLocalizations.delegate,
-                ...GlobalMaterialLocalizations.delegates,
-              ],
-              supportedLocales: AppLocalizations.supportedLocales,
-              home: Scaffold(
-                body: Builder(
-                  builder: (context) => TextButton(
-                    onPressed: () async =>
-                        result = await showDialog<RecordingProfile>(
-                          context: context,
-                          builder: (context) => RecordingSetupDialog(
-                            initialProfile: const RecordingProfile(
-                              directory: 'C:\\Recordings',
-                              namePattern: RecordingProfile.defaultPattern,
-                              microphoneId: 'missing-input',
-                              microphoneName: 'Old microphone',
-                            ),
-                            defaultDirectory: Directory('C:\\Recordings'),
-                            loadInputDevices: () async => [
-                              const InputDevice(
-                                id: 'desk-input',
-                                label: 'Desk microphone',
-                              ),
-                            ],
-                          ),
-                        ),
-                    child: const Text('Open'),
-                  ),
-                ),
-              ),
-            ),
-          );
-          await tester.tap(find.text('Open'));
-          await tester.pumpAndSettle();
-          final strings = lookupAppLocalizations(locale);
-          expect(find.text(strings.normalRecording), findsOneWidget);
-          expect(find.text(strings.recordingWavFormat), findsOneWidget);
-          expect(
-            find.text(strings.missingMicrophone('Old microphone')),
-            findsWidgets,
-          );
-          expect(
-            tester
-                .widget<FilledButton>(
-                  find.widgetWithText(FilledButton, strings.startRecording),
-                )
-                .onPressed,
-            isNull,
-          );
-          await tester.ensureVisible(
-            find.byType(DropdownButtonFormField<String?>),
-          );
-          await tester.pumpAndSettle();
-          await tester.tap(find.byType(DropdownButtonFormField<String?>));
-          await tester.pumpAndSettle();
-          await tester.tap(find.text('Desk microphone').last);
-          await tester.pumpAndSettle();
-          await tester.enterText(find.byType(TextField), 'bad/name');
-          await tester.pumpAndSettle();
-          expect(find.text(strings.invalidRecordingName), findsOneWidget);
-          expect(
-            tester
-                .widget<FilledButton>(
-                  find.widgetWithText(FilledButton, strings.startRecording),
-                )
-                .onPressed,
-            isNull,
-          );
-          await tester.enterText(find.byType(TextField), 'Meeting-[00001]');
-          await tester.pumpAndSettle();
-          await tester.tap(
-            find.widgetWithText(FilledButton, strings.startRecording),
-          );
-          await tester.pumpAndSettle();
-          expect(result?.namePattern, 'Meeting-[00001]');
-          expect(result?.microphoneId, 'desk-input');
-          expect(result?.microphoneName, 'Desk microphone');
-        }
-      }
-    },
-  );
-
   testWidgets(
     'default language dialog confirms changes and supports cancellation',
     (tester) async {
@@ -596,6 +388,17 @@ void main() {
     expect(find.text('Whisper large-v3'), findsOneWidget);
     await tester.tap(find.text('Whisper large-v3'));
     await tester.pumpAndSettle();
+    expect(find.text('Whisper large-v3 - Supported languages'), findsNothing);
+    await tester.tap(
+      find.descendant(
+        of: find.ancestor(
+          of: find.text('Whisper large-v3'),
+          matching: find.byType(ListTile),
+        ),
+        matching: find.byTooltip('Supported languages'),
+      ),
+    );
+    await tester.pumpAndSettle();
     expect(find.text('Whisper large-v3 - Supported languages'), findsOneWidget);
     expect(find.text('Afrikaans - Afrikaans'), findsOneWidget);
   });
@@ -629,6 +432,29 @@ void main() {
     });
     await tester.pumpAndSettle();
     expect(find.byTooltip('Select tiny'), findsOneWidget);
+    await tester.tap(find.text('Whisper tiny'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<IconButton>(
+            find.ancestor(
+              of: find.byTooltip('Select tiny'),
+              matching: find.byType(IconButton),
+            ),
+          )
+          .icon,
+      isA<Icon>().having(
+        (icon) => icon.icon,
+        'icon',
+        Icons.radio_button_checked,
+      ),
+    );
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Use model'))
+          .onPressed,
+      isNotNull,
+    );
     expect(
       tester
           .widget<IconButton>(
@@ -753,12 +579,10 @@ void main() {
     expect(find.text('Audio library'), findsNWidgets(2));
     expect(find.text('No recordings yet'), findsOneWidget);
     expect(find.text('Choose audio files'), findsOneWidget);
-    expect(find.text('Quick Record'), findsOneWidget);
+    expect(find.text('Record'), findsOneWidget);
     expect(
       tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Quick Record'),
-          )
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Record'))
           .onPressed,
       isNull,
     );

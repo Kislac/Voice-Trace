@@ -298,7 +298,9 @@ class _ModelDialogState extends State<ModelDialog> {
               ))
                 ListTile(
                   contentPadding: EdgeInsets.zero,
-                  onTap: () => _showLanguages(model),
+                  onTap: _available.contains(model.id) && _busy == null
+                      ? () => setState(() => _selected = model.id)
+                      : null,
                   title: Row(
                     children: [
                       Expanded(child: Text(strings.whisperModel(model.id))),
