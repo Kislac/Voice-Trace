@@ -83,19 +83,19 @@ class VarProfile extends RecordingProfile {
     super.microphoneId,
     super.microphoneName,
     this.threshold = 0.15,
-    this.prebufferSeconds = 2,
+    this.prebufferMilliseconds = 1000,
     this.silenceSeconds = 3,
   });
 
   final double threshold;
-  final int prebufferSeconds;
+  final int prebufferMilliseconds;
   final int silenceSeconds;
 
   @override
   Map<String, Object?> toJson() => {
     ...super.toJson(),
     'threshold': threshold,
-    'prebufferSeconds': prebufferSeconds,
+    'prebufferMilliseconds': prebufferMilliseconds,
     'silenceSeconds': silenceSeconds,
   };
 
@@ -103,7 +103,8 @@ class VarProfile extends RecordingProfile {
     final base = RecordingProfile.decode(value);
     final data = jsonDecode(value) as Map<String, dynamic>;
     if (data['threshold'] is! num ||
-        data['prebufferSeconds'] is! int ||
+        (data['prebufferMilliseconds'] is! int &&
+            data['prebufferSeconds'] is! int) ||
         data['silenceSeconds'] is! int) {
       throw const FormatException('Invalid voice activation profile.');
     }
@@ -113,12 +114,14 @@ class VarProfile extends RecordingProfile {
       microphoneId: base.microphoneId,
       microphoneName: base.microphoneName,
       threshold: (data['threshold'] as num).toDouble(),
-      prebufferSeconds: data['prebufferSeconds'] as int,
+      prebufferMilliseconds: data['prebufferMilliseconds'] is int
+          ? data['prebufferMilliseconds'] as int
+          : (data['prebufferSeconds'] as int) * 1000,
       silenceSeconds: data['silenceSeconds'] as int,
     );
     VarSegmenter(
       threshold: profile.threshold,
-      prebufferSeconds: profile.prebufferSeconds,
+      prebufferMilliseconds: profile.prebufferMilliseconds,
       silenceSeconds: profile.silenceSeconds,
     );
     return profile;
@@ -183,15 +186,16 @@ class VarSegmentChunk {
 class VarSegmenter {
   VarSegmenter({
     required double threshold,
-    required int prebufferSeconds,
+    required int prebufferMilliseconds,
     required int silenceSeconds,
   }) : _threshold = threshold,
        _silenceSeconds = silenceSeconds,
-       _prebufferLimit = prebufferSeconds * WavRecording.sampleRate * 2 {
+       _prebufferLimit =
+           prebufferMilliseconds * WavRecording.sampleRate * 2 ~/ 1000 {
     if (threshold < 0.01 ||
         threshold > 1 ||
-        prebufferSeconds < 1 ||
-        prebufferSeconds > 3 ||
+        prebufferMilliseconds < 0 ||
+        prebufferMilliseconds > 3000 ||
         silenceSeconds < 1 ||
         silenceSeconds > 30) {
       throw RangeError('Invalid voice activation settings.');
@@ -226,6 +230,7 @@ class VarSegmenter {
     final loud = WavRecording.peakLevel(bytes) >= _threshold;
     if (!active) {
       if (!loud) {
+        if (_prebufferLimit == 0) return const VarSegmentChunk();
         if (bytes.length >= _prebufferLimit) {
           _prebuffer
             ..clear()
@@ -502,7 +507,7 @@ class VoiceActivatedRecording {
   }) : _recorder = recorder ?? AudioRecorder(),
        _segmenter = VarSegmenter(
          threshold: profile.threshold,
-         prebufferSeconds: profile.prebufferSeconds,
+         prebufferMilliseconds: profile.prebufferMilliseconds,
          silenceSeconds: profile.silenceSeconds,
        );
 
@@ -730,40 +735,57 @@ class WavFileWriter {
   }
 }
 
+Future<int?> _recoverableWavBytes(RandomAccessFile input) async {
+  final header = await input.read(44);
+  if (header.length != 44 ||
+      String.fromCharCodes(header.sublist(0, 4)) != 'RIFF' ||
+      String.fromCharCodes(header.sublist(8, 16)) != 'WAVEfmt ' ||
+      String.fromCharCodes(header.sublist(36, 40)) != 'data') {
+    throw const FormatException('Not a Voice Trace PCM WAV recording.');
+  }
+  final fields = ByteData.sublistView(header);
+  if (fields.getUint32(16, Endian.little) != 16 ||
+      fields.getUint16(20, Endian.little) != 1 ||
+      fields.getUint16(22, Endian.little) != WavRecording.channels ||
+      fields.getUint32(24, Endian.little) != WavRecording.sampleRate ||
+      fields.getUint32(28, Endian.little) !=
+          WavRecording.sampleRate * WavRecording.channels * 2 ||
+      fields.getUint16(32, Endian.little) != WavRecording.channels * 2 ||
+      fields.getUint16(34, Endian.little) != 16) {
+    throw const FormatException('Unsupported WAV recording format.');
+  }
+  final fileBytes = await input.length();
+  final audioBytes = (fileBytes - 44) & ~1;
+  if (audioBytes == 0) {
+    throw const FormatException('No complete audio samples to recover.');
+  }
+  if (audioBytes > 0xFFFFFFFF - 36) {
+    throw const FormatException('WAV recording exceeds the format limit.');
+  }
+  if (audioBytes == fileBytes - 44 &&
+      fields.getUint32(4, Endian.little) == 36 + audioBytes &&
+      fields.getUint32(40, Endian.little) == audioBytes) {
+    return null;
+  }
+  return audioBytes;
+}
+
+Future<bool> isRecoverableWavRecording(File source) async {
+  final input = await source.open();
+  try {
+    return await _recoverableWavBytes(input) != null;
+  } on FormatException {
+    return false;
+  } finally {
+    await input.close();
+  }
+}
+
 Future<File?> recoverWavRecording(File source) async {
   final input = await source.open();
   try {
-    final header = await input.read(44);
-    if (header.length != 44 ||
-        String.fromCharCodes(header.sublist(0, 4)) != 'RIFF' ||
-        String.fromCharCodes(header.sublist(8, 16)) != 'WAVEfmt ' ||
-        String.fromCharCodes(header.sublist(36, 40)) != 'data') {
-      throw const FormatException('Not a Voice Trace PCM WAV recording.');
-    }
-    final fields = ByteData.sublistView(header);
-    if (fields.getUint32(16, Endian.little) != 16 ||
-        fields.getUint16(20, Endian.little) != 1 ||
-        fields.getUint16(22, Endian.little) != WavRecording.channels ||
-        fields.getUint32(24, Endian.little) != WavRecording.sampleRate ||
-        fields.getUint32(28, Endian.little) !=
-            WavRecording.sampleRate * WavRecording.channels * 2 ||
-        fields.getUint16(32, Endian.little) != WavRecording.channels * 2 ||
-        fields.getUint16(34, Endian.little) != 16) {
-      throw const FormatException('Unsupported WAV recording format.');
-    }
-    final fileBytes = await input.length();
-    final audioBytes = (fileBytes - 44) & ~1;
-    if (audioBytes == 0) {
-      throw const FormatException('No complete audio samples to recover.');
-    }
-    if (audioBytes > 0xFFFFFFFF - 36) {
-      throw const FormatException('WAV recording exceeds the format limit.');
-    }
-    if (audioBytes == fileBytes - 44 &&
-        fields.getUint32(4, Endian.little) == 36 + audioBytes &&
-        fields.getUint32(40, Endian.little) == audioBytes) {
-      return null;
-    }
+    final audioBytes = await _recoverableWavBytes(input);
+    if (audioBytes == null) return null;
     final recovered = _reserveWavFile(
       source.parent,
       '${p.basenameWithoutExtension(source.path)}-recovered',

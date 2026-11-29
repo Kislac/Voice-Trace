@@ -168,6 +168,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
 
   final List<ImportedAudio> _recordings = [];
   final List<ImportedAudio> _folderRecordings = [];
+  final Set<String> _recoverablePaths = {};
   final List<String> _folders = [];
   final List<String> _individualFiles = [];
   final List<String> _discoveredFolders = [];
@@ -352,6 +353,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     final unavailable = <String>[];
     final discovered = <String, String>{};
     final individualRecordings = <ImportedAudio>[];
+    final recoverablePaths = <String>{};
     try {
       for (final folder in List<String>.of(_folders)) {
         final scan = await _folderScanner.scan(folder, _audioTypes.toSet());
@@ -376,8 +378,26 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           unavailable.add(path);
         }
       }
+      for (final recording in [...recordings, ...individualRecordings]) {
+        if (recording.extension != 'WAV' ||
+            recording.sizeBytes < 46 ||
+            libraryPathKey(recording.path) ==
+                libraryPathKey(_activeRecordingPath ?? '')) {
+          continue;
+        }
+        try {
+          if (await isRecoverableWavRecording(File(recording.path))) {
+            recoverablePaths.add(libraryPathKey(recording.path));
+          }
+        } on FileSystemException {
+          unavailable.add(recording.path);
+        }
+      }
       if (mounted && revision == _libraryRevision) {
         setState(() {
+          _recoverablePaths
+            ..clear()
+            ..addAll(recoverablePaths);
           _folderRecordings
             ..clear()
             ..addAll(recordings);
@@ -1703,9 +1723,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       ],
     );
     if (selected == null || !mounted) return;
+    await _recoverSelectedAudio(selected.path);
+  }
+
+  Future<void> _recoverSelectedAudio(String path) async {
+    final strings = AppLocalizations.of(context)!;
     setState(() => _isImporting = true);
     try {
-      final recovered = await recoverWavRecording(File(selected.path));
+      final recovered = await recoverWavRecording(File(path));
       if (recovered == null) {
         if (mounted) {
           ScaffoldMessenger.of(context)
@@ -2029,7 +2054,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       microphoneId: previous.microphoneId,
       microphoneName: previous.microphoneName,
       threshold: _varThreshold,
-      prebufferSeconds: previous.prebufferSeconds,
+      prebufferMilliseconds: previous.prebufferMilliseconds,
       silenceSeconds: _varSilenceSeconds,
     );
     _varSettingsSave = _varSettingsSave.then((_) async {
@@ -2452,6 +2477,15 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                               color: Theme.of(context).colorScheme.error,
                             ),
                           ),
+                        if (_recoverablePaths.isNotEmpty)
+                          Text(
+                            strings.recoverableRecordings(
+                              _recoverablePaths.length,
+                            ),
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
                         const SizedBox(height: 22),
                         if (_selectedFolder != null)
                           Text(
@@ -2649,6 +2683,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                 )
                               : _RecordingList(
                                   recordings: visibleRecordings,
+                                  recoverablePaths: _recoverablePaths,
+                                  onRecover: (recording) =>
+                                      _recoverSelectedAudio(recording.path),
                                   onRemove: _removeFromLibrary,
                                   isFolderRecording: (recording) =>
                                       _folderRecordings.any(
@@ -3736,7 +3773,11 @@ class _LibrarySidebar extends StatelessWidget {
           const SizedBox(height: 18),
           FilledButton.icon(
             onPressed: libraryReady && !recordingBusy ? onRecord : null,
-            icon: Icon(isRecording ? Icons.graphic_eq : Icons.mic, size: 18),
+            icon: activeVarRecording == null
+                ? Icon(isRecording ? Icons.graphic_eq : Icons.mic, size: 18)
+                : RecordingStatusIndicator(
+                    recording: activeVarRecording!.currentPath != null,
+                  ),
             label: Text(
               isRecording ? strings.returnToRecording : strings.quickRecord,
             ),
@@ -4429,6 +4470,8 @@ class _EmptyLibrary extends StatelessWidget {
 class _RecordingList extends StatelessWidget {
   const _RecordingList({
     required this.recordings,
+    required this.recoverablePaths,
+    required this.onRecover,
     required this.onRemove,
     required this.isFolderRecording,
     required this.selectedFolder,
@@ -4446,6 +4489,8 @@ class _RecordingList extends StatelessWidget {
   });
 
   final List<ImportedAudio> recordings;
+  final Set<String> recoverablePaths;
+  final ValueChanged<ImportedAudio> onRecover;
   final ValueChanged<ImportedAudio> onRemove;
   final bool Function(ImportedAudio) isFolderRecording;
   final String? selectedFolder;
@@ -4485,6 +4530,10 @@ class _RecordingList extends StatelessWidget {
                     final queueJob = active.isEmpty ? null : active.first;
                     return _RecordingRow(
                       recording: recordings[index],
+                      recoverable: recoverablePaths.contains(
+                        libraryPathKey(recording.path),
+                      ),
+                      onRecover: () => onRecover(recording),
                       selected: selectedPaths.contains(
                         libraryPathKey(recordings[index].path),
                       ),
@@ -4557,6 +4606,8 @@ class _RecordingListHeader extends StatelessWidget {
 class _RecordingRow extends StatelessWidget {
   const _RecordingRow({
     required this.recording,
+    required this.recoverable,
+    required this.onRecover,
     required this.selected,
     required this.onSelectionChanged,
     required this.relativeFolder,
@@ -4570,6 +4621,8 @@ class _RecordingRow extends StatelessWidget {
   });
 
   final ImportedAudio recording;
+  final bool recoverable;
+  final VoidCallback onRecover;
   final bool selected;
   final ValueChanged<bool> onSelectionChanged;
   final String? relativeFolder;
@@ -4617,6 +4670,16 @@ class _RecordingRow extends StatelessWidget {
                       fontWeight: FontWeight.w500,
                     ),
                   ),
+                  if (recoverable)
+                    TextButton.icon(
+                      onPressed: onRecover,
+                      icon: Icon(
+                        Icons.warning_amber_outlined,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      label: Text(strings.recoverThisRecording),
+                    ),
                   if (relativeFolder != null && relativeFolder != '.')
                     Text(
                       relativeFolder!,

@@ -37,9 +37,9 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
   late double _threshold = widget.initialProfile is VarProfile
       ? (widget.initialProfile as VarProfile).threshold
       : 0.15;
-  late int _prebufferSeconds = widget.initialProfile is VarProfile
-      ? (widget.initialProfile as VarProfile).prebufferSeconds
-      : 2;
+  late int _prebufferMilliseconds = widget.initialProfile is VarProfile
+      ? (widget.initialProfile as VarProfile).prebufferMilliseconds
+      : 1000;
   late int _silenceSeconds = widget.initialProfile is VarProfile
       ? (widget.initialProfile as VarProfile).silenceSeconds
       : 3;
@@ -338,14 +338,14 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                 ),
               if (widget.voiceActivated) ...[
                 const SizedBox(height: 12),
-                Text(strings.varPrebuffer(_prebufferSeconds)),
+                Text(strings.varPrebuffer(_prebufferMilliseconds)),
                 Slider(
-                  value: _prebufferSeconds.toDouble(),
-                  min: 1,
-                  max: 3,
-                  divisions: 2,
+                  value: _prebufferMilliseconds.toDouble(),
+                  min: 0,
+                  max: 3000,
+                  divisions: 30,
                   onChanged: (value) =>
-                      setState(() => _prebufferSeconds = value.round()),
+                      setState(() => _prebufferMilliseconds = value.round()),
                 ),
                 Text(strings.varSilence(_silenceSeconds)),
                 Slider(
@@ -394,7 +394,7 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                           microphoneId: _microphoneId,
                           microphoneName: selectedDevice?.label,
                           threshold: _threshold,
-                          prebufferSeconds: _prebufferSeconds,
+                          prebufferMilliseconds: _prebufferMilliseconds,
                           silenceSeconds: _silenceSeconds,
                         )
                       : RecordingProfile(
@@ -562,9 +562,21 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        recording,
-                        style: Theme.of(context).textTheme.titleMedium,
+                      Row(
+                        children: [
+                          if (active != null) ...[
+                            RecordingStatusIndicator(
+                              recording: active.currentPath != null,
+                            ),
+                            const SizedBox(width: 8),
+                          ],
+                          Flexible(
+                            child: Text(
+                              recording,
+                              style: Theme.of(context).textTheme.titleMedium,
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 6),
                       Text(
@@ -705,6 +717,62 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class RecordingStatusIndicator extends StatefulWidget {
+  const RecordingStatusIndicator({super.key, required this.recording});
+
+  final bool recording;
+
+  @override
+  State<RecordingStatusIndicator> createState() =>
+      _RecordingStatusIndicatorState();
+}
+
+class _RecordingStatusIndicatorState extends State<RecordingStatusIndicator>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.recording) _pulse.repeat(reverse: true);
+  }
+
+  @override
+  void didUpdateWidget(RecordingStatusIndicator oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.recording == oldWidget.recording) return;
+    if (widget.recording) {
+      _pulse.repeat(reverse: true);
+    } else {
+      _pulse.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    return FadeTransition(
+      opacity: widget.recording
+          ? Tween<double>(begin: 0.4, end: 1).animate(_pulse)
+          : const AlwaysStoppedAnimation(1),
+      child: Icon(
+        widget.recording ? Icons.circle : Icons.circle_outlined,
+        size: 18,
+        color: widget.recording ? colors.error : colors.onSurfaceVariant,
       ),
     );
   }
@@ -895,7 +963,7 @@ class _VarMonitoringDialogState extends State<VarMonitoringDialog> {
               microphoneId: widget.profile.microphoneId,
               microphoneName: widget.profile.microphoneName,
               threshold: _threshold,
-              prebufferSeconds: widget.profile.prebufferSeconds,
+              prebufferMilliseconds: widget.profile.prebufferMilliseconds,
               silenceSeconds: _silenceSeconds,
             ),
           ),

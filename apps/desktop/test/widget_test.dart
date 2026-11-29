@@ -23,6 +23,83 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('VAR indicator distinguishes monitoring from active recording', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      const MaterialApp(home: RecordingStatusIndicator(recording: false)),
+    );
+    expect(find.byIcon(Icons.circle_outlined), findsOneWidget);
+    await tester.pumpWidget(
+      const MaterialApp(home: RecordingStatusIndicator(recording: true)),
+    );
+    expect(find.byIcon(Icons.circle), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpWidget(
+      const MaterialApp(home: RecordingStatusIndicator(recording: false)),
+    );
+    expect(find.byIcon(Icons.circle_outlined), findsOneWidget);
+  });
+
+  testWidgets('library detects incomplete WAV and recovers a separate copy', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    late Directory temporary;
+    late Directory archiveDir;
+    late Directory supportDir;
+    late File source;
+    late List<int> original;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp(
+        'voice_trace_recovery_ui_',
+      );
+      archiveDir = Directory(p.join(temporary.path, 'archive'));
+      supportDir = Directory(p.join(temporary.path, 'support'));
+      await supportDir.create();
+      source = File(p.join(archiveDir.path, 'Recordings', 'interrupted.wav'));
+      await source.parent.create(recursive: true);
+      final output = await source.open(mode: FileMode.write);
+      final writer = WavFileWriter(output);
+      writer.write(Uint8List.fromList([1, 2]));
+      await output.writeFrom([3, 4]);
+      await output.close();
+      original = await source.readAsBytes();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(archiveDirectory: archiveDir, supportDirectory: supportDir),
+    );
+    Future<void> waitFor(Finder finder) async {
+      for (var index = 0; index < 100 && finder.evaluate().isEmpty; index++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+      }
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    await waitFor(find.text('1 incomplete WAV recording can be recovered'));
+    expect(find.text('Recover copy'), findsOneWidget);
+    await tester.tap(find.text('Recover copy'));
+    await waitFor(find.text('interrupted-recovered.wav'));
+    expect(find.text('interrupted-recovered.wav'), findsOneWidget);
+    final recovered = File(
+      p.join(source.parent.path, 'interrupted-recovered.wav'),
+    );
+    await tester.runAsync(() async {
+      expect(await source.readAsBytes(), original);
+      expect(await isRecoverableWavRecording(recovered), isFalse);
+    });
+  });
+
   testWidgets(
     'live VAR dialog can hide and reopen while controls remain active',
     (tester) async {
@@ -299,7 +376,7 @@ void main() {
         expect(find.text(strings.varRecording), findsOneWidget);
         expect(find.text(strings.varThreshold(15)), findsOneWidget);
         expect(find.text(strings.inputLevelPercent(0)), findsOneWidget);
-        expect(find.text(strings.varPrebuffer(2)), findsOneWidget);
+        expect(find.text(strings.varPrebuffer(1000)), findsOneWidget);
         expect(find.text(strings.varSilence(3)), findsOneWidget);
         expect(find.byType(Slider), findsNWidgets(3));
         await tester.tap(
@@ -307,7 +384,7 @@ void main() {
         );
         await tester.pumpAndSettle();
         expect(result, isA<VarProfile>());
-        expect((result! as VarProfile).prebufferSeconds, 2);
+        expect((result! as VarProfile).prebufferMilliseconds, 1000);
         expect((result! as VarProfile).silenceSeconds, 3);
       }
     }

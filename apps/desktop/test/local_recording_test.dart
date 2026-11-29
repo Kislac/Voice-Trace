@@ -11,7 +11,7 @@ void main() {
   test('VAR keeps two seconds before trigger and three seconds of trailing silence', () {
     final segmenter = VarSegmenter(
       threshold: 0.1,
-      prebufferSeconds: 2,
+      prebufferMilliseconds: 2000,
       silenceSeconds: 3,
     );
     Uint8List quiet(int value) => Uint8List.fromList(
@@ -43,7 +43,7 @@ void main() {
   test('VAR threshold and silence time can change while monitoring', () {
     final segmenter = VarSegmenter(
       threshold: 0.9,
-      prebufferSeconds: 1,
+      prebufferMilliseconds: 1000,
       silenceSeconds: 3,
     );
     expect(segmenter.process(Uint8List.fromList([0, 64])).started, isFalse);
@@ -57,7 +57,7 @@ void main() {
   test('VAR discards empty input and bounds large quiet blocks', () {
     final segmenter = VarSegmenter(
       threshold: 0.1,
-      prebufferSeconds: 1,
+      prebufferMilliseconds: 1000,
       silenceSeconds: 3,
     );
     for (var index = 0; index < 100; index++) {
@@ -69,6 +69,34 @@ void main() {
     expect(segmenter.process(Uint8List.fromList([0, 64])).bytes!.length, 32002);
   });
 
+  test('VAR supports zero and 3000 millisecond prebuffers', () {
+    final noBuffer = VarSegmenter(
+      threshold: 0.1,
+      prebufferMilliseconds: 0,
+      silenceSeconds: 3,
+    );
+    noBuffer.process(Uint8List(32000));
+    expect(noBuffer.bufferedBytes, 0);
+    expect(noBuffer.process(Uint8List.fromList([0, 64])).bytes, [0, 64]);
+
+    final maxBuffer = VarSegmenter(
+      threshold: 0.1,
+      prebufferMilliseconds: 3000,
+      silenceSeconds: 3,
+    );
+    maxBuffer.process(Uint8List(128000));
+    expect(maxBuffer.bufferedBytes, 96000);
+    expect(maxBuffer.process(Uint8List.fromList([0, 64])).bytes!.length, 96002);
+    expect(
+      () => VarSegmenter(
+        threshold: 0.1,
+        prebufferMilliseconds: 3001,
+        silenceSeconds: 3,
+      ),
+      throwsRangeError,
+    );
+  });
+
   test(
     'VAR profile persists independently with validated activation settings',
     () {
@@ -77,29 +105,42 @@ void main() {
         namePattern: 'VAR-[00001]',
         microphoneId: 'desk-input',
         threshold: 0.25,
-        prebufferSeconds: 2,
+        prebufferMilliseconds: 2000,
         silenceSeconds: 3,
       );
       final loaded = VarProfile.decode(profile.encode());
       expect(loaded.threshold, 0.25);
-      expect(loaded.prebufferSeconds, 2);
+      expect(loaded.prebufferMilliseconds, 2000);
       expect(loaded.silenceSeconds, 3);
       expect(loaded.microphoneId, 'desk-input');
       expect(
+        const VarProfile(
+          directory: 'a',
+          namePattern: 'VAR',
+        ).prebufferMilliseconds,
+        1000,
+      );
+      expect(
+        VarProfile.decode(
+          '{"directory":"a","namePattern":"VAR","threshold":0.15,"prebufferSeconds":2,"silenceSeconds":3}',
+        ).prebufferMilliseconds,
+        2000,
+      );
+      expect(
         () => VarProfile.decode(
-          '{"directory":"a","namePattern":"VAR","threshold":0,"prebufferSeconds":2,"silenceSeconds":3}',
+          '{"directory":"a","namePattern":"VAR","threshold":0,"prebufferMilliseconds":2000,"silenceSeconds":3}',
         ),
         throwsRangeError,
       );
       expect(
         () => VarProfile.decode(
-          '{"directory":"a","namePattern":"VAR","threshold":0.005,"prebufferSeconds":2,"silenceSeconds":3}',
+          '{"directory":"a","namePattern":"VAR","threshold":0.005,"prebufferMilliseconds":2000,"silenceSeconds":3}',
         ),
         throwsRangeError,
       );
       expect(
         () => VarProfile.decode(
-          '{"directory":"a","namePattern":"VAR","threshold":0.15,"prebufferSeconds":2,"silenceSeconds":31}',
+          '{"directory":"a","namePattern":"VAR","threshold":0.15,"prebufferMilliseconds":2000,"silenceSeconds":31}',
         ),
         throwsRangeError,
       );
@@ -133,18 +174,18 @@ void main() {
       expect(
         ByteData.sublistView(File(firstPath).readAsBytesSync())
             .getUint32(40, Endian.little),
-        64002,
+        32002,
       );
       for (var index = 0; index < 3; index++) {
         recorder.samples.add(Uint8List(32000));
       }
       expect(session.currentPath, isNull);
       final firstLength = File(firstPath).lengthSync();
-      expect(firstLength, 44 + 64002 + 96000);
+      expect(firstLength, 44 + 32002 + 96000);
       expect(session.lastSegmentPath, firstPath);
       expect(
         session.lastSegmentDuration,
-        greaterThan(const Duration(seconds: 4)),
+        greaterThan(const Duration(seconds: 3)),
       );
       recorder.samples.add(Uint8List.fromList([0, 64]));
       final secondPath = session.currentPath!;
@@ -458,6 +499,8 @@ void main() {
       await output.close();
       final original = await source.readAsBytes();
 
+      expect(await isRecoverableWavRecording(source), isTrue);
+      expect(await source.readAsBytes(), original);
       final first = await recoverWavRecording(source);
       expect(first, isNotNull);
       expect(first!.path, endsWith('take-recovered.wav'));
@@ -467,6 +510,7 @@ void main() {
       expect(bytes.sublist(44), [1, 2, 3, 4, 5, 6]);
       expect(await source.readAsBytes(), original);
       expect(await recoverWavRecording(first), isNull);
+      expect(await isRecoverableWavRecording(first), isFalse);
 
       final second = await recoverWavRecording(source);
       expect(second!.path, endsWith('take-recovered-2.wav'));
