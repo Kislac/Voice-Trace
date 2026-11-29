@@ -2168,6 +2168,17 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     await _refreshFolders();
   }
 
+  Future<List<String>> _installedRecordingModels() async {
+    final directory = _modelDirectory;
+    if (directory == null) return [];
+    final store = WhisperModelStore(directory);
+    final installed = <String>[];
+    for (final model in whisperModels) {
+      if (await store.fileFor(model).exists()) installed.add(model.id);
+    }
+    return installed;
+  }
+
   Future<void> _showNormalRecordingSetup() async {
     final directory = _recordingDirectory;
     final archive = _archiveLibrary;
@@ -2176,10 +2187,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       directory,
       voiceActivated: false,
     );
+    final offlineModels = await _installedRecordingModels();
+    if (!mounted) return;
     final profile = await showDialog<RecordingProfile>(
       context: context,
       builder: (context) => RecordingSetupDialog(
         offlineModelName: _whisperSelection?.model.id,
+        offlineModels: offlineModels,
         initialProfile:
             _savedNormalProfile ??
             RecordingProfile(
@@ -2202,11 +2216,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       directory,
       voiceActivated: true,
     );
+    final offlineModels = await _installedRecordingModels();
+    if (!mounted) return;
     final profile = await showDialog<VarProfile>(
       context: context,
       builder: (context) => RecordingSetupDialog(
         voiceActivated: true,
         offlineModelName: _whisperSelection?.model.id,
+        offlineModels: offlineModels,
         initialProfile:
             _savedVarProfile ??
             VarProfile(
@@ -2223,7 +2240,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
 
   String? _autoTranscriptionModel(RecordingProfile profile) {
     if (!profile.autoTranscribe) return null;
-    final model = _whisperSelection?.model.id;
+    final model = profile.offlineModelId ?? _whisperSelection?.model.id;
     if (model == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -2234,6 +2251,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       );
     }
     return model;
+  }
+
+  String _recordingLanguageFor(String? modelId) {
+    if (_defaultLanguage == 'auto' || modelId == null) {
+      return _defaultLanguage;
+    }
+    final models = whisperModels.where((model) => model.id == modelId);
+    return models.isNotEmpty && models.first.supportsLanguage(_defaultLanguage)
+        ? _defaultLanguage
+        : 'auto';
   }
 
   Future<void> _startVarRecording(VarProfile profile) async {
@@ -2298,7 +2325,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _activeMicrophoneName = profile.microphoneName;
           _recordingStartedAt = DateTime.now();
           _recordingTranscriptionModel = transcriptionModel;
-          _recordingTranscriptionLanguage = _defaultLanguage;
+          _recordingTranscriptionLanguage = _recordingLanguageFor(
+            transcriptionModel,
+          );
         });
       } catch (_) {
         await session.dispose();
@@ -2419,6 +2448,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       microphoneId: previous.microphoneId,
       microphoneName: previous.microphoneName,
       autoTranscribe: previous.autoTranscribe,
+      offlineModelId: previous.offlineModelId,
       threshold: _varThreshold,
       prebufferMilliseconds: previous.prebufferMilliseconds,
       silenceSeconds: _varSilenceSeconds,
@@ -2550,7 +2580,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _recordingStartedAt = DateTime.now();
           _recordingPaused = false;
           _recordingTranscriptionModel = transcriptionModel;
-          _recordingTranscriptionLanguage = _defaultLanguage;
+          _recordingTranscriptionLanguage = _recordingLanguageFor(
+            transcriptionModel,
+          );
         });
       } catch (_) {
         await recording.dispose();

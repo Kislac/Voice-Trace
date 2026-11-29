@@ -47,6 +47,8 @@ On Windows, use **Record** to capture the default microphone and **Stop recordin
 
 The initial recording root is `%USERPROFILE%\Voice Trace\Recordings`. New normal and VAR profiles default to its `Normal` and `VAR` subfolders respectively. Change the root under **Settings > Recording folder**, or choose a destination in either recording setup dialog; existing saved profiles and recordings are not moved. Previously used folders remain in the library. Naming and date-based subfolders are not configurable yet. A single WAV file has a roughly 37-hour size limit at this format; continuous multi-day recording and voice activation need segment rotation and separate behavior decisions.
 
+Each normal and VAR recording setup can choose a different installed Whisper model for optional offline automatic transcription. The choice is saved with that mode's profile and does not change the app-wide default model. Previously saved profiles without a model continue to use the app-wide selection. Recording remains available without an installed model.
+
 On Windows, the archive is created at `%USERPROFILE%\Voice Trace` on first app launch. It contains `VoiceTrace.sqlite` for folder references and transcript versions, and Whisper model files in `Models`; **Open library** opens this folder. Application data is not stored in the repository.
 
 Voice Trace uses its own database and application support directory. Existing transcripts in this database are preserved when its schema is upgraded.

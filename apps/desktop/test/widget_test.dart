@@ -423,6 +423,9 @@ void main() {
                           builder: (context) => RecordingSetupDialog(
                             voiceActivated: voiceActivated,
                             offlineModelName: modelName,
+                            offlineModels: modelName == null
+                                ? []
+                                : ['tiny', 'base'],
                             initialProfile: voiceActivated
                                 ? const VarProfile(
                                     directory: 'C:\\Recordings',
@@ -475,6 +478,15 @@ void main() {
             find.text(strings.autoTranscribeModel('tiny')),
             findsOneWidget,
           );
+          await tester.ensureVisible(find.text(strings.whisperModel('tiny')));
+          await tester.tap(find.text(strings.whisperModel('tiny')));
+          await tester.pumpAndSettle();
+          await tester.tap(find.text(strings.whisperModel('base')).last);
+          await tester.pumpAndSettle();
+          expect(
+            find.text(strings.autoTranscribeModel('base')),
+            findsOneWidget,
+          );
           await tester.tap(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
@@ -483,6 +495,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(result?.autoTranscribe, isTrue);
+          expect(result?.offlineModelId, 'base');
         }
       }
     }
@@ -1806,10 +1819,13 @@ void main() {
       await tester.tap(find.text('Normal recording').last);
       for (
         var index = 0;
-        index < 20 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
+        index < 80 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
         index++
       ) {
         await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
       }
       expect(
         find.text(p.join(archiveDir.path, 'Recordings', 'Normal')),
@@ -1822,10 +1838,13 @@ void main() {
       await tester.tap(find.text('VAR (Voice Activated Recording)').last);
       for (
         var index = 0;
-        index < 20 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
+        index < 80 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
         index++
       ) {
         await tester.pump(const Duration(milliseconds: 50));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
       }
       expect(
         find.text(p.join(archiveDir.path, 'Recordings', 'VAR')),

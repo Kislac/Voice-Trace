@@ -20,6 +20,7 @@ class RecordingProfile {
     this.microphoneId,
     this.microphoneName,
     this.autoTranscribe = false,
+    this.offlineModelId,
   });
 
   static const defaultPattern = 'Recording-[YYYY-MM-DD]_[HH-MM-SS]';
@@ -29,6 +30,7 @@ class RecordingProfile {
   final String? microphoneId;
   final String? microphoneName;
   final bool autoTranscribe;
+  final String? offlineModelId;
 
   Map<String, Object?> toJson() => {
     'directory': directory,
@@ -36,6 +38,7 @@ class RecordingProfile {
     if (microphoneId != null) 'microphoneId': microphoneId,
     if (microphoneName != null) 'microphoneName': microphoneName,
     'autoTranscribe': autoTranscribe,
+    if (offlineModelId != null) 'offlineModelId': offlineModelId,
   };
 
   String encode() => jsonEncode(toJson());
@@ -50,7 +53,10 @@ class RecordingProfile {
             (data['microphoneId'] is! String ||
                 (data['microphoneId'] as String).isEmpty)) ||
         (data['microphoneName'] != null && data['microphoneName'] is! String) ||
-        (data['autoTranscribe'] != null && data['autoTranscribe'] is! bool)) {
+        (data['autoTranscribe'] != null && data['autoTranscribe'] is! bool) ||
+        (data['offlineModelId'] != null &&
+            (data['offlineModelId'] is! String ||
+                (data['offlineModelId'] as String).isEmpty))) {
       throw const FormatException('Invalid recording profile.');
     }
     final profile = RecordingProfile(
@@ -59,6 +65,7 @@ class RecordingProfile {
       microphoneId: data['microphoneId'] as String?,
       microphoneName: data['microphoneName'] as String?,
       autoTranscribe: data['autoTranscribe'] as bool? ?? false,
+      offlineModelId: data['offlineModelId'] as String?,
     );
     profile.fileName(DateTime.now(), 1);
     return profile;
@@ -93,6 +100,7 @@ class VarProfile extends RecordingProfile {
     super.microphoneId,
     super.microphoneName,
     super.autoTranscribe,
+    super.offlineModelId,
     this.threshold = 0.15,
     this.prebufferMilliseconds = 1000,
     this.silenceSeconds = 3,
@@ -125,6 +133,7 @@ class VarProfile extends RecordingProfile {
       microphoneId: base.microphoneId,
       microphoneName: base.microphoneName,
       autoTranscribe: base.autoTranscribe,
+      offlineModelId: base.offlineModelId,
       threshold: (data['threshold'] as num).toDouble(),
       prebufferMilliseconds: data['prebufferMilliseconds'] is int
           ? data['prebufferMilliseconds'] as int

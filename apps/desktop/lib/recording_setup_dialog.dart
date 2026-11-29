@@ -18,6 +18,7 @@ class RecordingSetupDialog extends StatefulWidget {
     this.loadInputDevices,
     this.voiceActivated = false,
     this.offlineModelName,
+    this.offlineModels,
   });
 
   final RecordingProfile initialProfile;
@@ -25,6 +26,7 @@ class RecordingSetupDialog extends StatefulWidget {
   final Future<List<InputDevice>> Function()? loadInputDevices;
   final bool voiceActivated;
   final String? offlineModelName;
+  final List<String>? offlineModels;
 
   @override
   State<RecordingSetupDialog> createState() => _RecordingSetupDialogState();
@@ -37,6 +39,16 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
   );
   late String? _microphoneId = widget.initialProfile.microphoneId;
   late bool _autoTranscribe = widget.initialProfile.autoTranscribe;
+  late final List<String> _offlineModels =
+      widget.offlineModels ??
+      [if (widget.offlineModelName != null) widget.offlineModelName!];
+  late String? _offlineModelId =
+      _offlineModels.contains(widget.initialProfile.offlineModelId)
+      ? widget.initialProfile.offlineModelId
+      : widget.initialProfile.offlineModelId == null &&
+            _offlineModels.contains(widget.offlineModelName)
+      ? widget.offlineModelName
+      : null;
   late double _threshold = widget.initialProfile is VarProfile
       ? (widget.initialProfile as VarProfile).threshold
       : 0.15;
@@ -365,16 +377,31 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                   strings.microphoneTestFailed('$_previewError'),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
                 ),
+              DropdownButtonFormField<String>(
+                initialValue: _offlineModelId,
+                isExpanded: true,
+                decoration: InputDecoration(labelText: strings.chooseModel),
+                items: [
+                  for (final model in _offlineModels)
+                    DropdownMenuItem(
+                      value: model,
+                      child: Text(strings.whisperModel(model)),
+                    ),
+                ],
+                onChanged: _offlineModels.isEmpty
+                    ? null
+                    : (value) => setState(() => _offlineModelId = value),
+              ),
               CheckboxListTile(
                 contentPadding: EdgeInsets.zero,
                 title: Text(strings.autoTranscribeRecording),
                 subtitle: Text(
-                  widget.offlineModelName == null
+                  _offlineModelId == null
                       ? strings.autoTranscribeRequiresModel
-                      : strings.autoTranscribeModel(widget.offlineModelName!),
+                      : strings.autoTranscribeModel(_offlineModelId!),
                 ),
-                value: _autoTranscribe && widget.offlineModelName != null,
-                onChanged: widget.offlineModelName == null
+                value: _autoTranscribe && _offlineModelId != null,
+                onChanged: _offlineModelId == null
                     ? null
                     : (value) =>
                           setState(() => _autoTranscribe = value ?? false),
@@ -411,8 +438,8 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                           microphoneId: _microphoneId,
                           microphoneName: selectedDevice?.label,
                           autoTranscribe:
-                              _autoTranscribe &&
-                              widget.offlineModelName != null,
+                              _autoTranscribe && _offlineModelId != null,
+                          offlineModelId: _offlineModelId,
                           threshold: _threshold,
                           prebufferMilliseconds: _prebufferMilliseconds,
                           silenceSeconds: _silenceSeconds,
@@ -423,8 +450,8 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                           microphoneId: _microphoneId,
                           microphoneName: selectedDevice?.label,
                           autoTranscribe:
-                              _autoTranscribe &&
-                              widget.offlineModelName != null,
+                              _autoTranscribe && _offlineModelId != null,
+                          offlineModelId: _offlineModelId,
                         );
                   Navigator.pop(context, profile);
                 },

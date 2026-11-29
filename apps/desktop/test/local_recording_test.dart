@@ -115,6 +115,7 @@ void main() {
         namePattern: 'VAR-[00001]',
         microphoneId: 'desk-input',
         autoTranscribe: true,
+        offlineModelId: 'small',
         threshold: 0.25,
         prebufferMilliseconds: 2000,
         silenceSeconds: 3,
@@ -125,6 +126,7 @@ void main() {
       expect(loaded.silenceSeconds, 3);
       expect(loaded.microphoneId, 'desk-input');
       expect(loaded.autoTranscribe, isTrue);
+      expect(loaded.offlineModelId, 'small');
       expect(
         VarProfile.decode(
           '{"directory":"a","namePattern":"VAR","threshold":0.15,"prebufferMilliseconds":1000,"silenceSeconds":3}',
@@ -453,15 +455,24 @@ void main() {
     );
     expect(RecordingProfile.decode(profile.encode()).directory, 'recordings');
     expect(RecordingProfile.decode(profile.encode()).autoTranscribe, isFalse);
+    expect(RecordingProfile.decode(profile.encode()).offlineModelId, isNull);
     final selected = RecordingProfile(
       directory: 'recordings',
       namePattern: 'Meeting',
       microphoneId: 'input-1',
       microphoneName: 'Desk microphone',
       autoTranscribe: true,
+      offlineModelId: 'base',
     );
     expect(RecordingProfile.decode(selected.encode()).microphoneId, 'input-1');
     expect(RecordingProfile.decode(selected.encode()).autoTranscribe, isTrue);
+    expect(RecordingProfile.decode(selected.encode()).offlineModelId, 'base');
+    expect(
+      () => RecordingProfile.decode(
+        '{"directory":"a","namePattern":"x","offlineModelId":false}',
+      ),
+      throwsFormatException,
+    );
     expect(
       () => RecordingProfile.decode(
         '{"directory":"a","namePattern":"x","autoTranscribe":"yes"}',

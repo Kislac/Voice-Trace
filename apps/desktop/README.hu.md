@@ -22,6 +22,8 @@ A Voice Trace saját adatbázist és alkalmazásadat-könyvtárat használ. Az a
 
 Az új normál és VAR (Voice Activated Recording) profilok alapból a beállított rögzítési gyökér `Normal`, illetve `VAR` almappájába mentenek. A korábban mentett profilok célmappája és a meglévő felvételek változatlanok. A jobb oldali hangtár alapból a legutóbb módosított fájlt mutatja legfelül; a fejlécben idő vagy név szerint, mindkét irányban rendezhető.
 
+A normál és a VAR rögzítési ablakban külön választható telepített Whisper-modell az opcionális automatikus offline átíráshoz. A választás az adott mód profiljában marad meg, és nem módosítja az alkalmazás általános alapmodelljét. A korábbi, modell nélküli profilok továbbra is az általános választást használják. Telepített modell nélkül is lehet rögzíteni.
+
 A fájlnévszűrő melletti átiratkeresővel minden mentett átiratverzió teljes szövegében lehet keresni. A találat a felvételt, a verziót és az egyező szövegrészletet mutatja; kiválasztva az adott verzió nyílik meg az átiratok között. A fájlnév szerinti szűrés ettől független.
 
 A mentett átiratverzió **Átirat szerkesztése** gombjával javítható a teljes szöveg. A **Mentés új verzióként** külön, kézzel javított változatot hoz létre; sem a forrásváltozatot, sem a hangot nem módosítja. A javított verzió nem örökli az eredeti szakaszidőket, mert az igazítás pontatlanná válhat. Az eredeti időbélyeges átirat továbbra is elérhető.
