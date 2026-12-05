@@ -49,6 +49,8 @@ The initial recording root is `%USERPROFILE%\Voice Trace\Recordings`. New normal
 
 Each normal and VAR recording setup can choose a different installed Whisper model for optional offline automatic transcription. The choice is saved with that mode's profile and does not change the app-wide default model. Previously saved profiles without a model continue to use the app-wide selection. Recording remains available without an installed model.
 
+If a saved microphone is unavailable when opening a recording setup, the system default is selected and the change is shown. Quick Record also falls back to the default before starting; the updated profile is saved only after recording starts successfully. Losing a microphone during recording still stops that recording.
+
 When offline automatic transcription is enabled, the recording window shows an unsaved live preview from separate, roughly 10-second PCM windows. VAR previews include only audio written to triggered segments; short segments are submitted when they close. The preview shows queued audio duration and reports skipped windows or model errors without stopping or changing the recording. A slow model can leave gaps in the preview. The full transcript is processed separately after each recording or VAR segment is closed; the draft preview is not stored as a transcript version. No online live transcription is available yet.
 
 On Windows, the archive is created at `%USERPROFILE%\Voice Trace` on first app launch. It contains `VoiceTrace.sqlite` for folder references and transcript versions, and Whisper model files in `Models`; **Open library** opens this folder. Application data is not stored in the repository.

@@ -2553,7 +2553,50 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     if (profile == null) {
       await _showNormalRecordingSetup();
     } else {
-      await _startRecording(profile);
+      var selectedProfile = profile;
+      if (profile.microphoneId != null) {
+        final recorder = AudioRecorder();
+        try {
+          final devices = await recorder.listInputDevices();
+          if (!devices.any((device) => device.id == profile.microphoneId)) {
+            selectedProfile = RecordingProfile(
+              directory: profile.directory,
+              namePattern: profile.namePattern,
+              autoTranscribe: profile.autoTranscribe,
+              offlineModelId: profile.offlineModelId,
+            );
+            if (mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    AppLocalizations.of(context)!.microphoneFallback(
+                      profile.microphoneName ?? profile.microphoneId!,
+                    ),
+                  ),
+                ),
+              );
+            }
+          }
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  AppLocalizations.of(context)!.microphoneLoadFailed('$error'),
+                ),
+              ),
+            );
+          }
+          return;
+        } finally {
+          await recorder.dispose();
+        }
+      }
+      if (!mounted) return;
+      await _startRecording(
+        selectedProfile,
+        saveProfile: !identical(selectedProfile, profile),
+      );
     }
   }
 

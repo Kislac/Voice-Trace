@@ -689,8 +689,16 @@ void main() {
           expect(find.text(strings.normalRecording), findsOneWidget);
           expect(find.text(strings.recordingWavFormat), findsOneWidget);
           expect(
-            find.text(strings.missingMicrophone('Old microphone')),
-            findsWidgets,
+            find.text(strings.microphoneFallback('Old microphone')),
+            findsOneWidget,
+          );
+          expect(
+            tester
+                .widget<DropdownButtonFormField<String?>>(
+                  find.byType(DropdownButtonFormField<String?>),
+                )
+                .initialValue,
+            isNull,
           );
           expect(
             tester
@@ -698,7 +706,7 @@ void main() {
                   find.widgetWithText(FilledButton, strings.startRecording),
                 )
                 .onPressed,
-            isNull,
+            isNotNull,
           );
           await tester.ensureVisible(
             find.byType(DropdownButtonFormField<String?>),
@@ -708,6 +716,10 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.text('Desk microphone').last);
           await tester.pumpAndSettle();
+          expect(
+            find.text(strings.microphoneFallback('Old microphone')),
+            findsNothing,
+          );
           await tester.enterText(find.byType(TextField), 'bad/name');
           await tester.pumpAndSettle();
           expect(find.text(strings.invalidRecordingName), findsOneWidget);
@@ -732,6 +744,60 @@ void main() {
       }
     },
   );
+
+  testWidgets('VAR setup replaces an unavailable saved microphone', (
+    tester,
+  ) async {
+    VarProfile? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async => result = await showDialog<VarProfile>(
+                context: context,
+                builder: (context) => RecordingSetupDialog(
+                  voiceActivated: true,
+                  initialProfile: const VarProfile(
+                    directory: 'C:\\Recordings',
+                    namePattern: 'VAR-[00001]',
+                    microphoneId: 'old-input',
+                    microphoneName: 'Old microphone',
+                  ),
+                  defaultDirectory: Directory('C:\\Recordings'),
+                  loadInputDevices: () async => [
+                    const InputDevice(
+                      id: 'desk-input',
+                      label: 'Desk microphone',
+                    ),
+                  ],
+                ),
+              ),
+              child: const Text('Open'),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Old microphone is unavailable. System default microphone selected.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.widgetWithText(FilledButton, 'Record'));
+    await tester.pumpAndSettle();
+    expect(result?.microphoneId, isNull);
+    expect(result?.microphoneName, isNull);
+    expect(result?.namePattern, 'VAR-[00001]');
+  });
 
   testWidgets('batch version choices are localized in both themes', (
     tester,

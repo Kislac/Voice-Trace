@@ -88,6 +88,8 @@
   "defaultMicrophone": "System default microphone",
   "missingMicrophone": "Unavailable microphone: {name}",
   "@missingMicrophone": {"placeholders": {"name": {"type": "String"}}},
+  "microphoneFallback": "{name} is unavailable. System default microphone selected.",
+  "@microphoneFallback": {"placeholders": {"name": {"type": "String"}}},
   "microphoneLoadFailed": "Could not list microphones: {error}",
   "@microphoneLoadFailed": {"placeholders": {"error": {"type": "String"}}},
   "noMicrophones": "No microphones found",

@@ -60,6 +60,7 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
       ? (widget.initialProfile as VarProfile).silenceSeconds
       : 3;
   List<InputDevice> _devices = [];
+  String? _replacedMicrophoneName;
   bool _loadingDevices = true;
   Object? _deviceError;
   Object? _previewError;
@@ -84,7 +85,19 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
     try {
       final devices =
           await (widget.loadInputDevices?.call() ?? _enumerateDevices());
-      if (mounted) setState(() => _devices = devices);
+      if (mounted) {
+        setState(() {
+          if (_microphoneId != null &&
+              !devices.any((device) => device.id == _microphoneId)) {
+            _replacedMicrophoneName =
+                _selectedDevice?.label ??
+                widget.initialProfile.microphoneName ??
+                _microphoneId;
+            _microphoneId = null;
+          }
+          _devices = devices;
+        });
+      }
     } catch (error) {
       if (mounted) setState(() => _deviceError = error);
     } finally {
@@ -258,6 +271,7 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
               Text(strings.recordingWavFormat),
               const SizedBox(height: 12),
               DropdownButtonFormField<String?>(
+                key: ValueKey(_microphoneId),
                 initialValue: _microphoneId,
                 isExpanded: true,
                 decoration: InputDecoration(labelText: strings.microphoneInput),
@@ -291,7 +305,12 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                     ? null
                     : (value) async {
                         await _stopPreview();
-                        if (mounted) setState(() => _microphoneId = value);
+                        if (mounted) {
+                          setState(() {
+                            _microphoneId = value;
+                            _replacedMicrophoneName = null;
+                          });
+                        }
                       },
               ),
               if (_loadingDevices) const LinearProgressIndicator(),
@@ -308,6 +327,13 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                     widget.initialProfile.microphoneName ?? _microphoneId!,
                   ),
                   style: TextStyle(color: Theme.of(context).colorScheme.error),
+                ),
+              if (_replacedMicrophoneName != null)
+                Text(
+                  strings.microphoneFallback(_replacedMicrophoneName!),
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
                 ),
               Wrap(
                 spacing: 8,

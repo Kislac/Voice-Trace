@@ -86,6 +86,8 @@
   "defaultMicrophone": "Rendszer alapértelmezett mikrofonja",
   "missingMicrophone": "Nem elérhető mikrofon: {name}",
   "@missingMicrophone": {"placeholders": {"name": {"type": "String"}}},
+  "microphoneFallback": "{name} nem érhető el. A rendszer alapértelmezett mikrofonja lett kiválasztva.",
+  "@microphoneFallback": {"placeholders": {"name": {"type": "String"}}},
   "microphoneLoadFailed": "Nem sikerült lekérdezni a mikrofonokat: {error}",
   "@microphoneLoadFailed": {"placeholders": {"error": {"type": "String"}}},
   "noMicrophones": "Nem található mikrofon",
