@@ -184,7 +184,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   List<String> _unavailableFolders = [];
   String? _selectedFolder;
   bool _includeSubfolders = false;
-  double _sidebarWidth = 236;
+  static const double _minSidebarWidth = 236;
+  double _sidebarWidth = _minSidebarWidth;
   Directory? _supportDirectory;
   Directory? _modelDirectory;
   WhisperSelection? _whisperSelection;
@@ -2975,10 +2976,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           Semantics(
             label: strings.resizeFolderPane,
             onIncrease: () => setState(() {
-              _sidebarWidth = (_sidebarWidth + 20).clamp(180, 480);
+              _sidebarWidth = (_sidebarWidth + 20).clamp(_minSidebarWidth, 480);
             }),
             onDecrease: () => setState(() {
-              _sidebarWidth = (_sidebarWidth - 20).clamp(180, 480);
+              _sidebarWidth = (_sidebarWidth - 20).clamp(_minSidebarWidth, 480);
             }),
             child: Focus(
               onKeyEvent: (node, event) {
@@ -2992,7 +2993,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                     : 0.0;
                 if (delta == 0) return KeyEventResult.ignored;
                 setState(
-                  () => _sidebarWidth = (_sidebarWidth + delta).clamp(180, 480),
+                  () => _sidebarWidth = (_sidebarWidth + delta).clamp(
+                    _minSidebarWidth,
+                    480,
+                  ),
                 );
                 return KeyEventResult.handled;
               },
@@ -3002,7 +3006,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                   behavior: HitTestBehavior.opaque,
                   onHorizontalDragUpdate: (details) => setState(() {
                     _sidebarWidth = (_sidebarWidth + details.delta.dx).clamp(
-                      180,
+                      _minSidebarWidth,
                       480,
                     );
                   }),
@@ -4380,7 +4384,10 @@ class _LibrarySidebar extends StatelessWidget {
                   message: activeRecording == null
                       ? strings.normalRecordAction
                       : strings.returnToRecording,
-                  child: FilledButton.icon(
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
                     onPressed:
                         libraryReady &&
                             !recordingBusy &&
@@ -4389,15 +4396,15 @@ class _LibrarySidebar extends StatelessWidget {
                               ? onRecord
                               : onReturnToRecording
                         : null,
-                    icon: Icon(
-                      activeRecording == null ? Icons.mic : Icons.graphic_eq,
-                      size: 18,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(strings.normalRecordAction, maxLines: 1),
                     ),
-                    label: Text(strings.normalRecordAction),
                   ),
                 ),
               ),
               IconButton(
+                visualDensity: VisualDensity.compact,
                 tooltip: strings.normalRecordingSettings,
                 onPressed: libraryReady && !isRecording && !recordingBusy
                     ? onNormalSettings

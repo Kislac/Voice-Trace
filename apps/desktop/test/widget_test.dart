@@ -2043,6 +2043,19 @@ void main() {
     expect(find.text('VAR Record'), findsOneWidget);
     expect(find.byTooltip('Normal recording settings'), findsOneWidget);
     expect(find.byTooltip('VAR recording settings'), findsOneWidget);
+    final resizeHandle = find.bySemanticsLabel('Resize folder pane');
+    await tester.drag(resizeHandle, const Offset(-300, 0));
+    await tester.pumpAndSettle();
+    expect(tester.getTopLeft(resizeHandle).dx, 236);
+    expect(
+      tester
+          .renderObject<RenderParagraph>(find.text('Normal Record'))
+          .getBoxesForSelection(
+            const TextSelection(baseOffset: 0, extentOffset: 13),
+          ),
+      hasLength(1),
+    );
+    expect(tester.getRect(find.text('Normal Record')).height, greaterThan(12));
     await tester.tap(find.text('Normal Record'));
     for (
       var index = 0;
