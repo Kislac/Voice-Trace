@@ -555,8 +555,17 @@ class LiveRecordingDialog extends StatefulWidget {
   State<LiveRecordingDialog> createState() => _LiveRecordingDialogState();
 }
 
-class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
+class _LiveRecordingDialogState extends State<LiveRecordingDialog>
+    with SingleTickerProviderStateMixin {
   late final Timer _ticker;
+  final ScrollController _transcriptScroll = ScrollController();
+  late final AnimationController _waveformMotion = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 50),
+  );
+  String _lastTranscriptText = '';
+  int _lastWaveformColumn = 0;
+  int _waveformStep = 0;
   late double _threshold = widget.threshold;
   late int _silenceSeconds = widget.silenceSeconds;
   bool _continuousWaveform = false;
@@ -568,11 +577,56 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
     _ticker = Timer.periodic(const Duration(seconds: 1), (_) {
       if (mounted) setState(() {});
     });
+    _lastWaveformColumn = widget.waveform.totalColumns;
+    widget.waveform.addListener(_animateWaveform);
+    widget.livePreview?.addListener(_followTranscript);
+  }
+
+  @override
+  void didUpdateWidget(LiveRecordingDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.livePreview != widget.livePreview) {
+      oldWidget.livePreview?.removeListener(_followTranscript);
+      widget.livePreview?.addListener(_followTranscript);
+      _lastTranscriptText = '';
+    }
+    if (oldWidget.waveform != widget.waveform) {
+      oldWidget.waveform.removeListener(_animateWaveform);
+      widget.waveform.addListener(_animateWaveform);
+      _lastWaveformColumn = widget.waveform.totalColumns;
+      _waveformStep = 0;
+    }
+  }
+
+  void _animateWaveform() {
+    final column = widget.waveform.totalColumns;
+    _waveformStep = (column - _lastWaveformColumn).clamp(0, 4);
+    _lastWaveformColumn = column;
+    if (_waveformStep > 0) _waveformMotion.forward(from: 0);
+  }
+
+  void _followTranscript() {
+    final text = widget.livePreview?.value.text ?? '';
+    if (text.isEmpty || text == _lastTranscriptText) return;
+    _lastTranscriptText = text;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _transcriptScroll.hasClients) {
+        _transcriptScroll.animateTo(
+          _transcriptScroll.position.maxScrollExtent,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOut,
+        );
+      }
+    });
   }
 
   @override
   void dispose() {
     _ticker.cancel();
+    widget.waveform.removeListener(_animateWaveform);
+    _waveformMotion.dispose();
+    widget.livePreview?.removeListener(_followTranscript);
+    _transcriptScroll.dispose();
     super.dispose();
   }
 
@@ -734,6 +788,7 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                         animation: Listenable.merge([
                           widget.waveform,
                           widget.waveform.segments,
+                          _waveformMotion,
                         ]),
                         builder: (context, child) => RepaintBoundary(
                           key: const ValueKey('live-waveform'),
@@ -747,6 +802,8 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                                 widget.waveform.totalColumns,
                                 colors,
                                 continuous: _continuousWaveform,
+                                scrollShift:
+                                    _waveformStep * (1 - _waveformMotion.value),
                                 segmentLabel: strings.waveformSegment,
                                 textDirection: Directionality.of(context),
                               ),
@@ -819,45 +876,48 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                               top: BorderSide(color: colors.outlineVariant),
                             ),
                           ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (widget.livePreview != null)
-                                  ValueListenableBuilder<LiveTranscriptPreview>(
-                                    valueListenable: widget.livePreview!,
-                                    builder: (context, preview, child) =>
-                                        Column(
-                                          crossAxisAlignment:
-                                              CrossAxisAlignment.start,
-                                          children: [
-                                            if (preview.text.isNotEmpty)
-                                              SelectableText(preview.text)
-                                            else if (preview.error != null)
-                                              Text(
-                                                strings.liveTranscriptError(
-                                                  '${preview.error}',
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxHeight: 180),
+                            child: SingleChildScrollView(
+                              key: const ValueKey('live-transcript-scroll'),
+                              controller: _transcriptScroll,
+                              padding: const EdgeInsets.all(16),
+                              child: widget.livePreview == null
+                                  ? const SizedBox.shrink()
+                                  : ValueListenableBuilder<
+                                      LiveTranscriptPreview
+                                    >(
+                                      valueListenable: widget.livePreview!,
+                                      builder: (context, preview, child) =>
+                                          Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.start,
+                                            children: [
+                                              if (preview.text.isNotEmpty)
+                                                SelectableText(preview.text)
+                                              else if (preview.error != null)
+                                                Text(
+                                                  strings.liveTranscriptError(
+                                                    '${preview.error}',
+                                                  ),
+                                                  style: TextStyle(
+                                                    color: colors.error,
+                                                  ),
+                                                )
+                                              else if (preview.backlog >
+                                                  Duration.zero)
+                                                Text(
+                                                  strings.liveTranscriptDelay(
+                                                    preview.backlog.inSeconds,
+                                                  ),
+                                                )
+                                              else
+                                                Text(
+                                                  strings.liveTranscriptWaiting,
                                                 ),
-                                                style: TextStyle(
-                                                  color: colors.error,
-                                                ),
-                                              )
-                                            else if (preview.backlog >
-                                                Duration.zero)
-                                              Text(
-                                                strings.liveTranscriptDelay(
-                                                  preview.backlog.inSeconds,
-                                                ),
-                                              )
-                                            else
-                                              Text(
-                                                strings.liveTranscriptWaiting,
-                                              ),
-                                          ],
-                                        ),
-                                  ),
-                              ],
+                                            ],
+                                          ),
+                                    ),
                             ),
                           ),
                         ),
@@ -1061,6 +1121,7 @@ class _LiveWaveformPainter extends CustomPainter {
     this.totalColumns,
     this.colors, {
     required this.continuous,
+    required this.scrollShift,
     required this.segmentLabel,
     required this.textDirection,
   });
@@ -1070,11 +1131,14 @@ class _LiveWaveformPainter extends CustomPainter {
   final int totalColumns;
   final ColorScheme colors;
   final bool continuous;
+  final double scrollShift;
   final String Function(int) segmentLabel;
   final TextDirection textDirection;
 
   @override
   void paint(Canvas canvas, Size size) {
+    canvas.save();
+    canvas.clipRect(Offset.zero & size);
     final columns = math.max(1, (size.width / 2).floor());
     final paint = Paint()
       ..color = colors.primary
@@ -1101,10 +1165,11 @@ class _LiveWaveformPainter extends CustomPainter {
       }
       heights[index] = peak * extent;
     }
+    final shift = scrollShift * size.width / LiveRecordingWaveform.maxColumns;
     if (continuous) {
       final shape = Path();
       for (var index = 0; index < columns; index++) {
-        final x = (index + 0.5) * size.width / columns;
+        final x = (index + 0.5) * size.width / columns + shift;
         if (index == 0) {
           shape.moveTo(x, center - heights[index]);
         } else {
@@ -1113,7 +1178,7 @@ class _LiveWaveformPainter extends CustomPainter {
       }
       for (var index = columns - 1; index >= 0; index--) {
         shape.lineTo(
-          (index + 0.5) * size.width / columns,
+          (index + 0.5) * size.width / columns + shift,
           center + heights[index],
         );
       }
@@ -1126,7 +1191,7 @@ class _LiveWaveformPainter extends CustomPainter {
     } else {
       for (var index = 0; index < columns; index++) {
         if (heights[index] == 0) continue;
-        final x = (index + 0.5) * size.width / columns;
+        final x = (index + 0.5) * size.width / columns + shift;
         canvas.drawLine(
           Offset(x, center - math.max(1, heights[index])),
           Offset(x, center + math.max(1, heights[index])),
@@ -1136,7 +1201,8 @@ class _LiveWaveformPainter extends CustomPainter {
     }
     final firstColumn = totalColumns - LiveRecordingWaveform.maxColumns;
     double markerX(double column) =>
-        (column - firstColumn) * size.width / LiveRecordingWaveform.maxColumns;
+        (column - firstColumn) * size.width / LiveRecordingWaveform.maxColumns +
+        shift;
     for (final segment in segments) {
       final startX = markerX(segment.start);
       final endX = segment.end == null ? size.width : markerX(segment.end!);
@@ -1174,6 +1240,7 @@ class _LiveWaveformPainter extends CustomPainter {
         ),
       );
     }
+    canvas.restore();
   }
 
   @override
@@ -1183,6 +1250,7 @@ class _LiveWaveformPainter extends CustomPainter {
       oldDelegate.totalColumns != totalColumns ||
       oldDelegate.colors != colors ||
       oldDelegate.continuous != continuous ||
+      oldDelegate.scrollShift != scrollShift ||
       oldDelegate.segmentLabel != segmentLabel ||
       oldDelegate.textDirection != textDirection;
 }

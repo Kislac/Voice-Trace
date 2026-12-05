@@ -255,6 +255,30 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Live waveform'), findsOneWidget);
       expect(find.text('Interim words'), findsOneWidget);
+      final waveformTop = tester.getTopLeft(
+        find.byKey(const ValueKey('live-waveform')),
+      );
+      preview.value = LiveTranscriptPreview(
+        text:
+            'Interim words ${List.filled(200, 'continued speech').join(' ')} final words',
+      );
+      await tester.pumpAndSettle();
+      final transcriptScroll = tester.widget<SingleChildScrollView>(
+        find.byKey(const ValueKey('live-transcript-scroll')),
+      );
+      expect(transcriptScroll.controller!.offset, greaterThan(0));
+      expect(
+        transcriptScroll.controller!.offset,
+        transcriptScroll.controller!.position.maxScrollExtent,
+      );
+      expect(
+        tester.getTopLeft(find.byKey(const ValueKey('live-waveform'))),
+        waveformTop,
+      );
+      expect(
+        tester.getBottomLeft(find.byKey(const ValueKey('live-waveform'))).dy,
+        lessThan(tester.view.physicalSize.height),
+      );
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -440,6 +464,11 @@ void main() {
             expect(matches, isTrue);
           }
 
+          await expectMarker(20, colors.tertiary);
+          await expectMarker(40, colors.error);
+          waveform.addPcm(Uint8List(800 * 2));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 25));
           await expectMarker(20, colors.tertiary);
           await expectMarker(40, colors.error);
           await tester.tap(find.text(continuous));
