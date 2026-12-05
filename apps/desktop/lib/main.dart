@@ -2544,6 +2544,42 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     });
   }
 
+  Future<bool?> _savedMicrophoneAvailable(RecordingProfile profile) async {
+    if (profile.microphoneId == null) return true;
+    final recorder = AudioRecorder();
+    try {
+      final devices = await recorder.listInputDevices();
+      if (devices.any((device) => device.id == profile.microphoneId)) {
+        return true;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.microphoneFallback(
+                profile.microphoneName ?? profile.microphoneId!,
+              ),
+            ),
+          ),
+        );
+      }
+      return false;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.microphoneLoadFailed('$error'),
+            ),
+          ),
+        );
+      }
+      return null;
+    } finally {
+      await recorder.dispose();
+    }
+  }
+
   Future<void> _quickRecord() async {
     if (_activeRecording != null || _activeVarRecording != null) {
       await _showActiveRecordingDialog();
@@ -2552,52 +2588,46 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     final profile = _savedNormalProfile;
     if (profile == null) {
       await _showNormalRecordingSetup();
-    } else {
-      var selectedProfile = profile;
-      if (profile.microphoneId != null) {
-        final recorder = AudioRecorder();
-        try {
-          final devices = await recorder.listInputDevices();
-          if (!devices.any((device) => device.id == profile.microphoneId)) {
-            selectedProfile = RecordingProfile(
+      return;
+    }
+    final available = await _savedMicrophoneAvailable(profile);
+    if (available == null || !mounted) return;
+    final selectedProfile = available
+        ? profile
+        : RecordingProfile(
+            directory: profile.directory,
+            namePattern: profile.namePattern,
+            autoTranscribe: profile.autoTranscribe,
+            offlineModelId: profile.offlineModelId,
+          );
+    await _startRecording(selectedProfile, saveProfile: !available);
+  }
+
+  Future<void> _quickVarRecord() async {
+    if (_activeRecording != null || _activeVarRecording != null) {
+      await _showActiveRecordingDialog();
+      return;
+    }
+    final profile = _savedVarProfile;
+    if (profile == null) {
+      await _showVarRecordingSetup();
+      return;
+    }
+    final available = await _savedMicrophoneAvailable(profile);
+    if (available == null || !mounted) return;
+    await _startVarRecording(
+      available
+          ? profile
+          : VarProfile(
               directory: profile.directory,
               namePattern: profile.namePattern,
               autoTranscribe: profile.autoTranscribe,
               offlineModelId: profile.offlineModelId,
-            );
-            if (mounted) {
-              ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(
-                  content: Text(
-                    AppLocalizations.of(context)!.microphoneFallback(
-                      profile.microphoneName ?? profile.microphoneId!,
-                    ),
-                  ),
-                ),
-              );
-            }
-          }
-        } catch (error) {
-          if (mounted) {
-            ScaffoldMessenger.of(context).showSnackBar(
-              SnackBar(
-                content: Text(
-                  AppLocalizations.of(context)!.microphoneLoadFailed('$error'),
-                ),
-              ),
-            );
-          }
-          return;
-        } finally {
-          await recorder.dispose();
-        }
-      }
-      if (!mounted) return;
-      await _startRecording(
-        selectedProfile,
-        saveProfile: !identical(selectedProfile, profile),
-      );
-    }
+              threshold: profile.threshold,
+              prebufferMilliseconds: profile.prebufferMilliseconds,
+              silenceSeconds: profile.silenceSeconds,
+            ),
+    );
   }
 
   Future<void> _showActiveRecordingDialog() async {
@@ -2926,8 +2956,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             onSettings: _showSettings,
             recordingDirectory: _recordingDirectory?.path,
             onRecord: _quickRecord,
-            onNormalRecord: _showNormalRecordingSetup,
-            onVarRecord: _showVarRecordingSetup,
+            onNormalSettings: _showNormalRecordingSetup,
+            onVarRecord: _quickVarRecord,
+            onVarSettings: _showVarRecordingSetup,
+            onReturnToRecording: _showActiveRecordingDialog,
             activeRecording: _activeRecording,
             activeVarRecording: _activeVarRecording,
             recordingBusy: _recordingBusy,
@@ -4260,8 +4292,10 @@ class _LibrarySidebar extends StatelessWidget {
     required this.onSettings,
     required this.recordingDirectory,
     required this.onRecord,
-    required this.onNormalRecord,
+    required this.onNormalSettings,
     required this.onVarRecord,
+    required this.onVarSettings,
+    required this.onReturnToRecording,
     required this.activeRecording,
     required this.activeVarRecording,
     required this.recordingBusy,
@@ -4279,8 +4313,10 @@ class _LibrarySidebar extends StatelessWidget {
   final VoidCallback onSettings;
   final String? recordingDirectory;
   final VoidCallback onRecord;
-  final VoidCallback onNormalRecord;
+  final VoidCallback onNormalSettings;
   final VoidCallback onVarRecord;
+  final VoidCallback onVarSettings;
+  final VoidCallback onReturnToRecording;
   final WavRecording? activeRecording;
   final VoiceActivatedRecording? activeVarRecording;
   final bool recordingBusy;
@@ -4330,40 +4366,73 @@ class _LibrarySidebar extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 18),
-          FilledButton.icon(
-            onPressed: libraryReady && !recordingBusy ? onRecord : null,
-            icon: activeVarRecording == null
-                ? Icon(isRecording ? Icons.graphic_eq : Icons.mic, size: 18)
-                : RecordingStatusIndicator(
-                    recording: activeVarRecording!.currentPath != null,
+          Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: activeRecording == null
+                      ? strings.normalRecordAction
+                      : strings.returnToRecording,
+                  child: FilledButton.icon(
+                    onPressed:
+                        libraryReady &&
+                            !recordingBusy &&
+                            (activeVarRecording == null)
+                        ? activeRecording == null
+                              ? onRecord
+                              : onReturnToRecording
+                        : null,
+                    icon: Icon(
+                      activeRecording == null ? Icons.mic : Icons.graphic_eq,
+                      size: 18,
+                    ),
+                    label: Text(strings.normalRecordAction),
                   ),
-            label: Text(
-              isRecording ? strings.returnToRecording : strings.quickRecord,
-            ),
-          ),
-          const SizedBox(height: 8),
-          MenuAnchor(
-            menuChildren: [
-              MenuItemButton(
-                onPressed: onNormalRecord,
-                leadingIcon: const Icon(Icons.mic_outlined),
-                child: Text(strings.normalRecording),
+                ),
               ),
-              MenuItemButton(
-                onPressed: onVarRecord,
-                leadingIcon: const Icon(Icons.graphic_eq),
-                child: Text(strings.varRecording),
+              IconButton(
+                tooltip: strings.normalRecordingSettings,
+                onPressed: libraryReady && !isRecording && !recordingBusy
+                    ? onNormalSettings
+                    : null,
+                icon: const Icon(Icons.settings_outlined),
               ),
             ],
-            builder: (context, controller, child) => OutlinedButton.icon(
-              onPressed: libraryReady && !isRecording && !recordingBusy
-                  ? () => controller.isOpen
-                        ? controller.close()
-                        : controller.open()
-                  : null,
-              icon: const Icon(Icons.add, size: 18),
-              label: Text(strings.newRecording),
-            ),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: activeVarRecording == null
+                      ? strings.varRecordAction
+                      : strings.returnToRecording,
+                  child: OutlinedButton.icon(
+                    onPressed:
+                        libraryReady &&
+                            !recordingBusy &&
+                            activeRecording == null
+                        ? activeVarRecording == null
+                              ? onVarRecord
+                              : onReturnToRecording
+                        : null,
+                    icon: activeVarRecording == null
+                        ? const Icon(Icons.graphic_eq, size: 18)
+                        : RecordingStatusIndicator(
+                            recording: activeVarRecording!.currentPath != null,
+                          ),
+                    label: Text(strings.varRecordAction),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: strings.varRecordingSettings,
+                onPressed: libraryReady && !isRecording && !recordingBusy
+                    ? onVarSettings
+                    : null,
+                icon: const Icon(Icons.settings_outlined),
+              ),
+            ],
           ),
           const SizedBox(height: 16),
           _SidebarItem(

@@ -1978,85 +1978,108 @@ void main() {
     },
   );
 
-  testWidgets(
-    'new normal and VAR recording setup show distinct default folders',
-    (tester) async {
-      tester.view.physicalSize = const Size(1200, 900);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      late Directory temporary;
-      late Directory archiveDir;
-      await tester.runAsync(() async {
-        temporary = await Directory.systemTemp.createTemp(
-          'voice_trace_mode_ui_',
-        );
-        archiveDir = Directory(p.join(temporary.path, 'archive'));
-      });
-      addTearDown(() async {
-        await tester.pumpWidget(const SizedBox.shrink());
-        await tester.runAsync(() => temporary.delete(recursive: true));
-      });
-      await tester.pumpWidget(
-        VoiceTraceApp(
-          archiveDirectory: archiveDir,
-          supportDirectory: temporary,
-        ),
+  testWidgets('record buttons and settings open distinct recording setups', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(1200, 900);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    late Directory temporary;
+    late Directory archiveDir;
+    await tester.runAsync(() async {
+      temporary = await Directory.systemTemp.createTemp('voice_trace_mode_ui_');
+      archiveDir = Directory(p.join(temporary.path, 'archive'));
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(archiveDirectory: archiveDir, supportDirectory: temporary),
+    );
+    for (
+      var index = 0;
+      index < 80 &&
+          tester
+                  .widget<FilledButton>(
+                    find.widgetWithText(FilledButton, 'Normal Record'),
+                  )
+                  .onPressed ==
+              null;
+      index++
+    ) {
+      await tester.pump(const Duration(milliseconds: 20));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
-      for (
-        var index = 0;
-        index < 80 &&
-            tester
-                    .widget<OutlinedButton>(
-                      find.widgetWithText(OutlinedButton, 'New recording'),
-                    )
-                    .onPressed ==
-                null;
-        index++
-      ) {
-        await tester.pump(const Duration(milliseconds: 20));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-      }
-      await tester.tap(find.text('New recording'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Normal recording').last);
-      for (
-        var index = 0;
-        index < 80 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
-        index++
-      ) {
-        await tester.pump(const Duration(milliseconds: 50));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-      }
-      expect(
-        find.text(p.join(archiveDir.path, 'Recordings', 'Normal')),
-        findsOneWidget,
+    }
+    expect(find.text('Quick Record'), findsNothing);
+    expect(find.text('New recording'), findsNothing);
+    expect(find.text('VAR Record'), findsOneWidget);
+    expect(find.byTooltip('Normal recording settings'), findsOneWidget);
+    expect(find.byTooltip('VAR recording settings'), findsOneWidget);
+    await tester.tap(find.text('Normal Record'));
+    for (
+      var index = 0;
+      index < 80 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
+      index++
+    ) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
-      await tester.tap(find.text('Cancel'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('New recording'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('VAR (Voice Activated Recording)').last);
-      for (
-        var index = 0;
-        index < 80 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
-        index++
-      ) {
-        await tester.pump(const Duration(milliseconds: 50));
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-      }
-      expect(
-        find.text(p.join(archiveDir.path, 'Recordings', 'VAR')),
-        findsOneWidget,
+    }
+    expect(
+      find.text(p.join(archiveDir.path, 'Recordings', 'Normal')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('VAR recording settings'));
+    for (
+      var index = 0;
+      index < 80 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
+      index++
+    ) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
       );
-    },
-  );
+    }
+    expect(
+      find.text(p.join(archiveDir.path, 'Recordings', 'VAR')),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('VAR Record'));
+    for (
+      var index = 0;
+      index < 80 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
+      index++
+    ) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    expect(find.byType(RecordingSetupDialog), findsOneWidget);
+    await tester.tap(find.text('Cancel'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Normal recording settings'));
+    for (
+      var index = 0;
+      index < 80 && find.byType(RecordingSetupDialog).evaluate().isEmpty;
+      index++
+    ) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    expect(find.byType(RecordingSetupDialog), findsOneWidget);
+  });
 
   testWidgets('transcript search opens the matching saved version', (
     tester,
@@ -2687,11 +2710,11 @@ void main() {
     expect(find.text('Audio library'), findsNWidgets(2));
     expect(find.text('No recordings yet'), findsOneWidget);
     expect(find.text('Choose audio files'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Quick Record'), findsOneWidget);
-    expect(
-      find.widgetWithText(OutlinedButton, 'New recording'),
-      findsOneWidget,
-    );
+    expect(find.widgetWithText(FilledButton, 'Normal Record'), findsOneWidget);
+    expect(find.widgetWithText(OutlinedButton, 'VAR Record'), findsOneWidget);
+    expect(find.byTooltip('Normal recording settings'), findsOneWidget);
+    expect(find.byTooltip('VAR recording settings'), findsOneWidget);
+    expect(find.text('Quick Record'), findsNothing);
     expect(find.text('Open library'), findsOneWidget);
     expect(find.text('About'), findsOneWidget);
     expect(find.byTooltip('Default speech language'), findsOneWidget);

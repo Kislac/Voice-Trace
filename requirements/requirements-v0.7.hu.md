@@ -135,12 +135,13 @@ szolgáltatók, szinkronizálási szabályok, konfliktuskezelés, titkosítás
     figyelembevételével.
 -   Váratlan alkalmazásleállás esetén a lehető legtöbb rögzített
     hanganyag legyen visszaállítható.
--   A Quick Record az utolsó, beállítóablakból sikeresen elindított
-    hagyományos felvétel mentett profilját használja. A beállítások
-    szerkesztése vagy a sikertelen indítás önmagában nem módosítja ezt
-    a profilt. Az első Quick Record a hagyományos felvétel beállítóablakát
-    nyissa meg. A VAR (Voice Activated Recording) külön mentett profilt
-    és indítási pontot kap, nem módosítja a Quick Record profilját.
+-   A Normal Record és a VAR (Voice Activated Recording) Record külön főgombot
+    és mellettük külön beállításgombot kapnak. A főgomb az adott mód utolsó,
+    sikeresen indított mentett profilját használja; első használatkor az adott
+    mód beállítóablakát nyitja. A beállítások szerkesztése vagy a sikertelen
+    indítás önmagában nem módosítja a profilt. A két profil független; ha a
+    mentett mikrofon indítás előtt hiányzik, látható jelzéssel a rendszer
+    alapértelmezett mikrofonjára váltunk.
 -   A felhasználó választhassa ki és próbálhassa ki a mikrofonbemenetet.
     Mikrofonvesztéskor az érintett rögzítést le kell állítani és a
     kimaradást jelezni; automatikus tartalék mikrofonra váltás egyelőre
