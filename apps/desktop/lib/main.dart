@@ -2659,6 +2659,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             isPaused: () => _recordingPaused,
             isBusy: () => _recordingBusy,
             onStop: normal != null ? _stopRecording : _stopVarRecording,
+            onDiscard: normal != null
+                ? () => _stopRecording(discard: true)
+                : null,
             onPause: _toggleRecordingPause,
             threshold: _varThreshold,
             silenceSeconds: _varSilenceSeconds,
@@ -2821,7 +2824,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     }
   }
 
-  Future<bool> _stopRecording() async {
+  Future<bool> _stopRecording({bool discard = false}) async {
     final active = _activeRecording;
     if (_recordingBusy || active == null) return false;
     final model = _recordingTranscriptionModel;
@@ -2830,7 +2833,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     setState(() => _recordingBusy = true);
     try {
       try {
-        closedFile = await active.stop();
+        if (discard) {
+          await active.discard();
+        } else {
+          closedFile = await active.stop();
+        }
       } finally {
         _liveSession?.close();
         _liveSession = null;

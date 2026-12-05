@@ -471,6 +471,11 @@ class WavRecording {
     }
   }
 
+  Future<void> discard() async {
+    final file = await stop();
+    if (file != null) await file.delete();
+  }
+
   Future<void> dispose() async {
     try {
       if (_output != null) await stop();

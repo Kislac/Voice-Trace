@@ -334,6 +334,48 @@ void main() {
     },
   );
 
+  test('discard removes only the current successfully stopped WAV', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_discard_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final previous = File(
+      '${directory.path}${Platform.pathSeparator}Meeting.wav',
+    );
+    await previous.writeAsString('keep');
+    final recording = WavRecording(
+      directory,
+      namePattern: 'Meeting',
+      recorder: _TestAudioRecorder(),
+    );
+    final current = await recording.start();
+    expect(await current.exists(), isTrue);
+    await recording.discard();
+    await recording.dispose();
+    expect(await current.exists(), isFalse);
+    expect(await previous.readAsString(), 'keep');
+  });
+
+  test(
+    'failed discard leaves the partial WAV available for recovery',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_failed_discard_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final recorder = _TestAudioRecorder();
+      final recording = WavRecording(directory, recorder: recorder);
+      final file = await recording.start();
+      recorder.samples.add(Uint8List.fromList([1, 2]));
+      recorder.stopped.add(
+        const RecordStop(reason: RecordStopReason.routeChange),
+      );
+      await expectLater(recording.discard(), throwsStateError);
+      expect(await file.exists(), isTrue);
+      await recording.dispose();
+    },
+  );
+
   test('missing selected microphone creates no recording file', () async {
     final directory = await Directory.systemTemp.createTemp(
       'voice_trace_missing_',

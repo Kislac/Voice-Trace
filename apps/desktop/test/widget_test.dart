@@ -161,6 +161,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Input: 50%'), findsOneWidget);
       expect(find.text('Live waveform'), findsOneWidget);
+      expect(find.text('Discard recording'), findsNothing);
       expect(
         find.text('Transcribe saved recording automatically (offline)'),
         findsOneWidget,
@@ -204,7 +205,7 @@ void main() {
     },
   );
 
-  testWidgets('normal live dialog keeps pause and stop commands available', (
+  testWidgets('normal live dialog confirms discard separately from stop', (
     tester,
   ) async {
     final waveform = LiveRecordingWaveform();
@@ -213,6 +214,7 @@ void main() {
     addTearDown(recording.level.dispose);
     var paused = false;
     var stops = 0;
+    var discards = 0;
     await tester.pumpWidget(
       MaterialApp(
         localizationsDelegates: const [
@@ -237,6 +239,10 @@ void main() {
                     stops++;
                     return true;
                   },
+                  onDiscard: () async {
+                    discards++;
+                    return true;
+                  },
                   onPause: () async => paused = !paused,
                   normalRecording: recording,
                 ),
@@ -256,6 +262,24 @@ void main() {
     await tester.tap(find.text('Pause'));
     await tester.pump();
     expect(find.text('Resume'), findsOneWidget);
+    await tester.tap(find.text('Discard recording'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        'Discard this recording? Its audio will be permanently deleted.',
+      ),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Keep recording'));
+    await tester.pumpAndSettle();
+    expect(discards, 0);
+    expect(stops, 0);
+    await tester.tap(find.text('Discard recording'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Discard recording'));
+    await tester.pumpAndSettle();
+    expect(discards, 1);
+    expect(stops, 0);
     await tester.tap(find.text('Stop recording'));
     await tester.pump();
     expect(stops, 1);

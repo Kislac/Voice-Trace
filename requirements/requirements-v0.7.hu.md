@@ -124,6 +124,10 @@ szolgáltatók, szinkronizálási szabályok, konfliktuskezelés, titkosítás
 -   A mobilalkalmazásokban és a PC-s alkalmazásban legyen hangrögzítési
     lehetőség.
 -   Az eredeti hangfelvételt minden esetben meg kell őrizni.
+-   Kivétel a felhasználó által kifejezetten megerősített normál felvétel-elvetés:
+    csak az aktuális, sikeresen leállított új felvétel törölhető; leállítási
+    hiba esetén a részleges hang megmarad. Ablakbezárás és átírási hiba nem
+    jelenthet elvetést.
 -   A maximális felvételi időt első körben nem korlátozzuk.
 -   A folyamatos mentés kötelező követelmény: a hangadatokat rögzítés
     közben rendszeresen, biztonságosan le kell írni a háttértárra, nem

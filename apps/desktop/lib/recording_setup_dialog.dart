@@ -519,6 +519,7 @@ class LiveRecordingDialog extends StatefulWidget {
     required this.isBusy,
     required this.onStop,
     required this.onPause,
+    this.onDiscard,
     this.normalRecording,
     this.varRecording,
     this.offlineTranscriptionModel,
@@ -539,6 +540,7 @@ class LiveRecordingDialog extends StatefulWidget {
   final bool Function() isBusy;
   final Future<bool> Function() onStop;
   final Future<void> Function() onPause;
+  final Future<bool> Function()? onDiscard;
   final WavRecording? normalRecording;
   final VoiceActivatedRecording? varRecording;
   final String? offlineTranscriptionModel;
@@ -911,6 +913,39 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                             : strings.pauseRecording,
                       ),
                     ),
+                    if (widget.onDiscard != null)
+                      TextButton.icon(
+                        onPressed: _busy || widget.isBusy()
+                            ? null
+                            : () => _run(() async {
+                                final confirmed = await showDialog<bool>(
+                                  context: context,
+                                  builder: (context) => AlertDialog(
+                                    title: Text(strings.discardRecording),
+                                    content: Text(
+                                      strings.discardRecordingConfirm,
+                                    ),
+                                    actions: [
+                                      TextButton(
+                                        onPressed: () =>
+                                            Navigator.pop(context, false),
+                                        child: Text(strings.keepRecording),
+                                      ),
+                                      FilledButton(
+                                        onPressed: () =>
+                                            Navigator.pop(context, true),
+                                        child: Text(strings.discardRecording),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                                if (confirmed == true && mounted) {
+                                  await widget.onDiscard!();
+                                }
+                              }),
+                        icon: const Icon(Icons.delete_outline),
+                        label: Text(strings.discardRecording),
+                      ),
                   ],
                   FilledButton.icon(
                     onPressed: _busy || widget.isBusy()
