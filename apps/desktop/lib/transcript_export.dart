@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+import 'archive_library.dart';
 import 'transcript_segment.dart';
 
 enum TranscriptExportFormat { txt, json, srt, vtt }
@@ -141,6 +142,37 @@ Future<File> writeLiveTranscriptFile(
   );
   await writeNewTranscriptFile(path, text);
   return File(path);
+}
+
+Future<void> saveLiveRecordingTranscript(
+  ArchiveLibrary archive, {
+  required String audioPath,
+  required String model,
+  required String text,
+  String? language,
+}) async {
+  await writeLiveTranscriptFile(archive.directory, audioPath, text);
+  await archive.saveTranscript(
+    audioPath: audioPath,
+    engine: 'live',
+    model: model,
+    text: text,
+    selectedLanguage: language,
+  );
+}
+
+Future<void> importLiveRecordingTranscript(
+  ArchiveLibrary archive, {
+  required String audioPath,
+  required File file,
+}) async {
+  final text = await file.readAsString(encoding: utf8);
+  await archive.saveTranscript(
+    audioPath: audioPath,
+    engine: 'live',
+    model: '',
+    text: text,
+  );
 }
 
 Future<File> writeFinalTranscriptFile(

@@ -158,6 +158,7 @@
   "size": "Size",
   "added": "Added",
   "viewTranscripts": "View transcripts",
+  "importLiveTranscript": "Add live transcript file",
   "transcriptAvailable": "Transcript available",
   "transcriptionProgress": "Transcribing: {progress}%",
   "@transcriptionProgress": {"placeholders": {"progress": {"type": "int", "format": "decimalPattern"}}},

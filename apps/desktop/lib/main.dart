@@ -953,7 +953,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                               initiallyExpanded:
                                   transcript['id'] == selectedTranscriptId,
                               title: Text(
-                                '${transcript['engine']} / ${transcript['model']}',
+                                transcript['engine'] == 'live'
+                                    ? AppLocalizations.of(context)!
+                                          .liveTranscriptDraft
+                                    : '${transcript['engine']} / ${transcript['model']}',
                               ),
                               subtitle: Text(
                                 '${_formatDate(context, DateTime.parse(transcript['createdAt'] as String))}\n${transcriptLanguageLabel(AppLocalizations.of(context)!, transcript['selectedLanguage'] as String?, transcript['detectedLanguage'] as String?)}',
@@ -1030,6 +1033,42 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                     ),
             ),
             actions: [
+              TextButton.icon(
+                onPressed: () async {
+                  try {
+                    final selected = await openFile(
+                      initialDirectory: archive.directory.path,
+                      acceptedTypeGroups: [
+                        XTypeGroup(label: 'TXT', extensions: ['txt']),
+                      ],
+                    );
+                    if (selected == null || !context.mounted) return;
+                    await importLiveRecordingTranscript(
+                      archive,
+                      audioPath: recording.path,
+                      file: File(selected.path),
+                    );
+                    final refreshed = await archive.loadTranscriptsFor(
+                      recording.path,
+                    );
+                    if (!context.mounted) return;
+                    setState(() => _transcriptPaths.add(recording.path));
+                    update(() => transcripts = refreshed);
+                  } catch (error) {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          AppLocalizations.of(context)!
+                              .saveTranscriptFailed('$error'),
+                        ),
+                      ),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.file_open_outlined),
+                label: Text(AppLocalizations.of(context)!.importLiveTranscript),
+              ),
               TextButton(
                 onPressed: () => Navigator.pop(context),
                 child: Text(AppLocalizations.of(context)!.close),
@@ -2329,12 +2368,23 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     }
   }
 
-  Future<void> _saveLiveTranscript(String? audioPath) async {
+  Future<void> _saveLiveTranscript(
+    String? audioPath,
+    String? model,
+    String? language,
+  ) async {
     final text = _livePreview.value.text.trim();
     final archive = _archiveLibrary;
     if (audioPath == null || text.isEmpty || archive == null) return;
     try {
-      await writeLiveTranscriptFile(archive.directory, audioPath, text);
+      await saveLiveRecordingTranscript(
+        archive,
+        audioPath: audioPath,
+        model: model ?? '',
+        text: text,
+        language: language,
+      );
+      if (mounted) setState(() => _transcriptPaths.add(audioPath));
     } catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -2473,11 +2523,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   Future<bool> _stopVarRecording() async {
     final active = _activeVarRecording;
     if (_recordingBusy || active == null) return false;
+    final model = _recordingTranscriptionModel;
+    final language = _recordingTranscriptionLanguage;
     setState(() => _recordingBusy = true);
     try {
       try {
         await active.stop();
-        await _saveLiveTranscript(_varLiveTranscriptAudioPath);
+        await _saveLiveTranscript(_varLiveTranscriptAudioPath, model, language);
       } finally {
         _liveSession?.close();
         _liveSession = null;
@@ -2869,7 +2921,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           await active.discard();
         } else {
           closedFile = await active.stop();
-          await _saveLiveTranscript(closedFile?.path ?? _activeRecordingPath);
+          await _saveLiveTranscript(
+            closedFile?.path ?? _activeRecordingPath,
+            model,
+            language,
+          );
         }
       } finally {
         _liveSession?.close();

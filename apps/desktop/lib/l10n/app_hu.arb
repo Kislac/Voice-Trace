@@ -155,6 +155,7 @@
   "size": "Méret",
   "added": "Hozzáadva",
   "viewTranscripts": "Átiratok megtekintése",
+  "importLiveTranscript": "Élő átiratfájl hozzáadása",
   "transcriptAvailable": "Van átirat",
   "transcriptionProgress": "Átírás: {progress}%",
   "transcribe": "Átírás",

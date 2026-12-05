@@ -1505,6 +1505,12 @@ void main() {
           TranscriptSegment(startMs: 1200, endMs: 3450, text: 'segment text'),
         ],
       );
+      await archive.saveTranscript(
+        audioPath: audio.path,
+        engine: 'live',
+        model: 'tiny',
+        text: 'Live preview words',
+      );
       await archive.close();
     });
     addTearDown(() async {
@@ -1536,6 +1542,7 @@ void main() {
       );
     }
     await tester.pumpAndSettle();
+    expect(find.text('Add live transcript file'), findsOneWidget);
     await tester.tap(find.text('timed / new'));
     await tester.pumpAndSettle();
     expect(find.text('00:00:01.200 – 00:00:03.450'), findsOneWidget);
@@ -1545,6 +1552,8 @@ void main() {
       ),
       findsOneWidget,
     );
+    await tester.ensureVisible(find.text('legacy / old'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('legacy / old'));
     await tester.pumpAndSettle();
     expect(
@@ -1552,6 +1561,10 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('old text'), findsOneWidget);
+    await tester.ensureVisible(find.text('Live transcript preview'));
+    await tester.tap(find.text('Live transcript preview'));
+    await tester.pumpAndSettle();
+    expect(find.text('Live preview words'), findsOneWidget);
   });
 
   testWidgets('manual correction preserves the timed original version', (
