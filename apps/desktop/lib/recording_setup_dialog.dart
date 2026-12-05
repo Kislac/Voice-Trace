@@ -778,35 +778,37 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                         ),
                       if (widget.offlineTranscriptionModel != null) ...[
                         const SizedBox(height: 16),
-                        DecoratedBox(
+                        ExpansionTile(
                           key: const ValueKey(
                             'recording-transcription-settings',
                           ),
-                          decoration: BoxDecoration(
-                            color: colors.surfaceContainerLow,
-                            border: Border(
-                              top: BorderSide(color: colors.outlineVariant),
-                            ),
-                          ),
-                          child: Padding(
-                            padding: const EdgeInsets.all(16),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  strings.recordingTranscriptionSettings,
-                                  style: Theme.of(context).textTheme.titleSmall,
-                                ),
-                                const SizedBox(height: 8),
-                                Text(strings.autoTranscribeRecording),
-                                Text(
-                                  strings.autoTranscribeModel(
-                                    widget.offlineTranscriptionModel!,
+                          title: Text(strings.liveTranscriptDraft),
+                          initiallyExpanded: false,
+                          backgroundColor: colors.surfaceContainerLow,
+                          collapsedBackgroundColor: colors.surfaceContainerLow,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.all(16),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    strings.recordingTranscriptionSettings,
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .titleSmall,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(height: 8),
+                                  Text(strings.autoTranscribeRecording),
+                                  Text(
+                                    strings.autoTranscribeModel(
+                                      widget.offlineTranscriptionModel!,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
-                          ),
+                          ],
                         ),
                         const SizedBox(height: 12),
                         DecoratedBox(
@@ -822,11 +824,6 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(
-                                  strings.liveTranscriptDraft,
-                                  style: Theme.of(context).textTheme.titleSmall,
-                                ),
-                                const SizedBox(height: 8),
                                 if (widget.livePreview != null)
                                   ValueListenableBuilder<LiveTranscriptPreview>(
                                     valueListenable: widget.livePreview!,
@@ -835,21 +832,9 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                                           crossAxisAlignment:
                                               CrossAxisAlignment.start,
                                           children: [
-                                            Text(
-                                              strings.liveTranscriptDelay(
-                                                preview.backlog.inSeconds,
-                                              ),
-                                            ),
-                                            if (preview.processing)
-                                              Text(
-                                                strings
-                                                    .liveTranscriptProcessing,
-                                              ),
-                                            if (preview.skippedAudio)
-                                              Text(
-                                                strings.liveTranscriptSkipped,
-                                              ),
-                                            if (preview.error != null)
+                                            if (preview.text.isNotEmpty)
+                                              SelectableText(preview.text)
+                                            else if (preview.error != null)
                                               Text(
                                                 strings.liveTranscriptError(
                                                   '${preview.error}',
@@ -857,19 +842,21 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                                                 style: TextStyle(
                                                   color: colors.error,
                                                 ),
-                                              ),
-                                            if (preview.text.isEmpty &&
-                                                preview.error == null)
+                                              )
+                                            else if (preview.backlog >
+                                                Duration.zero)
+                                              Text(
+                                                strings.liveTranscriptDelay(
+                                                  preview.backlog.inSeconds,
+                                                ),
+                                              )
+                                            else
                                               Text(
                                                 strings.liveTranscriptWaiting,
-                                              )
-                                            else if (preview.text.isNotEmpty)
-                                              SelectableText(preview.text),
+                                              ),
                                           ],
                                         ),
                                   ),
-                                const SizedBox(height: 8),
-                                Text(strings.liveTranscriptFinalNote),
                               ],
                             ),
                           ),

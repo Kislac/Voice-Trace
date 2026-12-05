@@ -140,4 +140,42 @@ void main() {
       expect(await directory.list().length, 1);
     },
   );
+
+  test(
+    'live and final transcripts use separate files without overwrites',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_recording_transcripts_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final source = Directory(p.join(directory.path, 'read_only_source'));
+      await source.create();
+      final audio = p.join(source.path, 'take.wav');
+      await File(audio).writeAsString('audio stays intact');
+      final live = await writeLiveTranscriptFile(
+        directory,
+        audio,
+        'interim words',
+      );
+      final finalFile = await writeFinalTranscriptFile(
+        directory,
+        audio,
+        7,
+        'final words',
+      );
+      expect(await live.readAsString(), 'interim words');
+      expect(await finalFile.readAsString(), 'final words');
+      expect(live.parent.path, directory.path);
+      expect(finalFile.parent.path, directory.path);
+      expect(live.path, isNot(finalFile.path));
+      expect(await File(audio).readAsString(), 'audio stays intact');
+      final nextLive = await writeLiveTranscriptFile(
+        directory,
+        audio,
+        'other words',
+      );
+      expect(nextLive.path, isNot(live.path));
+      expect(await live.readAsString(), 'interim words');
+    },
+  );
 }

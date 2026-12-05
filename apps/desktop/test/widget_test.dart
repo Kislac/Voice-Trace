@@ -162,18 +162,22 @@ void main() {
       expect(find.text('Input: 50%'), findsOneWidget);
       expect(find.text('Live waveform'), findsOneWidget);
       expect(find.text('Discard recording'), findsNothing);
-      expect(
-        find.text('Transcribe saved recording automatically (offline)'),
-        findsOneWidget,
-      );
-      expect(find.text('Using model: tiny'), findsOneWidget);
-      expect(find.text('Live transcript preview (not saved)'), findsOneWidget);
+      expect(find.text('Live transcript preview'), findsOneWidget);
       final settingsSection = find.byKey(
         const ValueKey('recording-transcription-settings'),
       );
       final previewSection = find.byKey(
         const ValueKey('live-transcript-preview'),
       );
+      expect(find.text('Using model: tiny'), findsNothing);
+      await tester.ensureVisible(settingsSection);
+      await tester.tap(find.text('Live transcript preview'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Transcribe saved recording automatically (offline)'),
+        findsOneWidget,
+      );
+      expect(find.text('Using model: tiny'), findsOneWidget);
       expect(
         tester.getTopLeft(previewSection).dy,
         greaterThan(tester.getBottomLeft(settingsSection).dy),
@@ -191,6 +195,17 @@ void main() {
           matching: find.text('Using model: tiny'),
         ),
         findsNothing,
+      );
+      await tester.tap(find.text('Live transcript preview'));
+      await tester.pumpAndSettle();
+      expect(find.text('Using model: tiny'), findsNothing);
+      preview.value = const LiveTranscriptPreview(
+        backlog: Duration(seconds: 12),
+      );
+      await tester.pump();
+      expect(
+        find.text('Audio waiting for transcription: 12 s'),
+        findsOneWidget,
       );
       preview.value = const LiveTranscriptPreview(
         text: 'Interim words',
@@ -213,11 +228,13 @@ void main() {
         ),
         findsNothing,
       );
+      expect(find.text('Audio waiting for transcription: 12 s'), findsNothing);
+      expect(find.textContaining('skipped in this preview'), findsNothing);
+      expect(find.text('Transcribing a short audio window...'), findsNothing);
       expect(
-        find.text('Audio waiting for transcription: 12 s'),
-        findsOneWidget,
+        find.text('A complete transcript is processed after recording ends.'),
+        findsNothing,
       );
-      expect(find.textContaining('skipped in this preview'), findsOneWidget);
       await tester.ensureVisible(find.byType(Slider).first);
       await tester.pumpAndSettle();
       await tester.drag(find.byType(Slider).first, const Offset(70, 0));
@@ -388,8 +405,8 @@ void main() {
           final bars = isHungarian ? 'Sávok' : 'Bars';
           final continuous = isHungarian ? 'Folytonos' : 'Continuous';
           final transcript = isHungarian
-              ? 'Élő átirat-előnézet (nincs mentve)'
-              : 'Live transcript preview (not saved)';
+              ? 'Élő átirat-előnézet'
+              : 'Live transcript preview';
           final boundary = find.byKey(const ValueKey('live-waveform'));
           expect(find.text(bars), findsOneWidget);
           expect(find.text(continuous), findsOneWidget);

@@ -130,6 +130,33 @@ Future<void> writeNewTranscriptFile(String path, String content) async {
   }
 }
 
+Future<File> writeLiveTranscriptFile(
+  Directory archiveDirectory,
+  String audioPath,
+  String text,
+) async {
+  final path = p.join(
+    archiveDirectory.path,
+    '${p.basename(audioPath)}.live-${DateTime.now().microsecondsSinceEpoch}.txt',
+  );
+  await writeNewTranscriptFile(path, text);
+  return File(path);
+}
+
+Future<File> writeFinalTranscriptFile(
+  Directory archiveDirectory,
+  String audioPath,
+  int jobId,
+  String text,
+) async {
+  final path = p.join(
+    archiveDirectory.path,
+    '${p.basename(audioPath)}.final-$jobId-${DateTime.now().microsecondsSinceEpoch}.txt',
+  );
+  await writeNewTranscriptFile(path, text);
+  return File(path);
+}
+
 /// Replaces a file only after the new contents have been written successfully.
 Future<void> replaceTranscriptFile(String path, String content) async {
   final target = File(path);

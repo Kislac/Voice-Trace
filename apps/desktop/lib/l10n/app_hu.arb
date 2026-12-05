@@ -56,7 +56,7 @@
   "autoTranscribeModel": "Használt modell: {model}",
   "@autoTranscribeModel": {"placeholders": {"model": {"type": "String"}}},
   "recordingTranscriptionSettings": "Átírás beállításai",
-  "liveTranscriptDraft": "Élő átirat-előnézet (nincs mentve)",
+  "liveTranscriptDraft": "Élő átirat-előnézet",
   "liveTranscriptDelay": "Átírásra váró hang: {seconds} mp",
   "@liveTranscriptDelay": {"placeholders": {"seconds": {"type": "int", "format": "decimalPattern"}}},
   "liveTranscriptProcessing": "Rövid hangablak átírása...",
