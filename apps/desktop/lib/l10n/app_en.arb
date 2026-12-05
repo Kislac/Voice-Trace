@@ -57,6 +57,7 @@
   "autoTranscribeRequiresModel": "Select an offline model to enable automatic transcription.",
   "autoTranscribeModel": "Using model: {model}",
   "@autoTranscribeModel": {"placeholders": {"model": {"type": "String"}}},
+  "recordingTranscriptionSettings": "Transcription settings",
   "liveTranscriptDraft": "Live transcript preview (not saved)",
   "liveTranscriptDelay": "Audio waiting for transcription: {seconds} s",
   "@liveTranscriptDelay": {"placeholders": {"seconds": {"type": "int", "format": "decimalPattern"}}},

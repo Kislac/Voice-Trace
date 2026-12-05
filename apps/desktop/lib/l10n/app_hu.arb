@@ -55,6 +55,7 @@
   "autoTranscribeRequiresModel": "Az automatikus átíráshoz válasszon offline modellt.",
   "autoTranscribeModel": "Használt modell: {model}",
   "@autoTranscribeModel": {"placeholders": {"model": {"type": "String"}}},
+  "recordingTranscriptionSettings": "Átírás beállításai",
   "liveTranscriptDraft": "Élő átirat-előnézet (nincs mentve)",
   "liveTranscriptDelay": "Átírásra váró hang: {seconds} mp",
   "@liveTranscriptDelay": {"placeholders": {"seconds": {"type": "int", "format": "decimalPattern"}}},

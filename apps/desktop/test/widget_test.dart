@@ -168,6 +168,30 @@ void main() {
       );
       expect(find.text('Using model: tiny'), findsOneWidget);
       expect(find.text('Live transcript preview (not saved)'), findsOneWidget);
+      final settingsSection = find.byKey(
+        const ValueKey('recording-transcription-settings'),
+      );
+      final previewSection = find.byKey(
+        const ValueKey('live-transcript-preview'),
+      );
+      expect(
+        tester.getTopLeft(previewSection).dy,
+        greaterThan(tester.getBottomLeft(settingsSection).dy),
+      );
+      expect(
+        find.descendant(
+          of: settingsSection,
+          matching: find.text('Using model: tiny'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: previewSection,
+          matching: find.text('Using model: tiny'),
+        ),
+        findsNothing,
+      );
       preview.value = const LiveTranscriptPreview(
         text: 'Interim words',
         processing: true,
@@ -175,7 +199,20 @@ void main() {
         backlog: Duration(seconds: 12),
       );
       await tester.pump();
-      expect(find.text('Interim words'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: previewSection,
+          matching: find.text('Interim words'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: settingsSection,
+          matching: find.text('Interim words'),
+        ),
+        findsNothing,
+      );
       expect(
         find.text('Audio waiting for transcription: 12 s'),
         findsOneWidget,

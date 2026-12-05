@@ -779,6 +779,9 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                       if (widget.offlineTranscriptionModel != null) ...[
                         const SizedBox(height: 16),
                         DecoratedBox(
+                          key: const ValueKey(
+                            'recording-transcription-settings',
+                          ),
                           decoration: BoxDecoration(
                             color: colors.surfaceContainerLow,
                             border: Border(
@@ -786,7 +789,36 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                             ),
                           ),
                           child: Padding(
-                            padding: const EdgeInsets.all(12),
+                            padding: const EdgeInsets.all(16),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  strings.recordingTranscriptionSettings,
+                                  style: Theme.of(context).textTheme.titleSmall,
+                                ),
+                                const SizedBox(height: 8),
+                                Text(strings.autoTranscribeRecording),
+                                Text(
+                                  strings.autoTranscribeModel(
+                                    widget.offlineTranscriptionModel!,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        DecoratedBox(
+                          key: const ValueKey('live-transcript-preview'),
+                          decoration: BoxDecoration(
+                            color: colors.surfaceContainerHigh,
+                            border: Border(
+                              top: BorderSide(color: colors.outlineVariant),
+                            ),
+                          ),
+                          child: Padding(
+                            padding: const EdgeInsets.all(16),
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
@@ -794,12 +826,7 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                                   strings.liveTranscriptDraft,
                                   style: Theme.of(context).textTheme.titleSmall,
                                 ),
-                                Text(strings.autoTranscribeRecording),
-                                Text(
-                                  strings.autoTranscribeModel(
-                                    widget.offlineTranscriptionModel!,
-                                  ),
-                                ),
+                                const SizedBox(height: 8),
                                 if (widget.livePreview != null)
                                   ValueListenableBuilder<LiveTranscriptPreview>(
                                     valueListenable: widget.livePreview!,
@@ -841,6 +868,7 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog> {
                                           ],
                                         ),
                                   ),
+                                const SizedBox(height: 8),
                                 Text(strings.liveTranscriptFinalNote),
                               ],
                             ),
