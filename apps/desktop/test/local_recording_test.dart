@@ -289,6 +289,65 @@ void main() {
     await session.dispose();
   });
 
+  test(
+    'VAR microphone switch closes the previous segment and keeps monitoring',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_var_switch_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final recorder = _TestAudioRecorder();
+      final session = VoiceActivatedRecording(
+        VarProfile(
+          directory: directory.path,
+          namePattern: 'VAR',
+          threshold: 0.4,
+        ),
+        recorder: recorder,
+      );
+      await session.start();
+      recorder.samples.add(Uint8List.fromList([0, 64]));
+      final firstPath = session.currentPath!;
+      await session.switchMicrophone(
+        const InputDevice(id: 'desk-input', label: 'Desk microphone'),
+      );
+      expect(session.lastSegmentPath, firstPath);
+      expect(session.currentPath, isNull);
+      expect(recorder.config?.device?.id, 'desk-input');
+      recorder.samples.add(Uint8List.fromList([0, 64]));
+      expect(session.segmentCount, 2);
+      await session.stop();
+      await session.dispose();
+      expect((await File(firstPath).readAsBytes()).sublist(44), [0, 64]);
+    },
+  );
+
+  test('failed VAR microphone switch keeps the active segment open', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_var_restore_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final recorder = _TestAudioRecorder()..failDeviceId = 'desk-input';
+    final session = VoiceActivatedRecording(
+      VarProfile(directory: directory.path, namePattern: 'VAR', threshold: 0.4),
+      recorder: recorder,
+    );
+    await session.start();
+    recorder.samples.add(Uint8List.fromList([0, 64]));
+    final path = session.currentPath!;
+    await expectLater(
+      session.switchMicrophone(
+        const InputDevice(id: 'desk-input', label: 'Desk microphone'),
+      ),
+      throwsStateError,
+    );
+    expect(session.currentPath, path);
+    recorder.samples.add(Uint8List.fromList([0, 64]));
+    await session.stop();
+    await session.dispose();
+    expect((await File(path).readAsBytes()).sublist(44), [0, 64, 0, 64]);
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
   const recorderChannel = MethodChannel('com.llfbandit.record/messages');
   setUp(() {
@@ -357,6 +416,68 @@ void main() {
   });
 
   test(
+    'normal recording switches microphone without reopening its WAV',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_switch_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final recorder = _TestAudioRecorder();
+      final recording = WavRecording(directory, recorder: recorder);
+      final file = await recording.start();
+      recorder.samples.add(Uint8List.fromList([0, 64]));
+      await recording.switchMicrophone(
+        const InputDevice(id: 'desk-input', label: 'Desk microphone'),
+      );
+      expect(recorder.config?.device?.id, 'desk-input');
+      recorder.samples.add(Uint8List.fromList([0, 32]));
+      await recording.stop();
+      await recording.dispose();
+      expect((await file.readAsBytes()).sublist(44), [0, 64, 0, 32]);
+      expect(directory.listSync().whereType<File>(), hasLength(1));
+    },
+  );
+
+  test('failed microphone switch restores the normal stream and WAV', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_restore_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final recorder = _TestAudioRecorder()..failDeviceId = 'desk-input';
+    final recording = WavRecording(directory, recorder: recorder);
+    final file = await recording.start();
+    recorder.samples.add(Uint8List.fromList([0, 64]));
+    await expectLater(
+      recording.switchMicrophone(
+        const InputDevice(id: 'desk-input', label: 'Desk microphone'),
+      ),
+      throwsStateError,
+    );
+    recorder.samples.add(Uint8List.fromList([0, 32]));
+    await recording.stop();
+    await recording.dispose();
+    expect((await file.readAsBytes()).sublist(44), [0, 64, 0, 32]);
+  });
+
+  test('normal recording stays paused across a microphone switch', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_paused_switch_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final recorder = _TestAudioRecorder();
+    final recording = WavRecording(directory, recorder: recorder);
+    await recording.start();
+    await recording.pause();
+    await recording.switchMicrophone(
+      const InputDevice(id: 'desk-input', label: 'Desk microphone'),
+    );
+    expect(recorder.pauseCount, 2);
+    await recording.resume();
+    await recording.stop();
+    await recording.dispose();
+  });
+
+  test(
     'failed discard leaves the partial WAV available for recovery',
     () async {
       final directory = await Directory.systemTemp.createTemp(
@@ -389,6 +510,23 @@ void main() {
     await expectLater(recording.start(), throwsStateError);
     expect(directory.listSync(), isEmpty);
     await recording.dispose();
+  });
+
+  test('live transcription preference is independent and old profiles retain live preview', () {
+    const profile = RecordingProfile(
+      directory: 'recordings',
+      namePattern: 'Meeting',
+      liveTranscribe: true,
+    );
+    final restored = RecordingProfile.decode(profile.encode());
+    expect(restored.liveTranscribe, isTrue);
+    expect(restored.autoTranscribe, isFalse);
+    expect(
+      RecordingProfile.decode(
+        '{"directory":"recordings","namePattern":"Meeting","autoTranscribe":true}',
+      ).liveTranscribe,
+      isTrue,
+    );
   });
 
   test('capture failure preserves the WAV and reports interruption', () async {
@@ -480,17 +618,30 @@ void main() {
     expect(WavRecording.peakLevel(Uint8List.fromList([0, 128])), 1);
   });
 
-  test('live waveform retains at most the last 60 seconds of PCM peaks', () {
+  test('live waveform retains 60 seconds of smoothed PCM levels', () {
     final waveform = LiveRecordingWaveform();
     addTearDown(waveform.dispose);
     waveform.addPcm(Uint8List.fromList([0]));
-    waveform.addPcm(Uint8List.fromList([64, ...List.filled(1598, 0)]));
-    expect(waveform.value, [0.5]);
-    for (var index = 0; index < LiveRecordingWaveform.maxColumns; index++) {
-      waveform.addPcm(Uint8List(1600));
+    waveform.addPcm(
+      Uint8List.fromList([
+        64,
+        ...List.generate(319, (_) => [0, 64]).expand((pair) => pair),
+      ]),
+    );
+    expect(waveform.value.single, closeTo(0.325, 0.001));
+    waveform.addPcm(
+      Uint8List.fromList(List.generate(640, (index) => index.isEven ? 0 : 64)),
+    );
+    expect(waveform.value.last, closeTo(0.43875, 0.001));
+    for (
+      var index = 0;
+      index < LiveRecordingWaveform.maxColumns + 10;
+      index++
+    ) {
+      waveform.addPcm(Uint8List(640));
     }
     expect(waveform.value, hasLength(LiveRecordingWaveform.maxColumns));
-    expect(waveform.value.every((peak) => peak == 0), isTrue);
+    expect(waveform.value.every((level) => level == 0), isTrue);
     waveform.reset();
     expect(waveform.value, isEmpty);
   });
@@ -502,11 +653,11 @@ void main() {
     waveform.addPcm(Uint8List(32000));
     waveform.endSegment();
     waveform.startSegment(2);
-    expect(waveform.totalColumns, 20);
+    expect(waveform.totalColumns, 50);
     expect(waveform.segments.value.first.start, 0);
-    expect(waveform.segments.value.first.end, 20);
+    expect(waveform.segments.value.first.end, 50);
     expect(waveform.segments.value.last.number, 2);
-    expect(waveform.segments.value.last.start, 20);
+    expect(waveform.segments.value.last.start, 50);
     expect(waveform.segments.value.last.end, isNull);
     waveform.reset();
     expect(waveform.segments.value, isEmpty);
@@ -684,6 +835,8 @@ class _TestAudioRecorder extends AudioRecorder {
   final samples = StreamController<Uint8List>.broadcast(sync: true);
   final stopped = StreamController<RecordStop>.broadcast(sync: true);
   RecordConfig? config;
+  String? failDeviceId;
+  int pauseCount = 0;
 
   @override
   Future<bool> hasPermission({bool request = true}) async => true;
@@ -698,12 +851,17 @@ class _TestAudioRecorder extends AudioRecorder {
 
   @override
   Future<Stream<Uint8List>> startStream(RecordConfig config) async {
+    if (failDeviceId != null && config.device?.id == failDeviceId) {
+      throw StateError('Could not start microphone.');
+    }
     this.config = config;
     return samples.stream;
   }
 
   @override
-  Future<void> pause() async {}
+  Future<void> pause() async {
+    pauseCount++;
+  }
 
   @override
   Future<void> resume() async {}

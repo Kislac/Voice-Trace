@@ -160,45 +160,30 @@ void main() {
       await tester.tap(find.text('Reopen recording'));
       await tester.pumpAndSettle();
       expect(find.text('Input: 50%'), findsOneWidget);
-      expect(find.text('Live waveform'), findsOneWidget);
+      expect(find.text('VAR'), findsOneWidget);
+      expect(find.text('Live waveform'), findsNothing);
       expect(find.text('Discard recording'), findsNothing);
-      expect(find.text('Live transcript preview'), findsOneWidget);
-      final settingsSection = find.byKey(
-        const ValueKey('recording-transcription-settings'),
+      expect(find.byTooltip('Offline transcription'), findsOneWidget);
+      expect(find.byTooltip('Transcription model: tiny'), findsOneWidget);
+      expect(find.text('Live transcript preview'), findsNothing);
+      expect(find.text('Using model: tiny'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('recording-state-icon')),
+        findsOneWidget,
       );
+      expect(find.byIcon(Icons.mic_none_outlined), findsOneWidget);
+      final waveformView = find.byKey(const ValueKey('live-waveform'));
       final previewSection = find.byKey(
         const ValueKey('live-transcript-preview'),
       );
-      expect(find.text('Using model: tiny'), findsNothing);
-      await tester.ensureVisible(settingsSection);
-      await tester.tap(find.text('Live transcript preview'));
-      await tester.pumpAndSettle();
       expect(
-        find.text('Transcribe saved recording automatically (offline)'),
-        findsOneWidget,
+        tester.getTopLeft(waveformView).dy,
+        greaterThan(tester.getBottomLeft(find.text('Input: 50%')).dy),
       );
-      expect(find.text('Using model: tiny'), findsOneWidget);
       expect(
         tester.getTopLeft(previewSection).dy,
-        greaterThan(tester.getBottomLeft(settingsSection).dy),
+        greaterThan(tester.getBottomLeft(waveformView).dy),
       );
-      expect(
-        find.descendant(
-          of: settingsSection,
-          matching: find.text('Using model: tiny'),
-        ),
-        findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: previewSection,
-          matching: find.text('Using model: tiny'),
-        ),
-        findsNothing,
-      );
-      await tester.tap(find.text('Live transcript preview'));
-      await tester.pumpAndSettle();
-      expect(find.text('Using model: tiny'), findsNothing);
       preview.value = const LiveTranscriptPreview(
         backlog: Duration(seconds: 12),
       );
@@ -220,13 +205,6 @@ void main() {
           matching: find.text('Interim words'),
         ),
         findsOneWidget,
-      );
-      expect(
-        find.descendant(
-          of: settingsSection,
-          matching: find.text('Interim words'),
-        ),
-        findsNothing,
       );
       expect(find.text('Audio waiting for transcription: 12 s'), findsNothing);
       expect(find.textContaining('skipped in this preview'), findsNothing);
@@ -250,10 +228,10 @@ void main() {
       await tester.tap(find.byTooltip('Hide recording window'));
       await tester.pumpAndSettle();
       expect(stops, 0);
-      expect(find.text('Live waveform'), findsNothing);
+      expect(find.byKey(const ValueKey('live-waveform')), findsNothing);
       await tester.tap(find.text('Reopen recording'));
       await tester.pumpAndSettle();
-      expect(find.text('Live waveform'), findsOneWidget);
+      expect(find.byKey(const ValueKey('live-waveform')), findsOneWidget);
       expect(find.text('Interim words'), findsOneWidget);
       final waveformTop = tester.getTopLeft(
         find.byKey(const ValueKey('live-waveform')),
@@ -334,12 +312,43 @@ void main() {
     await tester.tap(find.text('Open recording'));
     await tester.pumpAndSettle();
     expect(find.text('take.wav'), findsOneWidget);
-    expect(find.text('Live waveform'), findsOneWidget);
+    expect(find.text('Recording'), findsOneWidget);
+    final title = find.text('Normal recording');
+    final statusIcon = find.byKey(const ValueKey('recording-state-icon'));
+    expect(
+      tester.getTopLeft(statusIcon).dx,
+      greaterThan(tester.getTopRight(title).dx),
+    );
+    expect(
+      tester.getTopLeft(find.text('Recording')).dx,
+      greaterThan(tester.getTopRight(statusIcon).dx),
+    );
+    expect(
+      find.descendant(of: statusIcon, matching: find.byIcon(Icons.circle)),
+      findsOneWidget,
+    );
+    expect(find.byTooltip('Transcription off'), findsOneWidget);
+    expect(find.byTooltip('No transcription model selected'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-waveform')), findsOneWidget);
+    expect(find.text('Live waveform'), findsNothing);
     await tester.ensureVisible(find.text('Pause'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Pause'));
     await tester.pump();
     expect(find.text('Resume'), findsOneWidget);
+    expect(find.text('Paused'), findsOneWidget);
+    expect(
+      find.descendant(
+        of: statusIcon,
+        matching: find.byIcon(Icons.pause_circle_filled),
+      ),
+      findsOneWidget,
+    );
+    final pausedStatus = tester.widget<Text>(find.text('Paused'));
+    expect(
+      pausedStatus.style?.color,
+      RecordingStatusColors.of(tester.element(find.text('Paused'))).paused,
+    );
     await tester.tap(find.text('Discard recording'));
     await tester.pumpAndSettle();
     expect(
@@ -362,6 +371,96 @@ void main() {
     await tester.pump();
     expect(stops, 1);
     await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('live recording can switch microphones in normal and VAR modes', (
+    tester,
+  ) async {
+    for (final voiceActivated in [false, true]) {
+      final waveform = LiveRecordingWaveform();
+      final normal = WavRecording(Directory('recordings'));
+      final varRecording = VoiceActivatedRecording(
+        const VarProfile(directory: 'recordings', namePattern: 'VAR'),
+      );
+      final selected = <String?>[];
+      var fail = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => TextButton(
+                onPressed: () => showDialog<void>(
+                  context: context,
+                  builder: (context) => LiveRecordingDialog(
+                    waveform: waveform,
+                    startedAt: DateTime.now(),
+                    microphoneName: null,
+                    currentPath: () => null,
+                    recordedDuration: () => Duration.zero,
+                    isPaused: () => false,
+                    isBusy: () => false,
+                    onStop: () async => true,
+                    onPause: () async {},
+                    normalRecording: voiceActivated ? null : normal,
+                    varRecording: voiceActivated ? varRecording : null,
+                    loadInputDevices: () async => [
+                      const InputDevice(
+                        id: 'desk-input',
+                        label: 'Desk microphone',
+                      ),
+                    ],
+                    onMicrophoneChanged: (device) async {
+                      if (fail) throw StateError('Input unavailable');
+                      selected.add(device?.id);
+                    },
+                  ),
+                ),
+                child: const Text('Open recording'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Open recording'));
+      await tester.pumpAndSettle();
+      final selector = find.byType(DropdownButtonFormField<String?>);
+      await tester.ensureVisible(selector);
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Desk microphone').last);
+      await tester.pumpAndSettle();
+      expect(selected, ['desk-input']);
+      expect(
+        tester.widget<DropdownButtonFormField<String?>>(selector).initialValue,
+        'desk-input',
+      );
+      fail = true;
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('System default microphone').last);
+      await tester.pumpAndSettle();
+      expect(selected, ['desk-input']);
+      expect(
+        tester.widget<DropdownButtonFormField<String?>>(selector).initialValue,
+        'desk-input',
+      );
+      expect(find.textContaining('Input unavailable'), findsOneWidget);
+      fail = false;
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('System default microphone').last);
+      await tester.pumpAndSettle();
+      expect(selected, ['desk-input', null]);
+      await tester.pumpWidget(const SizedBox.shrink());
+      waveform.dispose();
+      normal.level.dispose();
+      varRecording.level.dispose();
+    }
   });
 
   for (final locale in const [Locale('en'), Locale('hu')]) {
@@ -426,16 +525,34 @@ void main() {
             ),
           );
           final isHungarian = locale.languageCode == 'hu';
-          final bars = isHungarian ? 'Sávok' : 'Bars';
-          final continuous = isHungarian ? 'Folytonos' : 'Continuous';
-          final transcript = isHungarian
-              ? 'Élő átirat-előnézet'
-              : 'Live transcript preview';
           final boundary = find.byKey(const ValueKey('live-waveform'));
-          expect(find.text(bars), findsOneWidget);
-          expect(find.text(continuous), findsOneWidget);
+          expect(find.byType(SegmentedButton<bool>), findsNothing);
           expect(
-            tester.getTopLeft(find.text(transcript)).dy,
+            find.byTooltip(
+              isHungarian ? 'Offline átírás' : 'Offline transcription',
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.byTooltip(
+              isHungarian
+                  ? 'Átírási modell: tiny'
+                  : 'Transcription model: tiny',
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.text(
+              isHungarian ? '60 másodperccel ezelőtt' : '60 seconds ago',
+            ),
+            findsNothing,
+          );
+          expect(
+            tester
+                .getTopLeft(
+                  find.byKey(const ValueKey('live-transcript-preview')),
+                )
+                .dy,
             greaterThan(tester.getBottomLeft(boundary).dy),
           );
 
@@ -447,7 +564,11 @@ void main() {
                 format: ImageByteFormat.rawRgba,
               ))!;
               final x =
-                  (image.width * (column + 1200 - waveform.totalColumns) / 1200)
+                  (image.width *
+                          (column +
+                              LiveRecordingWaveform.maxColumns -
+                              waveform.totalColumns) /
+                          LiveRecordingWaveform.maxColumns)
                       .round();
               final expected = color.toARGB32();
               final result = List.generate(5, (offset) => x + offset - 2).any((
@@ -464,25 +585,40 @@ void main() {
             expect(matches, isTrue);
           }
 
-          await expectMarker(20, colors.tertiary);
-          await expectMarker(40, colors.error);
+          await expectMarker(50, colors.tertiary);
+          await expectMarker(100, colors.error);
+          final render = tester.renderObject<RenderRepaintBoundary>(boundary);
+          final axisTickVisible = await tester.runAsync(() async {
+            final image = await render.toImage();
+            final bytes = (await image.toByteData(
+              format: ImageByteFormat.rawRgba,
+            ))!;
+            final tickX =
+                (image.width *
+                        (LiveRecordingWaveform.maxColumns -
+                            waveform.totalColumns) /
+                        LiveRecordingWaveform.maxColumns)
+                    .round();
+            final outline = colors.outline.toARGB32();
+            final visible = List.generate(5, (offset) => tickX + offset - 2)
+                .any((pixel) {
+                  final index = (110 * image.width + pixel) * 4;
+                  return (bytes.getUint8(index) - ((outline >> 16) & 0xff))
+                              .abs() +
+                          (bytes.getUint8(index + 1) - ((outline >> 8) & 0xff))
+                              .abs() +
+                          (bytes.getUint8(index + 2) - (outline & 0xff)).abs() <
+                      90;
+                });
+            image.dispose();
+            return visible;
+          });
+          expect(axisTickVisible, isTrue);
           waveform.addPcm(Uint8List(800 * 2));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 25));
-          await expectMarker(20, colors.tertiary);
-          await expectMarker(40, colors.error);
-          await tester.tap(find.text(continuous));
-          await tester.pump();
-          expect(
-            tester
-                .widget<SegmentedButton<bool>>(
-                  find.byType(SegmentedButton<bool>),
-                )
-                .selected,
-            {true},
-          );
-          await expectMarker(20, colors.tertiary);
-          await expectMarker(40, colors.error);
+          await expectMarker(50, colors.tertiary);
+          await expectMarker(100, colors.error);
         },
       );
     }
@@ -703,10 +839,18 @@ void main() {
             CheckboxListTile,
             strings.autoTranscribeRecording,
           );
+          final liveCheckbox = find.widgetWithText(
+            CheckboxListTile,
+            strings.liveTranscribeRecording,
+          );
           await tester.ensureVisible(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
           expect(tester.widget<CheckboxListTile>(checkbox).onChanged, isNull);
+          expect(
+            tester.widget<CheckboxListTile>(liveCheckbox).onChanged,
+            isNull,
+          );
           expect(
             find.text(strings.autoTranscribeRequiresModel),
             findsOneWidget,
@@ -720,6 +864,7 @@ void main() {
           await tester.ensureVisible(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
+          expect(tester.widget<CheckboxListTile>(liveCheckbox).value, isFalse);
           expect(
             find.text(strings.autoTranscribeModel('tiny')),
             findsOneWidget,
@@ -733,6 +878,12 @@ void main() {
             find.text(strings.autoTranscribeModel('base')),
             findsOneWidget,
           );
+          await tester.ensureVisible(liveCheckbox);
+          await tester.pumpAndSettle();
+          await tester.tap(liveCheckbox);
+          await tester.pumpAndSettle();
+          expect(tester.widget<CheckboxListTile>(liveCheckbox).value, isTrue);
+          expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
           await tester.tap(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
@@ -741,6 +892,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(result?.autoTranscribe, isTrue);
+          expect(result?.liveTranscribe, isTrue);
           expect(result?.offlineModelId, 'base');
         }
       }

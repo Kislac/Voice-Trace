@@ -40,6 +40,7 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
   );
   late String? _microphoneId = widget.initialProfile.microphoneId;
   late bool _autoTranscribe = widget.initialProfile.autoTranscribe;
+  late bool _liveTranscribe = widget.initialProfile.liveTranscribe;
   late final List<String> _offlineModels =
       widget.offlineModels ??
       [if (widget.offlineModelName != null) widget.offlineModelName!];
@@ -433,6 +434,15 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                     : (value) =>
                           setState(() => _autoTranscribe = value ?? false),
               ),
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                title: Text(strings.liveTranscribeRecording),
+                value: _liveTranscribe && _offlineModelId != null,
+                onChanged: _offlineModelId == null
+                    ? null
+                    : (value) =>
+                          setState(() => _liveTranscribe = value ?? false),
+              ),
             ],
           ),
         ),
@@ -466,6 +476,8 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                           microphoneName: selectedDevice?.label,
                           autoTranscribe:
                               _autoTranscribe && _offlineModelId != null,
+                          liveTranscribe:
+                              _liveTranscribe && _offlineModelId != null,
                           offlineModelId: _offlineModelId,
                           threshold: _threshold,
                           prebufferMilliseconds: _prebufferMilliseconds,
@@ -478,6 +490,8 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                           microphoneName: selectedDevice?.label,
                           autoTranscribe:
                               _autoTranscribe && _offlineModelId != null,
+                          liveTranscribe:
+                              _liveTranscribe && _offlineModelId != null,
                           offlineModelId: _offlineModelId,
                         );
                   Navigator.pop(context, profile);
@@ -507,12 +521,44 @@ class VarMonitoringDialog extends StatefulWidget {
   State<VarMonitoringDialog> createState() => _VarMonitoringDialogState();
 }
 
+class RecordingStatusColors extends ThemeExtension<RecordingStatusColors> {
+  const RecordingStatusColors({required this.paused});
+
+  final Color paused;
+
+  static RecordingStatusColors forBrightness(Brightness brightness) =>
+      RecordingStatusColors(
+        paused: brightness == Brightness.light
+            ? const Color(0xFF805900)
+            : const Color(0xFFFFCC70),
+      );
+
+  static RecordingStatusColors of(BuildContext context) =>
+      Theme.of(context).extension<RecordingStatusColors>() ??
+      forBrightness(Theme.of(context).brightness);
+
+  @override
+  RecordingStatusColors copyWith({Color? paused}) =>
+      RecordingStatusColors(paused: paused ?? this.paused);
+
+  @override
+  RecordingStatusColors lerp(
+    ThemeExtension<RecordingStatusColors>? other,
+    double t,
+  ) => other is RecordingStatusColors
+      ? RecordingStatusColors(paused: Color.lerp(paused, other.paused, t)!)
+      : this;
+}
+
 class LiveRecordingDialog extends StatefulWidget {
   const LiveRecordingDialog({
     super.key,
     required this.waveform,
     required this.startedAt,
     required this.microphoneName,
+    this.microphoneId,
+    this.loadInputDevices,
+    this.onMicrophoneChanged,
     required this.currentPath,
     required this.recordedDuration,
     required this.isPaused,
@@ -523,6 +569,8 @@ class LiveRecordingDialog extends StatefulWidget {
     this.normalRecording,
     this.varRecording,
     this.offlineTranscriptionModel,
+    this.liveTranscriptionModel,
+    this.liveTranscriptionEnabled,
     this.livePreview,
     this.threshold = 0.15,
     this.silenceSeconds = 3,
@@ -534,6 +582,9 @@ class LiveRecordingDialog extends StatefulWidget {
   final LiveRecordingWaveform waveform;
   final DateTime startedAt;
   final String? microphoneName;
+  final String? microphoneId;
+  final Future<List<InputDevice>> Function()? loadInputDevices;
+  final Future<void> Function(InputDevice?)? onMicrophoneChanged;
   final String? Function() currentPath;
   final Duration Function() recordedDuration;
   final bool Function() isPaused;
@@ -544,6 +595,8 @@ class LiveRecordingDialog extends StatefulWidget {
   final WavRecording? normalRecording;
   final VoiceActivatedRecording? varRecording;
   final String? offlineTranscriptionModel;
+  final String? liveTranscriptionModel;
+  final bool? liveTranscriptionEnabled;
   final ValueListenable<LiveTranscriptPreview>? livePreview;
   final double threshold;
   final int silenceSeconds;
@@ -561,15 +614,20 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
   final ScrollController _transcriptScroll = ScrollController();
   late final AnimationController _waveformMotion = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 50),
+    duration: const Duration(milliseconds: 20),
   );
   String _lastTranscriptText = '';
   int _lastWaveformColumn = 0;
   int _waveformStep = 0;
   late double _threshold = widget.threshold;
   late int _silenceSeconds = widget.silenceSeconds;
-  bool _continuousWaveform = false;
   bool _busy = false;
+  late String? _microphoneId = widget.microphoneId;
+  late String? _microphoneName = widget.microphoneName;
+  List<InputDevice> _devices = [];
+  bool _loadingDevices = false;
+  Object? _deviceError;
+  Object? _switchError;
 
   @override
   void initState() {
@@ -580,6 +638,7 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
     _lastWaveformColumn = widget.waveform.totalColumns;
     widget.waveform.addListener(_animateWaveform);
     widget.livePreview?.addListener(_followTranscript);
+    if (widget.onMicrophoneChanged != null) _loadDevices();
   }
 
   @override
@@ -602,7 +661,10 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
     final column = widget.waveform.totalColumns;
     _waveformStep = (column - _lastWaveformColumn).clamp(0, 4);
     _lastWaveformColumn = column;
-    if (_waveformStep > 0) _waveformMotion.forward(from: 0);
+    if (_waveformStep > 0) {
+      _waveformMotion.duration = Duration(milliseconds: 20 * _waveformStep);
+      _waveformMotion.forward(from: 0);
+    }
   }
 
   void _followTranscript() {
@@ -618,6 +680,57 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
         );
       }
     });
+  }
+
+  Future<void> _loadDevices() async {
+    setState(() {
+      _loadingDevices = true;
+      _deviceError = null;
+      _switchError = null;
+    });
+    try {
+      final devices =
+          await (widget.loadInputDevices?.call() ?? _enumerateDevices());
+      if (mounted) setState(() => _devices = devices);
+    } catch (error) {
+      if (mounted) setState(() => _deviceError = error);
+    } finally {
+      if (mounted) setState(() => _loadingDevices = false);
+    }
+  }
+
+  Future<List<InputDevice>> _enumerateDevices() async {
+    final recorder = AudioRecorder();
+    try {
+      return await recorder.listInputDevices();
+    } finally {
+      await recorder.dispose();
+    }
+  }
+
+  Future<void> _switchMicrophone(String? id) async {
+    if (_busy || widget.isBusy() || id == _microphoneId) return;
+    final selected = _devices.where((device) => device.id == id);
+    if (id != null && selected.isEmpty) return;
+    setState(() {
+      _busy = true;
+      _switchError = null;
+    });
+    try {
+      await widget.onMicrophoneChanged!(
+        selected.isEmpty ? null : selected.first,
+      );
+      if (mounted) {
+        setState(() {
+          _microphoneId = id;
+          _microphoneName = selected.isEmpty ? null : selected.first.label;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _switchError = error);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
   }
 
   @override
@@ -647,16 +760,24 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
     final colors = Theme.of(context).colorScheme;
+    final liveEnabled =
+        widget.liveTranscriptionEnabled ??
+        widget.offlineTranscriptionModel != null;
     final active = widget.varRecording;
     final level = widget.normalRecording?.level ?? active!.level;
     final path = widget.currentPath();
-    final recording = active != null && active.currentPath == null
+    final isMonitoring = active != null && active.currentPath == null;
+    final isPaused = active == null && widget.isPaused();
+    final status = isMonitoring
         ? strings.varMonitoring
-        : active != null
-        ? strings.varSegmentRecording
-        : widget.isPaused()
+        : isPaused
         ? strings.recordingPaused
-        : strings.normalRecording;
+        : strings.recordingStatus;
+    final statusColor = isMonitoring
+        ? colors.onSurfaceVariant
+        : isPaused
+        ? RecordingStatusColors.of(context).paused
+        : colors.error;
     return Dialog(
       child: ConstrainedBox(
         constraints: BoxConstraints(
@@ -671,14 +792,63 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
             children: [
               Row(
                 children: [
-                  Expanded(
+                  Flexible(
                     child: Text(
                       active == null
                           ? strings.normalRecording
-                          : strings.varRecording,
+                          : strings.varRecordingShort,
                       style: Theme.of(context).textTheme.titleLarge,
-                      maxLines: 2,
+                      maxLines: 1,
                       overflow: TextOverflow.ellipsis,
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  _LiveRecordingStateIcon(
+                    recording: !isPaused && !isMonitoring,
+                    paused: isPaused,
+                    color: statusColor,
+                  ),
+                  const SizedBox(width: 6),
+                  Text(
+                    status,
+                    style: Theme.of(context).textTheme.labelLarge
+                        ?.copyWith(color: statusColor),
+                  ),
+                  const Spacer(),
+                  Tooltip(
+                    message: widget.offlineTranscriptionModel != null
+                        ? strings.transcriptionModeOffline
+                        : liveEnabled
+                        ? strings.liveTranscribeRecording
+                        : strings.transcriptionModeOff,
+                    child: SizedBox.square(
+                      dimension: 36,
+                      child: Icon(
+                        widget.offlineTranscriptionModel != null
+                            ? Icons.offline_bolt_outlined
+                            : liveEnabled
+                            ? Icons.subtitles_outlined
+                            : Icons.subtitles_off_outlined,
+                        color: colors.onSurfaceVariant,
+                      ),
+                    ),
+                  ),
+                  Tooltip(
+                    message:
+                        (widget.offlineTranscriptionModel ??
+                                widget.liveTranscriptionModel) ==
+                            null
+                        ? strings.recordingModelNone
+                        : strings.recordingModelName(
+                            (widget.offlineTranscriptionModel ??
+                                widget.liveTranscriptionModel)!,
+                          ),
+                    child: SizedBox.square(
+                      dimension: 36,
+                      child: Icon(
+                        Icons.memory_outlined,
+                        color: colors.onSurfaceVariant,
+                      ),
                     ),
                   ),
                   IconButton(
@@ -700,23 +870,6 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          if (active != null) ...[
-                            RecordingStatusIndicator(
-                              recording: active.currentPath != null,
-                            ),
-                            const SizedBox(width: 8),
-                          ],
-                          Flexible(
-                            child: Text(
-                              recording,
-                              style: Theme.of(context).textTheme.titleMedium,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 6),
                       Text(
                         path == null
                             ? active?.lastSegmentPath == null
@@ -730,7 +883,172 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                       ),
-                      Text(widget.microphoneName ?? strings.defaultMicrophone),
+                      if (widget.onMicrophoneChanged == null)
+                        Text(widget.microphoneName ?? strings.defaultMicrophone)
+                      else
+                        Row(
+                          children: [
+                            Expanded(
+                              child: DropdownButtonFormField<String?>(
+                                key: ValueKey(_microphoneId),
+                                initialValue: _microphoneId,
+                                isExpanded: true,
+                                decoration: InputDecoration(
+                                  labelText: strings.microphoneInput,
+                                ),
+                                items: [
+                                  DropdownMenuItem<String?>(
+                                    value: null,
+                                    child: Text(strings.defaultMicrophone),
+                                  ),
+                                  for (final device in _devices)
+                                    DropdownMenuItem<String?>(
+                                      value: device.id,
+                                      child: Text(
+                                        device.label,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                    ),
+                                  if (_microphoneId != null &&
+                                      !_devices.any(
+                                        (device) => device.id == _microphoneId,
+                                      ))
+                                    DropdownMenuItem<String?>(
+                                      value: _microphoneId,
+                                      enabled: false,
+                                      child: Text(
+                                        _microphoneName ?? _microphoneId!,
+                                      ),
+                                    ),
+                                ],
+                                onChanged:
+                                    _loadingDevices ||
+                                        _deviceError != null ||
+                                        _busy ||
+                                        widget.isBusy()
+                                    ? null
+                                    : _switchMicrophone,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: strings.refreshMicrophones,
+                              onPressed: _loadingDevices || _busy
+                                  ? null
+                                  : _loadDevices,
+                              icon: const Icon(Icons.refresh),
+                            ),
+                          ],
+                        ),
+                      if (_loadingDevices) const LinearProgressIndicator(),
+                      if (_deviceError != null)
+                        Text(
+                          strings.microphoneLoadFailed('$_deviceError'),
+                          style: TextStyle(color: colors.error),
+                        ),
+                      if (_switchError != null)
+                        Text(
+                          strings.recordingFailed('$_switchError'),
+                          style: TextStyle(color: colors.error),
+                        ),
+                      const SizedBox(height: 8),
+                      ValueListenableBuilder<double>(
+                        valueListenable: level,
+                        builder: (context, value, child) => Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            Text(
+                              strings.inputLevelPercent((value * 100).round()),
+                            ),
+                            Semantics(
+                              label: strings.inputLevel,
+                              value: strings.inputLevelPercent(
+                                (value * 100).round(),
+                              ),
+                              child: LinearProgressIndicator(value: value),
+                            ),
+                          ],
+                        ),
+                      ),
+                      AnimatedBuilder(
+                        animation: Listenable.merge([
+                          widget.waveform,
+                          widget.waveform.segments,
+                          _waveformMotion,
+                        ]),
+                        builder: (context, child) => RepaintBoundary(
+                          key: const ValueKey('live-waveform'),
+                          child: SizedBox(
+                            height: 128,
+                            child: CustomPaint(
+                              size: const Size(double.infinity, 128),
+                              painter: _LiveWaveformPainter(
+                                widget.waveform.value,
+                                widget.waveform.segments.value,
+                                widget.waveform.totalColumns,
+                                colors,
+                                scrollShift:
+                                    _waveformStep * (1 - _waveformMotion.value),
+                                segmentLabel: strings.waveformSegment,
+                                textDirection: Directionality.of(context),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      DecoratedBox(
+                        key: const ValueKey('live-transcript-preview'),
+                        decoration: BoxDecoration(
+                          color: colors.surfaceContainerHigh,
+                          border: Border(
+                            top: BorderSide(color: colors.outlineVariant),
+                          ),
+                        ),
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxHeight: 180),
+                          child: SingleChildScrollView(
+                            key: const ValueKey('live-transcript-scroll'),
+                            controller: _transcriptScroll,
+                            padding: const EdgeInsets.all(16),
+                            child: !liveEnabled
+                                ? Text(strings.transcriptionModeOff)
+                                : widget.livePreview == null
+                                ? Text(strings.liveTranscriptWaiting)
+                                : ValueListenableBuilder<LiveTranscriptPreview>(
+                                    valueListenable: widget.livePreview!,
+                                    builder: (context, preview, child) =>
+                                        Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.start,
+                                          children: [
+                                            if (preview.text.isNotEmpty)
+                                              SelectableText(preview.text)
+                                            else if (preview.error != null)
+                                              Text(
+                                                strings.liveTranscriptError(
+                                                  '${preview.error}',
+                                                ),
+                                                style: TextStyle(
+                                                  color: colors.error,
+                                                ),
+                                              )
+                                            else if (preview.backlog >
+                                                Duration.zero)
+                                              Text(
+                                                strings.liveTranscriptDelay(
+                                                  preview.backlog.inSeconds,
+                                                ),
+                                              )
+                                            else
+                                              Text(
+                                                strings.liveTranscriptWaiting,
+                                              ),
+                                          ],
+                                        ),
+                                  ),
+                          ),
+                        ),
+                      ),
                       const SizedBox(height: 12),
                       Wrap(
                         spacing: 24,
@@ -751,74 +1069,8 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
                             Text(strings.varSegmentsCount(active.segmentCount)),
                         ],
                       ),
-                      const SizedBox(height: 20),
-                      Wrap(
-                        alignment: WrapAlignment.spaceBetween,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        spacing: 12,
-                        runSpacing: 8,
-                        children: [
-                          Text(
-                            strings.liveWaveform,
-                            style: Theme.of(context).textTheme.titleSmall,
-                          ),
-                          SegmentedButton<bool>(
-                            showSelectedIcon: false,
-                            segments: [
-                              ButtonSegment(
-                                value: false,
-                                icon: const Icon(Icons.bar_chart),
-                                label: Text(strings.waveformBars),
-                              ),
-                              ButtonSegment(
-                                value: true,
-                                icon: const Icon(Icons.show_chart),
-                                label: Text(strings.waveformContinuous),
-                              ),
-                            ],
-                            selected: {_continuousWaveform},
-                            onSelectionChanged: (selected) => setState(
-                              () => _continuousWaveform = selected.first,
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 8),
-                      AnimatedBuilder(
-                        animation: Listenable.merge([
-                          widget.waveform,
-                          widget.waveform.segments,
-                          _waveformMotion,
-                        ]),
-                        builder: (context, child) => RepaintBoundary(
-                          key: const ValueKey('live-waveform'),
-                          child: SizedBox(
-                            height: 128,
-                            child: CustomPaint(
-                              size: const Size(double.infinity, 128),
-                              painter: _LiveWaveformPainter(
-                                widget.waveform.value,
-                                widget.waveform.segments.value,
-                                widget.waveform.totalColumns,
-                                colors,
-                                continuous: _continuousWaveform,
-                                scrollShift:
-                                    _waveformStep * (1 - _waveformMotion.value),
-                                segmentLabel: strings.waveformSegment,
-                                textDirection: Directionality.of(context),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                      Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                        children: [
-                          Text(strings.waveformLastMinute),
-                          Text(strings.waveformNow),
-                        ],
-                      ),
-                      if (active != null)
+                      if (active != null) ...[
+                        const SizedBox(height: 12),
                         Wrap(
                           spacing: 16,
                           crossAxisAlignment: WrapCrossAlignment.center,
@@ -833,115 +1085,13 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
                             ),
                           ],
                         ),
-                      if (widget.offlineTranscriptionModel != null) ...[
-                        const SizedBox(height: 16),
-                        ExpansionTile(
-                          key: const ValueKey(
-                            'recording-transcription-settings',
-                          ),
-                          title: Text(strings.liveTranscriptDraft),
-                          initiallyExpanded: false,
-                          backgroundColor: colors.surfaceContainerLow,
-                          collapsedBackgroundColor: colors.surfaceContainerLow,
-                          children: [
-                            Padding(
-                              padding: const EdgeInsets.all(16),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    strings.recordingTranscriptionSettings,
-                                    style: Theme.of(context)
-                                        .textTheme
-                                        .titleSmall,
-                                  ),
-                                  const SizedBox(height: 8),
-                                  Text(strings.autoTranscribeRecording),
-                                  Text(
-                                    strings.autoTranscribeModel(
-                                      widget.offlineTranscriptionModel!,
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        DecoratedBox(
-                          key: const ValueKey('live-transcript-preview'),
-                          decoration: BoxDecoration(
-                            color: colors.surfaceContainerHigh,
-                            border: Border(
-                              top: BorderSide(color: colors.outlineVariant),
-                            ),
-                          ),
-                          child: ConstrainedBox(
-                            constraints: const BoxConstraints(maxHeight: 180),
-                            child: SingleChildScrollView(
-                              key: const ValueKey('live-transcript-scroll'),
-                              controller: _transcriptScroll,
-                              padding: const EdgeInsets.all(16),
-                              child: widget.livePreview == null
-                                  ? const SizedBox.shrink()
-                                  : ValueListenableBuilder<
-                                      LiveTranscriptPreview
-                                    >(
-                                      valueListenable: widget.livePreview!,
-                                      builder: (context, preview, child) =>
-                                          Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              if (preview.text.isNotEmpty)
-                                                SelectableText(preview.text)
-                                              else if (preview.error != null)
-                                                Text(
-                                                  strings.liveTranscriptError(
-                                                    '${preview.error}',
-                                                  ),
-                                                  style: TextStyle(
-                                                    color: colors.error,
-                                                  ),
-                                                )
-                                              else if (preview.backlog >
-                                                  Duration.zero)
-                                                Text(
-                                                  strings.liveTranscriptDelay(
-                                                    preview.backlog.inSeconds,
-                                                  ),
-                                                )
-                                              else
-                                                Text(
-                                                  strings.liveTranscriptWaiting,
-                                                ),
-                                            ],
-                                          ),
-                                    ),
-                            ),
-                          ),
-                        ),
-                      ],
-                      const SizedBox(height: 20),
-                      if (active == null) ...[
-                        Text(strings.inputLevel),
-                        ValueListenableBuilder<double>(
-                          valueListenable: level,
-                          builder: (context, value, child) => Semantics(
-                            label: strings.inputLevel,
-                            value: strings.inputLevelPercent(
-                              (value * 100).round(),
-                            ),
-                            child: LinearProgressIndicator(value: value),
-                          ),
-                        ),
-                      ] else ...[
                         ValueListenableBuilder<double>(
                           valueListenable: level,
                           builder: (context, value, child) =>
                               _VarThresholdControl(
                                 level: value,
                                 threshold: _threshold,
+                                showLevelLabel: false,
                                 onChanged: (newValue) {
                                   widget.onThresholdChanged?.call(newValue);
                                   setState(() => _threshold = newValue);
@@ -1041,6 +1191,90 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
   }
 }
 
+class _LiveRecordingStateIcon extends StatefulWidget {
+  const _LiveRecordingStateIcon({
+    required this.recording,
+    required this.paused,
+    required this.color,
+  });
+
+  final bool recording;
+  final bool paused;
+  final Color color;
+
+  @override
+  State<_LiveRecordingStateIcon> createState() =>
+      _LiveRecordingStateIconState();
+}
+
+class _LiveRecordingStateIconState extends State<_LiveRecordingStateIcon>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 850),
+  );
+  late final Timer _pulseTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.recording) _pulse.forward();
+    _pulseTimer = Timer.periodic(const Duration(milliseconds: 1300), (_) {
+      if (widget.recording) _pulse.forward(from: 0);
+    });
+  }
+
+  @override
+  void didUpdateWidget(_LiveRecordingStateIcon oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.recording == oldWidget.recording) return;
+    if (widget.recording) {
+      _pulse.forward(from: 0);
+    } else {
+      _pulse.stop();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulseTimer.cancel();
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SizedBox.square(
+    key: const ValueKey('recording-state-icon'),
+    dimension: 28,
+    child: widget.recording
+        ? AnimatedBuilder(
+            animation: _pulse,
+            builder: (context, child) => Stack(
+              alignment: Alignment.center,
+              children: [
+                Container(
+                  width: 14 + 14 * _pulse.value,
+                  height: 14 + 14 * _pulse.value,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: widget.color.withValues(alpha: 1 - _pulse.value),
+                      width: 2,
+                    ),
+                  ),
+                ),
+                Icon(Icons.circle, size: 12, color: widget.color),
+              ],
+            ),
+          )
+        : Icon(
+            widget.paused ? Icons.pause_circle_filled : Icons.mic_none_outlined,
+            size: 22,
+            color: widget.color,
+          ),
+  );
+}
+
 class RecordingStatusIndicator extends StatefulWidget {
   const RecordingStatusIndicator({super.key, required this.recording});
 
@@ -1120,7 +1354,6 @@ class _LiveWaveformPainter extends CustomPainter {
     this.segments,
     this.totalColumns,
     this.colors, {
-    required this.continuous,
     required this.scrollShift,
     required this.segmentLabel,
     required this.textDirection,
@@ -1130,7 +1363,6 @@ class _LiveWaveformPainter extends CustomPainter {
   final List<LiveWaveformSegment> segments;
   final int totalColumns;
   final ColorScheme colors;
-  final bool continuous;
   final double scrollShift;
   final String Function(int) segmentLabel;
   final TextDirection textDirection;
@@ -1139,47 +1371,38 @@ class _LiveWaveformPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    final columns = math.max(1, (size.width / 2).floor());
     final paint = Paint()
       ..color = colors.primary
-      ..strokeWidth = 1.5;
+      ..strokeWidth = 1;
+    const axisHeight = 20.0;
     const labelHeight = 24.0;
-    final center = (size.height + labelHeight) / 2;
-    final extent = (size.height - labelHeight) / 2;
+    final center = (size.height - axisHeight + labelHeight) / 2;
+    final extent = (size.height - axisHeight - labelHeight) / 2;
     canvas.drawLine(
       Offset(0, center),
       Offset(size.width, center),
       Paint()..color = colors.outlineVariant,
     );
-    final start = LiveRecordingWaveform.maxColumns - peaks.length;
-    final heights = List<double>.filled(columns, 0);
-    for (var index = 0; index < columns; index++) {
-      final from = (index * LiveRecordingWaveform.maxColumns / columns).floor();
-      final to = math.min(
-        LiveRecordingWaveform.maxColumns,
-        ((index + 1) * LiveRecordingWaveform.maxColumns / columns).ceil(),
-      );
-      var peak = 0.0;
-      for (var sample = math.max(from, start); sample < to; sample++) {
-        peak = math.max(peak, peaks[sample - start]);
-      }
-      heights[index] = peak * extent;
-    }
     final shift = scrollShift * size.width / LiveRecordingWaveform.maxColumns;
-    if (continuous) {
+    final firstColumn = totalColumns - LiveRecordingWaveform.maxColumns;
+    double columnX(double column) =>
+        (column - firstColumn) * size.width / LiveRecordingWaveform.maxColumns +
+        shift;
+    if (peaks.isNotEmpty) {
       final shape = Path();
-      for (var index = 0; index < columns; index++) {
-        final x = (index + 0.5) * size.width / columns + shift;
+      final firstPeak = totalColumns - peaks.length + 1;
+      for (var index = 0; index < peaks.length; index++) {
+        final x = columnX((firstPeak + index).toDouble());
         if (index == 0) {
-          shape.moveTo(x, center - heights[index]);
+          shape.moveTo(x, center - peaks[index] * extent);
         } else {
-          shape.lineTo(x, center - heights[index]);
+          shape.lineTo(x, center - peaks[index] * extent);
         }
       }
-      for (var index = columns - 1; index >= 0; index--) {
+      for (var index = peaks.length - 1; index >= 0; index--) {
         shape.lineTo(
-          (index + 0.5) * size.width / columns + shift,
-          center + heights[index],
+          columnX((firstPeak + index).toDouble()),
+          center + peaks[index] * extent,
         );
       }
       shape.close();
@@ -1188,24 +1411,41 @@ class _LiveWaveformPainter extends CustomPainter {
         Paint()..color = colors.primary.withValues(alpha: 0.28),
       );
       canvas.drawPath(shape, paint..style = PaintingStyle.stroke);
-    } else {
-      for (var index = 0; index < columns; index++) {
-        if (heights[index] == 0) continue;
-        final x = (index + 0.5) * size.width / columns + shift;
-        canvas.drawLine(
-          Offset(x, center - math.max(1, heights[index])),
-          Offset(x, center + math.max(1, heights[index])),
-          paint,
-        );
-      }
     }
-    final firstColumn = totalColumns - LiveRecordingWaveform.maxColumns;
-    double markerX(double column) =>
-        (column - firstColumn) * size.width / LiveRecordingWaveform.maxColumns +
-        shift;
+    const columnsPerSecond = 50;
+    const tickInterval = 5 * columnsPerSecond;
+    final firstTick = (math.max(0, firstColumn) / tickInterval).ceil();
+    for (
+      var tick = firstTick * tickInterval;
+      tick <= totalColumns;
+      tick += tickInterval
+    ) {
+      final x = columnX(tick.toDouble());
+      if (x < 0 || x > size.width) continue;
+      canvas.drawLine(
+        Offset(x, size.height - axisHeight),
+        Offset(x, size.height - axisHeight + 4),
+        Paint()..color = colors.outline,
+      );
+      final seconds = tick ~/ columnsPerSecond;
+      final label = TextPainter(
+        text: TextSpan(
+          text: '${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
+          style: TextStyle(color: colors.onSurfaceVariant, fontSize: 10),
+        ),
+        textDirection: textDirection,
+      )..layout();
+      label.paint(
+        canvas,
+        Offset(
+          (x - label.width / 2).clamp(0, size.width - label.width),
+          size.height - 14,
+        ),
+      );
+    }
     for (final segment in segments) {
-      final startX = markerX(segment.start);
-      final endX = segment.end == null ? size.width : markerX(segment.end!);
+      final startX = columnX(segment.start);
+      final endX = segment.end == null ? size.width : columnX(segment.end!);
       if (endX < 0 || startX > size.width) continue;
       for (final (position, color) in [
         (startX, colors.tertiary),
@@ -1249,7 +1489,6 @@ class _LiveWaveformPainter extends CustomPainter {
       oldDelegate.segments != segments ||
       oldDelegate.totalColumns != totalColumns ||
       oldDelegate.colors != colors ||
-      oldDelegate.continuous != continuous ||
       oldDelegate.scrollShift != scrollShift ||
       oldDelegate.segmentLabel != segmentLabel ||
       oldDelegate.textDirection != textDirection;
@@ -1261,12 +1500,14 @@ class _VarThresholdControl extends StatelessWidget {
     required this.threshold,
     required this.onChanged,
     this.onChangeEnd,
+    this.showLevelLabel = true,
   });
 
   final double level;
   final double threshold;
   final ValueChanged<double> onChanged;
   final ValueChanged<double>? onChangeEnd;
+  final bool showLevelLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -1276,7 +1517,8 @@ class _VarThresholdControl extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         Text(strings.varThreshold((threshold * 100).round())),
-        Text(strings.inputLevelPercent((level * 100).round())),
+        if (showLevelLabel)
+          Text(strings.inputLevelPercent((level * 100).round())),
         Stack(
           alignment: Alignment.center,
           children: [

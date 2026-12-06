@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:collection';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
 import 'package:intl/intl.dart';
@@ -20,6 +21,7 @@ class RecordingProfile {
     this.microphoneId,
     this.microphoneName,
     this.autoTranscribe = false,
+    this.liveTranscribe = false,
     this.offlineModelId,
   });
 
@@ -30,6 +32,7 @@ class RecordingProfile {
   final String? microphoneId;
   final String? microphoneName;
   final bool autoTranscribe;
+  final bool liveTranscribe;
   final String? offlineModelId;
 
   Map<String, Object?> toJson() => {
@@ -38,6 +41,7 @@ class RecordingProfile {
     if (microphoneId != null) 'microphoneId': microphoneId,
     if (microphoneName != null) 'microphoneName': microphoneName,
     'autoTranscribe': autoTranscribe,
+    'liveTranscribe': liveTranscribe,
     if (offlineModelId != null) 'offlineModelId': offlineModelId,
   };
 
@@ -54,6 +58,7 @@ class RecordingProfile {
                 (data['microphoneId'] as String).isEmpty)) ||
         (data['microphoneName'] != null && data['microphoneName'] is! String) ||
         (data['autoTranscribe'] != null && data['autoTranscribe'] is! bool) ||
+        (data['liveTranscribe'] != null && data['liveTranscribe'] is! bool) ||
         (data['offlineModelId'] != null &&
             (data['offlineModelId'] is! String ||
                 (data['offlineModelId'] as String).isEmpty))) {
@@ -65,6 +70,9 @@ class RecordingProfile {
       microphoneId: data['microphoneId'] as String?,
       microphoneName: data['microphoneName'] as String?,
       autoTranscribe: data['autoTranscribe'] as bool? ?? false,
+      liveTranscribe:
+          data['liveTranscribe'] as bool? ??
+          (data['autoTranscribe'] as bool? ?? false),
       offlineModelId: data['offlineModelId'] as String?,
     );
     profile.fileName(DateTime.now(), 1);
@@ -100,6 +108,7 @@ class VarProfile extends RecordingProfile {
     super.microphoneId,
     super.microphoneName,
     super.autoTranscribe,
+    super.liveTranscribe,
     super.offlineModelId,
     this.threshold = 0.15,
     this.prebufferMilliseconds = 1000,
@@ -133,6 +142,7 @@ class VarProfile extends RecordingProfile {
       microphoneId: base.microphoneId,
       microphoneName: base.microphoneName,
       autoTranscribe: base.autoTranscribe,
+      liveTranscribe: base.liveTranscribe,
       offlineModelId: base.offlineModelId,
       threshold: (data['threshold'] as num).toDouble(),
       prebufferMilliseconds: data['prebufferMilliseconds'] is int
@@ -343,6 +353,8 @@ class WavRecording {
   Object? _streamError;
   RecordStop? unexpectedStop;
   bool _stopping = false;
+  bool _paused = false;
+  InputDevice? _selectedDevice;
   DateTime? _lastLevelUpdate;
 
   void _reportStreamFailure(Object error, {RecordStop? stop}) {
@@ -392,39 +404,8 @@ class WavRecording {
           stop: event,
         );
       });
-      final stream = await _recorder.startStream(
-        RecordConfig(
-          encoder: AudioEncoder.pcm16bits,
-          sampleRate: sampleRate,
-          numChannels: channels,
-          device: selectedDevice,
-          audioRouteChange: AudioRouteChangeMode.stop,
-        ),
-      );
-      _subscription = stream.listen(
-        (bytes) {
-          try {
-            _writer!.write(bytes);
-            onPcm?.call(bytes);
-            final now = DateTime.now();
-            if (_lastLevelUpdate == null ||
-                now.difference(_lastLevelUpdate!).inMilliseconds >= 100) {
-              _lastLevelUpdate = now;
-              level.value = peakLevel(bytes);
-            }
-          } catch (error) {
-            _reportStreamFailure(error);
-          }
-        },
-        onError: (Object error) => _reportStreamFailure(error),
-        onDone: () {
-          if (!_stopping) {
-            _reportStreamFailure(
-              StateError('Microphone stream ended unexpectedly.'),
-            );
-          }
-        },
-      );
+      await _startReplacementStream(selectedDevice);
+      _selectedDevice = selectedDevice;
       return file;
     } catch (_) {
       await _stopSubscription?.cancel();
@@ -440,12 +421,96 @@ class WavRecording {
   Future<void> pause() async {
     if (_output == null) return;
     await _recorder.pause();
+    _paused = true;
     level.value = 0;
   }
 
   Future<void> resume() async {
     if (_output == null) return;
     await _recorder.resume();
+    _paused = false;
+  }
+
+  Future<void> switchMicrophone(InputDevice? device) async {
+    if (_output == null || _streamError != null) {
+      throw StateError('Recording is not active.');
+    }
+    if (device?.id == _selectedDevice?.id) return;
+    if (device != null &&
+        !(await _recorder.listInputDevices()).any(
+          (input) => input.id == device.id,
+        )) {
+      throw StateError('Selected microphone is unavailable.');
+    }
+    final previous = _selectedDevice;
+    _stopping = true;
+    try {
+      await _subscription?.cancel();
+      _subscription = null;
+      try {
+        await _recorder.stop();
+      } catch (error) {
+        _reportStreamFailure(error);
+        rethrow;
+      }
+      try {
+        await _startReplacementStream(device);
+        _selectedDevice = device;
+      } catch (error) {
+        try {
+          await _startReplacementStream(previous);
+        } catch (restoreError) {
+          _reportStreamFailure(restoreError);
+        }
+        rethrow;
+      }
+    } finally {
+      _stopping = false;
+    }
+  }
+
+  Future<void> _startReplacementStream(InputDevice? device) async {
+    final stream = await _recorder.startStream(
+      RecordConfig(
+        encoder: AudioEncoder.pcm16bits,
+        sampleRate: sampleRate,
+        numChannels: channels,
+        device: device,
+        audioRouteChange: AudioRouteChangeMode.stop,
+      ),
+    );
+    if (_paused) {
+      try {
+        await _recorder.pause();
+      } catch (_) {
+        await _recorder.stop();
+        rethrow;
+      }
+    }
+    _subscription = stream.listen(
+      (bytes) {
+        try {
+          _writer!.write(bytes);
+          onPcm?.call(bytes);
+          final now = DateTime.now();
+          if (_lastLevelUpdate == null ||
+              now.difference(_lastLevelUpdate!).inMilliseconds >= 100) {
+            _lastLevelUpdate = now;
+            level.value = peakLevel(bytes);
+          }
+        } catch (error) {
+          _reportStreamFailure(error);
+        }
+      },
+      onError: (Object error) => _reportStreamFailure(error),
+      onDone: () {
+        if (!_stopping) {
+          _reportStreamFailure(
+            StateError('Microphone stream ended unexpectedly.'),
+          );
+        }
+      },
+    );
   }
 
   Future<File?> stop() async {
@@ -466,6 +531,8 @@ class WavRecording {
       _subscription = null;
       _stopSubscription = null;
       _file = null;
+      _selectedDevice = null;
+      _paused = false;
       level.value = 0;
       _stopping = false;
     }
@@ -501,12 +568,13 @@ class LiveWaveformSegment {
 class LiveRecordingWaveform extends ValueNotifier<List<double>> {
   LiveRecordingWaveform() : super(const []);
 
-  static const samplesPerColumn = 800;
-  static const maxColumns = 1200;
+  static const samplesPerColumn = 320;
+  static const maxColumns = 3000;
   final ValueNotifier<List<LiveWaveformSegment>> segments = ValueNotifier([]);
   int _samplesInColumn = 0;
   int _totalSamples = 0;
-  int _peak = 0;
+  double _sumSquares = 0;
+  double _smoothedLevel = 0;
   int? _pendingByte;
 
   int get totalColumns => _totalSamples ~/ samplesPerColumn;
@@ -546,13 +614,17 @@ class LiveRecordingWaveform extends ValueNotifier<List<double>> {
       final sample = (_pendingByte! | (byte << 8)).toSigned(16).abs();
       _pendingByte = null;
       _totalSamples++;
-      if (sample > _peak) _peak = sample;
+      final level = sample / 32768;
+      _sumSquares += level * level;
       if (++_samplesInColumn == samplesPerColumn) {
+        final rms = math.sqrt(_sumSquares / samplesPerColumn);
+        _smoothedLevel += (rms - _smoothedLevel) * 0.65;
+        if (_smoothedLevel < 0.00001) _smoothedLevel = 0;
         value = [
           if (value.length == maxColumns) ...value.skip(1) else ...value,
-          _peak / 32768,
+          _smoothedLevel,
         ];
-        _peak = 0;
+        _sumSquares = 0;
         _samplesInColumn = 0;
       }
     }
@@ -561,7 +633,8 @@ class LiveRecordingWaveform extends ValueNotifier<List<double>> {
   void reset() {
     _samplesInColumn = 0;
     _totalSamples = 0;
-    _peak = 0;
+    _sumSquares = 0;
+    _smoothedLevel = 0;
     _pendingByte = null;
     value = const [];
     segments.value = const [];
@@ -609,6 +682,7 @@ class VoiceActivatedRecording {
   int segmentCount = 0;
   bool monitoring = false;
   bool _stopping = false;
+  InputDevice? _selectedDevice;
   DateTime? _lastLevelUpdate;
 
   Duration get currentDuration => Duration(
@@ -666,16 +740,9 @@ class VoiceActivatedRecording {
           audioRouteChange: AudioRouteChangeMode.stop,
         ),
       );
+      _selectedDevice = selectedDevice;
       monitoring = true;
-      _subscription = stream.listen(
-        _receive,
-        onError: (Object error) => _reportFailure(error),
-        onDone: () {
-          if (!_stopping) {
-            _reportFailure(StateError('Microphone stream ended unexpectedly.'));
-          }
-        },
-      );
+      _listen(stream);
     } catch (_) {
       await _stopSubscription?.cancel();
       _stopSubscription = null;
@@ -702,6 +769,77 @@ class VoiceActivatedRecording {
       }
     } catch (error) {
       _reportFailure(error);
+    }
+  }
+
+  void _listen(Stream<Uint8List> stream) {
+    _subscription = stream.listen(
+      _receive,
+      onError: (Object error) => _reportFailure(error),
+      onDone: () {
+        if (!_stopping) {
+          _reportFailure(StateError('Microphone stream ended unexpectedly.'));
+        }
+      },
+    );
+  }
+
+  Future<void> switchMicrophone(InputDevice? device) async {
+    if (!monitoring || _streamError != null) {
+      throw StateError('Voice activation is not active.');
+    }
+    if (device?.id == _selectedDevice?.id) return;
+    if (device != null &&
+        !(await _recorder.listInputDevices()).any(
+          (input) => input.id == device.id,
+        )) {
+      throw StateError('Selected microphone is unavailable.');
+    }
+    final previous = _selectedDevice;
+    _stopping = true;
+    try {
+      await _subscription?.cancel();
+      _subscription = null;
+      try {
+        await _recorder.stop();
+      } catch (error) {
+        _reportFailure(error);
+        rethrow;
+      }
+      try {
+        final stream = await _recorder.startStream(
+          RecordConfig(
+            encoder: AudioEncoder.pcm16bits,
+            sampleRate: WavRecording.sampleRate,
+            numChannels: WavRecording.channels,
+            device: device,
+            audioRouteChange: AudioRouteChangeMode.stop,
+          ),
+        );
+        _closeSegment();
+        _segmenter.reset();
+        _selectedDevice = device;
+        level.value = 0;
+        _listen(stream);
+      } catch (error) {
+        try {
+          final stream = await _recorder.startStream(
+            RecordConfig(
+              encoder: AudioEncoder.pcm16bits,
+              sampleRate: WavRecording.sampleRate,
+              numChannels: WavRecording.channels,
+              device: previous,
+              audioRouteChange: AudioRouteChangeMode.stop,
+            ),
+          );
+          _listen(stream);
+        } catch (restoreError) {
+          _reportFailure(restoreError);
+        }
+        rethrow;
+      }
+    } finally {
+      _stopping = false;
     }
   }
 
@@ -758,6 +896,7 @@ class VoiceActivatedRecording {
         _subscription = null;
         _stopSubscription = null;
         monitoring = false;
+        _selectedDevice = null;
         _stopping = false;
         level.value = 0;
       }

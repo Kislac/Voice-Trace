@@ -63,6 +63,7 @@ ThemeData _appTheme(Brightness brightness) {
       brightness: brightness,
       surface: isLight ? const Color(0xFFF8F9F6) : null,
     ),
+    extensions: [RecordingStatusColors.forBrightness(brightness)],
     scaffoldBackgroundColor: isLight ? const Color(0xFFF1F3F0) : null,
     useMaterial3: true,
   );
@@ -210,6 +211,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   bool _isImporting = false;
   Directory? _recordingDirectory;
   RecordingProfile? _savedNormalProfile;
+  RecordingProfile? _activeNormalProfile;
   VarProfile? _savedVarProfile;
   WavRecording? _activeRecording;
   VoiceActivatedRecording? _activeVarRecording;
@@ -227,10 +229,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   Future<void> _automaticEnqueues = Future<void>.value();
   bool _autoQueuePending = false;
   String? _recordingTranscriptionModel;
+  String? _recordingLiveTranscriptionModel;
+  String? _recordingLiveTranscriptionLanguage;
   String? _recordingTranscriptionLanguage;
   bool _recordingBusy = false;
   String? _activeRecordingPath;
   String? _activeMicrophoneName;
+  String? _activeMicrophoneId;
   bool _recordingPaused = false;
   DateTime? _recordingStartedAt;
   bool _isExportingFolder = false;
@@ -2409,6 +2414,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       final archive = _archiveLibrary;
       if (archive == null) return;
       final transcriptionModel = _autoTranscriptionModel(profile);
+      final liveModel = profile.liveTranscribe
+          ? profile.offlineModelId ?? _whisperSelection?.model.id
+          : null;
+      final liveLanguage = _recordingLanguageFor(liveModel);
       final folders = {..._folders, profile.directory}.toList();
       await archive.saveFolders(folders);
       if (mounted) {
@@ -2456,10 +2465,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       try {
         _liveWaveform.reset();
         _varLiveTranscriptAudioPath = null;
-        _liveSession = _createLiveSession(
-          transcriptionModel,
-          _recordingLanguageFor(transcriptionModel),
-        );
+        _liveSession = _createLiveSession(liveModel, liveLanguage);
         await session.start();
         _varLiveTranscriptAudioPath ??= session.currentPath;
         if (!mounted) {
@@ -2472,8 +2478,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _varSilenceSeconds = profile.silenceSeconds;
           _activeRecordingPath = session.currentPath;
           _activeMicrophoneName = profile.microphoneName;
+          _activeMicrophoneId = profile.microphoneId;
           _recordingStartedAt = DateTime.now();
           _recordingTranscriptionModel = transcriptionModel;
+          _recordingLiveTranscriptionModel = liveModel;
+          _recordingLiveTranscriptionLanguage = liveLanguage;
           _recordingTranscriptionLanguage = _recordingLanguageFor(
             transcriptionModel,
           );
@@ -2523,21 +2532,26 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   Future<bool> _stopVarRecording() async {
     final active = _activeVarRecording;
     if (_recordingBusy || active == null) return false;
-    final model = _recordingTranscriptionModel;
-    final language = _recordingTranscriptionLanguage;
     setState(() => _recordingBusy = true);
     try {
       try {
         await active.stop();
-        await _saveLiveTranscript(_varLiveTranscriptAudioPath, model, language);
+        await _saveLiveTranscript(
+          _varLiveTranscriptAudioPath,
+          _recordingLiveTranscriptionModel,
+          _recordingLiveTranscriptionLanguage,
+        );
       } finally {
         _liveSession?.close();
         _liveSession = null;
         _varLiveTranscriptAudioPath = null;
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
+        _activeMicrophoneId = null;
         _recordingStartedAt = null;
         _recordingTranscriptionModel = null;
+        _recordingLiveTranscriptionModel = null;
+        _recordingLiveTranscriptionLanguage = null;
         _recordingTranscriptionLanguage = null;
         try {
           await active.dispose();
@@ -2605,6 +2619,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       microphoneId: previous.microphoneId,
       microphoneName: previous.microphoneName,
       autoTranscribe: previous.autoTranscribe,
+      liveTranscribe: previous.liveTranscribe,
       offlineModelId: previous.offlineModelId,
       threshold: _varThreshold,
       prebufferMilliseconds: previous.prebufferMilliseconds,
@@ -2626,6 +2641,92 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         }
       }
     });
+  }
+
+  Future<void> _switchRecordingMicrophone(InputDevice? device) async {
+    final normal = _activeRecording;
+    final voiceActivated = _activeVarRecording;
+    if (_recordingBusy || (normal == null && voiceActivated == null)) {
+      throw StateError('Recording is not active.');
+    }
+    setState(() => _recordingBusy = true);
+    try {
+      if (normal != null) {
+        await normal.switchMicrophone(device);
+      } else {
+        await voiceActivated!.switchMicrophone(device);
+      }
+      if (!mounted) return;
+      setState(() {
+        _activeMicrophoneId = device?.id;
+        _activeMicrophoneName = device?.label;
+      });
+      final archive = _archiveLibrary;
+      if (archive == null) return;
+      final RecordingProfile profile;
+      final String key;
+      if (normal != null) {
+        final previous = _activeNormalProfile ?? _savedNormalProfile!;
+        profile = RecordingProfile(
+          directory: previous.directory,
+          namePattern: previous.namePattern,
+          microphoneId: device?.id,
+          microphoneName: device?.label,
+          autoTranscribe: previous.autoTranscribe,
+          liveTranscribe: previous.liveTranscribe,
+          offlineModelId: previous.offlineModelId,
+        );
+        key = 'normal_recording_profile';
+      } else {
+        await _varSettingsSave;
+        final previous = _savedVarProfile ?? voiceActivated!.profile;
+        profile = VarProfile(
+          directory: previous.directory,
+          namePattern: previous.namePattern,
+          microphoneId: device?.id,
+          microphoneName: device?.label,
+          autoTranscribe: previous.autoTranscribe,
+          liveTranscribe: previous.liveTranscribe,
+          offlineModelId: previous.offlineModelId,
+          threshold: _varThreshold,
+          prebufferMilliseconds: previous.prebufferMilliseconds,
+          silenceSeconds: _varSilenceSeconds,
+        );
+        key = 'var_recording_profile';
+      }
+      try {
+        await archive.saveSetting(key, profile.encode());
+        if (mounted) {
+          setState(() {
+            if (normal != null) {
+              _savedNormalProfile = profile;
+              _activeNormalProfile = profile;
+            } else {
+              _savedVarProfile = profile as VarProfile;
+            }
+          });
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.profileSaveFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _recordingBusy = false);
+        if (normal?.unexpectedStop != null) {
+          unawaited(_stopRecording());
+        } else if (voiceActivated?.unexpectedStop != null) {
+          unawaited(_stopVarRecording());
+        }
+      }
+    }
   }
 
   Future<bool?> _savedMicrophoneAvailable(RecordingProfile profile) async {
@@ -2682,6 +2783,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             directory: profile.directory,
             namePattern: profile.namePattern,
             autoTranscribe: profile.autoTranscribe,
+            liveTranscribe: profile.liveTranscribe,
             offlineModelId: profile.offlineModelId,
           );
     await _startRecording(selectedProfile, saveProfile: !available);
@@ -2706,6 +2808,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
               directory: profile.directory,
               namePattern: profile.namePattern,
               autoTranscribe: profile.autoTranscribe,
+              liveTranscribe: profile.liveTranscribe,
               offlineModelId: profile.offlineModelId,
               threshold: profile.threshold,
               prebufferMilliseconds: profile.prebufferMilliseconds,
@@ -2729,9 +2832,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             waveform: _liveWaveform,
             startedAt: _recordingStartedAt ?? DateTime.now(),
             microphoneName: _activeMicrophoneName,
+            microphoneId: _activeMicrophoneId,
+            onMicrophoneChanged: _switchRecordingMicrophone,
             normalRecording: normal,
             varRecording: voiceActivated,
             offlineTranscriptionModel: _recordingTranscriptionModel,
+            liveTranscriptionModel: _recordingLiveTranscriptionModel,
+            liveTranscriptionEnabled: _recordingLiveTranscriptionModel != null,
             livePreview: _livePreview,
             currentPath: () => _activeRecordingPath,
             recordedDuration: () =>
@@ -2779,6 +2886,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       final archive = _archiveLibrary;
       if (archive == null) return;
       final transcriptionModel = _autoTranscriptionModel(profile);
+      final liveModel = profile.liveTranscribe
+          ? profile.offlineModelId ?? _whisperSelection?.model.id
+          : null;
+      final liveLanguage = _recordingLanguageFor(liveModel);
       final folders = {..._folders, profile.directory}.toList();
       await archive.saveFolders(folders);
       if (mounted) {
@@ -2805,10 +2916,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       );
       try {
         _liveWaveform.reset();
-        _liveSession = _createLiveSession(
-          transcriptionModel,
-          _recordingLanguageFor(transcriptionModel),
-        );
+        _liveSession = _createLiveSession(liveModel, liveLanguage);
         final file = await recording.start();
         if (!mounted) {
           await recording.dispose();
@@ -2816,11 +2924,15 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         }
         setState(() {
           _activeRecording = recording;
+          _activeNormalProfile = profile;
           _activeRecordingPath = file.path;
           _activeMicrophoneName = profile.microphoneName;
+          _activeMicrophoneId = profile.microphoneId;
           _recordingStartedAt = DateTime.now();
           _recordingPaused = false;
           _recordingTranscriptionModel = transcriptionModel;
+          _recordingLiveTranscriptionModel = liveModel;
+          _recordingLiveTranscriptionLanguage = liveLanguage;
           _recordingTranscriptionLanguage = _recordingLanguageFor(
             transcriptionModel,
           );
@@ -2923,8 +3035,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           closedFile = await active.stop();
           await _saveLiveTranscript(
             closedFile?.path ?? _activeRecordingPath,
-            model,
-            language,
+            _recordingLiveTranscriptionModel,
+            _recordingLiveTranscriptionLanguage,
           );
         }
       } finally {
@@ -2932,9 +3044,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         _liveSession = null;
         _activeRecordingPath = null;
         _activeMicrophoneName = null;
+        _activeMicrophoneId = null;
+        _activeNormalProfile = null;
         _recordingStartedAt = null;
         _recordingPaused = false;
         _recordingTranscriptionModel = null;
+        _recordingLiveTranscriptionModel = null;
+        _recordingLiveTranscriptionLanguage = null;
         _recordingTranscriptionLanguage = null;
         try {
           await active.dispose();
