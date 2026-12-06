@@ -71,6 +71,12 @@ class ArchiveLibrary {
         )
       ''');
       database.execute('''
+        CREATE TABLE IF NOT EXISTS settings (
+          key TEXT PRIMARY KEY NOT NULL,
+          value TEXT NOT NULL
+        )
+      ''');
+      database.execute('''
         CREATE TABLE IF NOT EXISTS transcripts (
           id INTEGER PRIMARY KEY AUTOINCREMENT,
           audio_path TEXT NOT NULL,
@@ -142,6 +148,21 @@ class ArchiveLibrary {
       .select('SELECT path FROM folders ORDER BY path')
       .map((row) => row['path'] as String)
       .toList();
+
+  Future<String?> loadSetting(String key) async {
+    final rows = _database.select('SELECT value FROM settings WHERE key = ?', [
+      key,
+    ]);
+    return rows.isEmpty ? null : rows.first['value'] as String;
+  }
+
+  Future<void> saveSetting(String key, String value) async {
+    _database.execute(
+      'INSERT INTO settings (key, value) VALUES (?, ?) '
+      'ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+      [key, value],
+    );
+  }
 
   Future<void> saveFolders(List<String> folders) async {
     _database.execute('BEGIN IMMEDIATE');
@@ -275,7 +296,9 @@ class ArchiveLibrary {
         "UPDATE transcription_jobs SET status = 'running', error = NULL WHERE id = ? AND status = 'waiting'",
         [job.id],
       );
-      if (_database.updatedRows != 1) throw StateError('Job ${job.id} is not waiting');
+      if (_database.updatedRows != 1) {
+        throw StateError('Job ${job.id} is not waiting');
+      }
       _database.execute('COMMIT');
       return job;
     } catch (_) {
@@ -403,6 +426,28 @@ class ArchiveLibrary {
           .toList();
     }
     return transcripts;
+  }
+
+  Future<List<Map<String, dynamic>>> searchTranscripts(String query) async {
+    final term = query.trim();
+    if (term.isEmpty) return [];
+    final containsNonAscii = RegExp(r'[^\x00-\x7F]').hasMatch(term);
+    final rows = _database.select(
+      'SELECT id, audio_path AS audioPath, engine, model, created_at AS createdAt, text '
+      'FROM transcripts ${containsNonAscii ? '' : 'WHERE instr(lower(text), lower(?)) > 0 '} '
+      'ORDER BY created_at DESC, id DESC',
+      containsNonAscii ? [] : [term],
+    );
+    return rows
+        .where(
+          (row) =>
+              !containsNonAscii ||
+              (row['text'] as String).toLowerCase().contains(
+                term.toLowerCase(),
+              ),
+        )
+        .map((row) => Map<String, dynamic>.from(row))
+        .toList();
   }
 
   Future<Set<String>> transcriptPaths() async => _database

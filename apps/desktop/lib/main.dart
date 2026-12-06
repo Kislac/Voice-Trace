@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
@@ -8,6 +9,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:intl/intl.dart';
 import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
+import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import 'app_build_info.dart';
@@ -17,6 +19,9 @@ import 'folder_library.dart';
 import 'folder_transcript_export.dart';
 import 'l10n/app_localizations.dart';
 import 'language_dropdown.dart';
+import 'live_transcription.dart';
+import 'local_recording.dart';
+import 'recording_setup_dialog.dart';
 import 'model_dialog.dart';
 import 'runtime_manager.dart';
 import 'transcription.dart';
@@ -58,6 +63,7 @@ ThemeData _appTheme(Brightness brightness) {
       brightness: brightness,
       surface: isLight ? const Color(0xFFF8F9F6) : null,
     ),
+    extensions: [RecordingStatusColors.forBrightness(brightness)],
     scaffoldBackgroundColor: isLight ? const Color(0xFFF1F3F0) : null,
     useMaterial3: true,
   );
@@ -109,6 +115,7 @@ class _VoiceTraceAppState extends State<VoiceTraceApp> {
         exportFolderPicker: widget.exportFolderPicker,
         themeMode: _themeMode,
         locale: _locale,
+        onThemeLoaded: (value) => setState(() => _themeMode = value),
         onThemeChanged: (value) => setState(() => _themeMode = value),
         onLocaleChanged: (value) => setState(() => _locale = value),
       ),
@@ -126,6 +133,7 @@ class AudioLibraryPage extends StatefulWidget {
     this.exportFolderPicker,
     required this.themeMode,
     required this.locale,
+    required this.onThemeLoaded,
     required this.onThemeChanged,
     required this.onLocaleChanged,
   });
@@ -137,6 +145,7 @@ class AudioLibraryPage extends StatefulWidget {
   final Future<String?> Function()? exportFolderPicker;
   final ThemeMode themeMode;
   final Locale locale;
+  final ValueChanged<ThemeMode> onThemeLoaded;
   final ValueChanged<ThemeMode> onThemeChanged;
   final ValueChanged<Locale> onLocaleChanged;
 
@@ -144,7 +153,8 @@ class AudioLibraryPage extends StatefulWidget {
   State<AudioLibraryPage> createState() => _AudioLibraryPageState();
 }
 
-class _AudioLibraryPageState extends State<AudioLibraryPage> {
+class _AudioLibraryPageState extends State<AudioLibraryPage>
+    with WidgetsBindingObserver {
   static const _audioTypes = <String>[
     'aac',
     'aif',
@@ -160,6 +170,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   final List<ImportedAudio> _recordings = [];
   final List<ImportedAudio> _folderRecordings = [];
+  final Set<String> _recoverablePaths = {};
   final List<String> _folders = [];
   final List<String> _individualFiles = [];
   final List<String> _discoveredFolders = [];
@@ -174,7 +185,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   List<String> _unavailableFolders = [];
   String? _selectedFolder;
   bool _includeSubfolders = false;
-  double _sidebarWidth = 236;
+  static const double _minSidebarWidth = 236;
+  double _sidebarWidth = _minSidebarWidth;
   Directory? _supportDirectory;
   Directory? _modelDirectory;
   WhisperSelection? _whisperSelection;
@@ -195,12 +207,43 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   bool _pauseQueue = false;
   Object? _queueError;
   String _searchQuery = '';
+  _RecordingSort _recordingSort = _RecordingSort.newest;
   bool _isImporting = false;
+  Directory? _recordingDirectory;
+  RecordingProfile? _savedNormalProfile;
+  RecordingProfile? _activeNormalProfile;
+  VarProfile? _savedVarProfile;
+  WavRecording? _activeRecording;
+  VoiceActivatedRecording? _activeVarRecording;
+  final LiveRecordingWaveform _liveWaveform = LiveRecordingWaveform();
+  final ValueNotifier<LiveTranscriptPreview> _livePreview = ValueNotifier(
+    const LiveTranscriptPreview(),
+  );
+  LiveTranscriptionSession? _liveSession;
+  String? _varLiveTranscriptAudioPath;
+  BuildContext? _recordingDialogContext;
+  bool _recordingDialogOpen = false;
+  double _varThreshold = 0.15;
+  int _varSilenceSeconds = 3;
+  Future<void> _varSettingsSave = Future<void>.value();
+  Future<void> _automaticEnqueues = Future<void>.value();
+  bool _autoQueuePending = false;
+  String? _recordingTranscriptionModel;
+  String? _recordingLiveTranscriptionModel;
+  String? _recordingLiveTranscriptionLanguage;
+  String? _recordingTranscriptionLanguage;
+  bool _recordingBusy = false;
+  String? _activeRecordingPath;
+  String? _activeMicrophoneName;
+  String? _activeMicrophoneId;
+  bool _recordingPaused = false;
+  DateTime? _recordingStartedAt;
   bool _isExportingFolder = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     if (widget.initializeStorage) _initializeFolders();
   }
 
@@ -220,41 +263,84 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       _modelDirectory = WhisperModelStore.directoryForApplicationData(
         Platform.isWindows ? archive.directory : supportDirectory,
       );
+      final savedTheme = await archive.loadSetting('theme');
+      if (savedTheme == 'dark' || savedTheme == 'light') {
+        widget.onThemeLoaded(
+          savedTheme == 'dark' ? ThemeMode.dark : ThemeMode.light,
+        );
+      }
       final selectionFile = File(
         '${supportDirectory.path}/selected-whisper-model.txt',
       );
-      if (await selectionFile.exists()) {
-        final selectedId = (await selectionFile.readAsString()).trim();
-        for (final model in whisperModels) {
-          if (model.id == selectedId &&
-              await WhisperModelStore(_modelDirectory!)
-                  .fileFor(model)
-                  .exists()) {
-            _whisperSelection = WhisperSelection(model);
-            break;
-          }
+      var selectedId = await archive.loadSetting('selected_model');
+      if (selectedId == null && await selectionFile.exists()) {
+        selectedId = (await selectionFile.readAsString()).trim();
+        await archive.saveSetting('selected_model', selectedId);
+      }
+      for (final model in whisperModels) {
+        if (model.id == selectedId &&
+            await WhisperModelStore(_modelDirectory!).fileFor(model).exists()) {
+          _whisperSelection = WhisperSelection(model);
+          break;
         }
       }
-      final languagePreference = SpeechLanguagePreference(supportDirectory);
-      final savedLanguage = await languagePreference.load();
+      var savedLanguage = await archive.loadSetting('speech_language');
+      if (savedLanguage == null) {
+        savedLanguage = await SpeechLanguagePreference(supportDirectory).load();
+        await archive.saveSetting('speech_language', savedLanguage);
+      }
       _defaultLanguage =
-          _whisperSelection == null ||
-              savedLanguage == 'auto' ||
-              _whisperSelection!.model.supportsLanguage(savedLanguage)
+          (savedLanguage == 'auto' ||
+                  whisperLanguageByCode(savedLanguage) != null) &&
+              (_whisperSelection == null ||
+                  savedLanguage == 'auto' ||
+                  _whisperSelection!.model.supportsLanguage(savedLanguage))
           ? savedLanguage
           : 'auto';
       if (_defaultLanguage != savedLanguage) {
-        await languagePreference.save(_defaultLanguage);
+        await archive.saveSetting('speech_language', _defaultLanguage);
       }
       final folders = await archive.loadFolders();
+      final recordingDirectory = await RecordingDirectoryPreference(
+        supportDirectory,
+        Directory(
+          '${archive.directory.path}${Platform.pathSeparator}Recordings',
+        ),
+      ).load();
+      await recordingDirectory.create(recursive: true);
+      if (!folders.contains(recordingDirectory.path)) {
+        folders.add(recordingDirectory.path);
+        await archive.saveFolders(folders);
+      }
       final individualFiles = await archive.loadIndividualFiles();
       final transcriptPaths = await archive.transcriptPaths();
       await archive.recoverInterruptedJobs();
       final jobs = await archive.loadTranscriptionJobs();
+      final savedProfile = await archive.loadSetting(
+        'normal_recording_profile',
+      );
+      final savedVarProfile = await archive.loadSetting(
+        'var_recording_profile',
+      );
       if (!mounted) return;
       setState(() {
         _folders.addAll(folders);
         _individualFiles.addAll(individualFiles);
+        _recordingDirectory = recordingDirectory;
+        if (savedProfile != null) {
+          try {
+            _savedNormalProfile = RecordingProfile.decode(savedProfile);
+          } on FormatException {
+            _savedNormalProfile = null;
+          }
+        }
+        if (savedVarProfile != null) {
+          try {
+            _savedVarProfile = VarProfile.decode(savedVarProfile);
+          } catch (_) {
+            _savedVarProfile = null;
+          }
+        }
         _transcriptPaths.addAll(transcriptPaths);
         _jobs = jobs;
         _jobsNotifier.value = jobs;
@@ -284,6 +370,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     final unavailable = <String>[];
     final discovered = <String, String>{};
     final individualRecordings = <ImportedAudio>[];
+    final recoverablePaths = <String>{};
     try {
       for (final folder in List<String>.of(_folders)) {
         final scan = await _folderScanner.scan(folder, _audioTypes.toSet());
@@ -308,8 +395,26 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           unavailable.add(path);
         }
       }
+      for (final recording in [...recordings, ...individualRecordings]) {
+        if (recording.extension != 'WAV' ||
+            recording.sizeBytes < 46 ||
+            libraryPathKey(recording.path) ==
+                libraryPathKey(_activeRecordingPath ?? '')) {
+          continue;
+        }
+        try {
+          if (await isRecoverableWavRecording(File(recording.path))) {
+            recoverablePaths.add(libraryPathKey(recording.path));
+          }
+        } on FileSystemException {
+          unavailable.add(recording.path);
+        }
+      }
       if (mounted && revision == _libraryRevision) {
         setState(() {
+          _recoverablePaths
+            ..clear()
+            ..addAll(recoverablePaths);
           _folderRecordings
             ..clear()
             ..addAll(recordings);
@@ -425,7 +530,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   Future<void> _selectModel() async {
     final modelDirectory = _modelDirectory;
     final supportDirectory = _supportDirectory;
-    if (modelDirectory == null || supportDirectory == null) {
+    final archive = _archiveLibrary;
+    if (modelDirectory == null || supportDirectory == null || archive == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text(AppLocalizations.of(context)!.storageUnavailable),
@@ -452,10 +558,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             : const {},
         onSelectionRemoved: () async {
           setState(() => _whisperSelection = null);
-          final file = File(
-            '${supportDirectory.path}/selected-whisper-model.txt',
-          );
-          if (await file.exists()) await file.delete();
+          await archive.saveSetting('selected_model', '');
         },
       ),
     );
@@ -475,9 +578,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         }
       }
       try {
-        await supportDirectory.create(recursive: true);
-        await File('${supportDirectory.path}/selected-whisper-model.txt')
-            .writeAsString(selection.model.id, flush: true);
+        await archive.saveSetting('selected_model', selection.model.id);
       } catch (error) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -493,12 +594,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _setDefaultLanguage(String language) async {
-    final directory = _supportDirectory;
-    if (directory == null) return;
+    final archive = _archiveLibrary;
+    if (archive == null) return;
     setState(() => _defaultLanguage = language);
     final save = _languageSave
         .catchError((Object _) {})
-        .then((_) => SpeechLanguagePreference(directory).save(language));
+        .then((_) => archive.saveSetting('speech_language', language));
     _languageSave = save;
     try {
       await save;
@@ -559,6 +660,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
       recording.name,
     );
     if (selected == null || !mounted) return;
+    if (_isQueueRunning || _isPreparingQueue) return;
     final model = selected.model;
     final selectedLanguage = selected.language;
     setState(() {
@@ -670,6 +772,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
           _activeModelId = null;
           _transcriptionProgress = null;
         });
+        if (_autoQueuePending && _queueTask == null && !_pauseQueue) {
+          _startQueue();
+        }
       }
     }
   }
@@ -710,78 +815,271 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     );
   }
 
-  Future<void> _showTranscripts(ImportedAudio recording) async {
+  Future<void> _searchTranscripts() async {
     final archive = _archiveLibrary;
     if (archive == null) return;
-    try {
-      final transcripts = await TranscriptStore(archive)
-          .loadFor(recording.path);
-      if (!mounted) return;
-      await showDialog<void>(
-        context: context,
-        builder: (context) => AlertDialog(
-          title: Text(
-            AppLocalizations.of(context)!.transcriptsTitle(recording.name),
-            maxLines: 2,
-            overflow: TextOverflow.ellipsis,
-          ),
+    final strings = AppLocalizations.of(context)!;
+    var query = '';
+    Future<List<Map<String, dynamic>>> results = Future.value([]);
+    final hit = await showDialog<Map<String, dynamic>>(
+      context: context,
+      builder: (context) => StatefulBuilder(
+        builder: (context, update) => AlertDialog(
+          title: Text(strings.searchTranscripts),
           content: SizedBox(
             width: 600,
-            child: transcripts.isEmpty
-                ? Text(AppLocalizations.of(context)!.noTranscripts)
-                : SingleChildScrollView(
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        for (final transcript in transcripts)
-                          ExpansionTile(
+            height: MediaQuery.sizeOf(context).height * 0.6,
+            child: Column(
+              children: [
+                TextField(
+                  autofocus: true,
+                  decoration: InputDecoration(
+                    labelText: strings.searchTranscripts,
+                    prefixIcon: const Icon(Icons.search),
+                  ),
+                  onChanged: (value) => update(() {
+                    query = value.trim();
+                    results = archive.searchTranscripts(query);
+                  }),
+                ),
+                Expanded(
+                  child: FutureBuilder<List<Map<String, dynamic>>>(
+                    future: results,
+                    builder: (context, snapshot) {
+                      if (snapshot.hasError) {
+                        return Center(
+                          child: Text(
+                            strings.loadTranscriptsFailed('${snapshot.error}'),
+                          ),
+                        );
+                      }
+                      if (!snapshot.hasData) {
+                        return const Center(child: CircularProgressIndicator());
+                      }
+                      final matches = snapshot.data!;
+                      if (matches.isEmpty) {
+                        return Center(
+                          child: Text(
+                            query.isEmpty
+                                ? strings.searchTranscripts
+                                : strings.noMatchingTranscripts,
+                          ),
+                        );
+                      }
+                      return ListView.builder(
+                        itemCount: matches.length,
+                        itemBuilder: (context, index) {
+                          final match = matches[index];
+                          final text = (match['text'] as String).replaceAll(
+                            RegExp(r'\s+'),
+                            ' ',
+                          );
+                          final found = text.toLowerCase().indexOf(
+                            query.toLowerCase(),
+                          );
+                          final start = (found - 40).clamp(0, text.length);
+                          final end = (start + 130).clamp(0, text.length);
+                          return ListTile(
                             title: Text(
-                              '${transcript['engine']} / ${transcript['model']}',
+                              p.basename(match['audioPath'] as String),
                             ),
                             subtitle: Text(
-                              '${_formatDate(context, DateTime.parse(transcript['createdAt'] as String))}\n${transcriptLanguageLabel(AppLocalizations.of(context)!, transcript['selectedLanguage'] as String?, transcript['detectedLanguage'] as String?)}',
+                              '${match['engine']} / ${match['model']} · ${_formatDate(context, DateTime.parse(match['createdAt'] as String))}\n${text.substring(start, end)}',
+                              maxLines: 3,
+                              overflow: TextOverflow.ellipsis,
                             ),
-                            children: [
-                              Padding(
-                                padding: const EdgeInsets.all(12),
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    _TranscriptContent(
-                                      text: transcript['text'] as String,
-                                      segments:
-                                          transcript['segments']
-                                              as List<TranscriptSegment>,
-                                    ),
-                                    const SizedBox(height: 8),
-                                    OutlinedButton.icon(
-                                      onPressed: () => _exportTranscript(
-                                        recording,
-                                        transcript,
-                                      ),
-                                      icon: const Icon(
-                                        Icons.file_download_outlined,
-                                      ),
-                                      label: Text(
-                                        AppLocalizations.of(context)!
-                                            .exportTranscript,
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ],
-                          ),
-                      ],
-                    ),
+                            onTap: () => Navigator.pop(context, match),
+                          );
+                        },
+                      );
+                    },
                   ),
+                ),
+              ],
+            ),
           ),
           actions: [
             TextButton(
               onPressed: () => Navigator.pop(context),
-              child: Text(AppLocalizations.of(context)!.close),
+              child: Text(strings.close),
             ),
           ],
+        ),
+      ),
+    );
+    if (hit == null || !mounted) return;
+    final path = hit['audioPath'] as String;
+    final recording = ImportedAudio(
+      path: path,
+      name: p.basename(path),
+      extension: p.extension(path),
+      sizeBytes: 0,
+      importedAt: DateTime.parse(hit['createdAt'] as String),
+    );
+    await _showTranscripts(recording, selectedTranscriptId: hit['id'] as int);
+  }
+
+  Future<void> _showTranscripts(
+    ImportedAudio recording, {
+    int? selectedTranscriptId,
+  }) async {
+    final archive = _archiveLibrary;
+    if (archive == null) return;
+    try {
+      var transcripts = await TranscriptStore(archive).loadFor(recording.path);
+      if (!mounted) return;
+      await showDialog<void>(
+        context: context,
+        builder: (context) => StatefulBuilder(
+          builder: (context, update) => AlertDialog(
+            title: Text(
+              AppLocalizations.of(context)!.transcriptsTitle(recording.name),
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+            ),
+            content: SizedBox(
+              width: 600,
+              child: transcripts.isEmpty
+                  ? Text(AppLocalizations.of(context)!.noTranscripts)
+                  : SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          for (final transcript in [
+                            ...transcripts.where(
+                              (item) => item['id'] == selectedTranscriptId,
+                            ),
+                            ...transcripts.where(
+                              (item) => item['id'] != selectedTranscriptId,
+                            ),
+                          ])
+                            ExpansionTile(
+                              key: ValueKey(transcript['id']),
+                              initiallyExpanded:
+                                  transcript['id'] == selectedTranscriptId,
+                              title: Text(
+                                transcript['engine'] == 'live'
+                                    ? AppLocalizations.of(context)!
+                                          .liveTranscriptDraft
+                                    : '${transcript['engine']} / ${transcript['model']}',
+                              ),
+                              subtitle: Text(
+                                '${_formatDate(context, DateTime.parse(transcript['createdAt'] as String))}\n${transcriptLanguageLabel(AppLocalizations.of(context)!, transcript['selectedLanguage'] as String?, transcript['detectedLanguage'] as String?)}',
+                              ),
+                              children: [
+                                Padding(
+                                  padding: const EdgeInsets.all(12),
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      _TranscriptContent(
+                                        text: transcript['text'] as String,
+                                        segments:
+                                            transcript['segments']
+                                                as List<TranscriptSegment>,
+                                      ),
+                                      const SizedBox(height: 8),
+                                      Wrap(
+                                        spacing: 8,
+                                        children: [
+                                          OutlinedButton.icon(
+                                            onPressed: () async {
+                                              final saved =
+                                                  await _editTranscript(
+                                                    recording,
+                                                    transcript,
+                                                  );
+                                              if (!saved || !context.mounted) {
+                                                return;
+                                              }
+                                              final refreshed = await archive
+                                                  .loadTranscriptsFor(
+                                                    recording.path,
+                                                  );
+                                              if (!context.mounted) return;
+                                              update(() {
+                                                transcripts = refreshed;
+                                                selectedTranscriptId =
+                                                    refreshed.first['id']
+                                                        as int;
+                                              });
+                                            },
+                                            icon: const Icon(
+                                              Icons.edit_outlined,
+                                            ),
+                                            label: Text(
+                                              AppLocalizations.of(context)!
+                                                  .editTranscript,
+                                            ),
+                                          ),
+                                          OutlinedButton.icon(
+                                            onPressed: () => _exportTranscript(
+                                              recording,
+                                              transcript,
+                                            ),
+                                            icon: const Icon(
+                                              Icons.file_download_outlined,
+                                            ),
+                                            label: Text(
+                                              AppLocalizations.of(context)!
+                                                  .exportTranscript,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                        ],
+                      ),
+                    ),
+            ),
+            actions: [
+              TextButton.icon(
+                onPressed: () async {
+                  try {
+                    final selected = await openFile(
+                      initialDirectory: archive.directory.path,
+                      acceptedTypeGroups: [
+                        XTypeGroup(label: 'TXT', extensions: ['txt']),
+                      ],
+                    );
+                    if (selected == null || !context.mounted) return;
+                    await importLiveRecordingTranscript(
+                      archive,
+                      audioPath: recording.path,
+                      file: File(selected.path),
+                    );
+                    final refreshed = await archive.loadTranscriptsFor(
+                      recording.path,
+                    );
+                    if (!context.mounted) return;
+                    setState(() => _transcriptPaths.add(recording.path));
+                    update(() => transcripts = refreshed);
+                  } catch (error) {
+                    if (!context.mounted) return;
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          AppLocalizations.of(context)!
+                              .saveTranscriptFailed('$error'),
+                        ),
+                      ),
+                    );
+                  }
+                },
+                icon: const Icon(Icons.file_open_outlined),
+                label: Text(AppLocalizations.of(context)!.importLiveTranscript),
+              ),
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(AppLocalizations.of(context)!.close),
+              ),
+            ],
+          ),
         ),
       );
     } catch (error) {
@@ -795,6 +1093,100 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         );
       }
     }
+  }
+
+  Future<bool> _editTranscript(
+    ImportedAudio recording,
+    Map<String, dynamic> transcript,
+  ) async {
+    final archive = _archiveLibrary;
+    if (archive == null) return false;
+    final strings = AppLocalizations.of(context)!;
+    var text = transcript['text'] as String;
+    var saving = false;
+    String? error;
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => StatefulBuilder(
+            builder: (context, update) => AlertDialog(
+              title: Text(strings.editTranscript),
+              content: SizedBox(
+                width: 600,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Text(strings.editedTranscriptTimingNote),
+                    const SizedBox(height: 12),
+                    TextFormField(
+                      initialValue: text,
+                      maxLines: 12,
+                      minLines: 5,
+                      decoration: InputDecoration(
+                        labelText: strings.fullTranscript,
+                      ),
+                      onChanged: (value) => update(() => text = value),
+                    ),
+                    if (error != null)
+                      Text(
+                        error!,
+                        style: TextStyle(
+                          color: Theme.of(context).colorScheme.error,
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: saving
+                      ? null
+                      : () => Navigator.pop(context, false),
+                  child: Text(strings.cancel),
+                ),
+                FilledButton(
+                  onPressed:
+                      saving ||
+                          text.trim().isEmpty ||
+                          text == transcript['text']
+                      ? null
+                      : () async {
+                          update(() {
+                            saving = true;
+                            error = null;
+                          });
+                          try {
+                            await archive.saveTranscript(
+                              audioPath: recording.path,
+                              engine: 'manual',
+                              model: transcript['model'] as String,
+                              text: text,
+                              selectedLanguage:
+                                  transcript['selectedLanguage'] as String?,
+                              detectedLanguage:
+                                  transcript['detectedLanguage'] as String?,
+                            );
+                            if (context.mounted) {
+                              Navigator.pop(context, true);
+                            }
+                          } catch (failure) {
+                            if (context.mounted) {
+                              update(() {
+                                saving = false;
+                                error = strings.saveTranscriptFailed(
+                                  '$failure',
+                                );
+                              });
+                            }
+                          }
+                        },
+                  child: Text(strings.saveCorrection),
+                ),
+              ],
+            ),
+          ),
+        ) ??
+        false;
   }
 
   Future<void> _exportTranscript(
@@ -1059,6 +1451,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
   }
 
   Future<void> _removeFolder(String folder) async {
+    if (folder == _recordingDirectory?.path) return;
     try {
       final library = _archiveLibrary;
       if (library == null) {
@@ -1096,19 +1489,44 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _liveSession?.close();
+    _livePreview.dispose();
     _folderRefreshTimer?.cancel();
+    final recording = _activeRecording;
+    if (recording != null) unawaited(recording.dispose());
+    final varRecording = _activeVarRecording;
+    if (varRecording != null) unawaited(varRecording.dispose());
+    if (recording == null && varRecording == null) _liveWaveform.dispose();
     _jobsNotifier.dispose();
     _queueProgress.dispose();
     final archive = _archiveLibrary;
     if (archive != null) {
       final queueTask = _queueTask;
       if (queueTask == null) {
-        unawaited(archive.close());
+        unawaited(_automaticEnqueues.then((_) => archive.close()));
       } else {
-        unawaited(queueTask.whenComplete(archive.close));
+        unawaited(
+          Future.wait([queueTask, _automaticEnqueues])
+              .then((_) => archive.close()),
+        );
       }
     }
     super.dispose();
+  }
+
+  @override
+  Future<AppExitResponse> didRequestAppExit() async {
+    final response = await requestRecordingExit(
+      busy: _recordingBusy,
+      stopNormal: _activeRecording == null ? null : _stopRecording,
+      stopVar: _activeVarRecording == null ? null : _stopVarRecording,
+    );
+    if (response == AppExitResponse.exit) {
+      await _varSettingsSave;
+      await _automaticEnqueues;
+    }
+    return response;
   }
 
   List<ImportedAudio> get _allRecordings {
@@ -1123,7 +1541,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
 
   List<ImportedAudio> get _visibleRecordings {
     final normalizedQuery = _searchQuery.trim().toLowerCase();
-    return _allRecordings.where((recording) {
+    final visible = _allRecordings.where((recording) {
+      if (recording.path == _activeRecordingPath) return false;
       final folder = _selectedFolder;
       final parent = p.dirname(recording.path);
       final inFolder =
@@ -1133,6 +1552,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
               : libraryPathKey(folder) == libraryPathKey(parent));
       return inFolder && recording.name.toLowerCase().contains(normalizedQuery);
     }).toList();
+    visible.sort((left, right) {
+      final comparison = switch (_recordingSort) {
+        _RecordingSort.newest => right.importedAt.compareTo(left.importedAt),
+        _RecordingSort.oldest => left.importedAt.compareTo(right.importedAt),
+        _RecordingSort.nameAscending => left.name.toLowerCase().compareTo(
+          right.name.toLowerCase(),
+        ),
+        _RecordingSort.nameDescending => right.name.toLowerCase().compareTo(
+          left.name.toLowerCase(),
+        ),
+      };
+      return comparison != 0
+          ? comparison
+          : libraryPathKey(left.path).compareTo(libraryPathKey(right.path));
+    });
+    return visible;
   }
 
   Future<void> _enqueueBatch(
@@ -1214,13 +1649,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
         );
       }
     } finally {
-      if (mounted) setState(() => _isPreparingQueue = false);
+      if (mounted) {
+        setState(() => _isPreparingQueue = false);
+        if (_autoQueuePending &&
+            _queueTask == null &&
+            _transcribingPath == null &&
+            !_pauseQueue) {
+          _startQueue();
+        }
+      }
     }
   }
 
   void _startQueue() {
     if (_queueTask != null || _transcribingPath != null) return;
     setState(() {
+      _autoQueuePending = false;
       _isQueueRunning = true;
       _pauseQueue = false;
       _queueError = null;
@@ -1240,9 +1684,51 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             _queueProgress.value = {};
             _jobsNotifier.value = List.of(_jobs);
           });
+          if (_autoQueuePending && !_pauseQueue && _queueError == null) {
+            _autoQueuePending = false;
+            _startQueue();
+          }
         }
       }),
     );
+  }
+
+  void _enqueueClosedRecording(String path, String model, String language) {
+    final archive = _archiveLibrary;
+    if (archive == null) return;
+    _automaticEnqueues = _automaticEnqueues
+        .then((_) async {
+          await archive.enqueueTranscriptions(
+            audioPaths: [path],
+            model: model,
+            language: language,
+          );
+          if (!mounted) return;
+          final jobs = await archive.loadTranscriptionJobs();
+          if (!mounted) return;
+          setState(() {
+            _jobs = jobs;
+            _jobsNotifier.value = jobs;
+          });
+          if (_queueTask != null ||
+              _transcribingPath != null ||
+              _isPreparingQueue) {
+            _autoQueuePending = true;
+          } else if (!_pauseQueue && _transcribingPath == null) {
+            _startQueue();
+          }
+        })
+        .catchError((Object error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  AppLocalizations.of(context)!.queueFailed('$error'),
+                ),
+              ),
+            );
+          }
+        });
   }
 
   Future<void> _runQueue() async {
@@ -1310,6 +1796,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                 }
               },
             );
+            await writeFinalTranscriptFile(
+              archive.directory,
+              job.audioPath,
+              job.id,
+              result.text,
+            );
             return QueueTranscriptionResult(
               engine: engine.id,
               text: result.text,
@@ -1366,123 +1858,163 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     await showDialog<void>(
       context: context,
       builder: (dialogContext) => ValueListenableBuilder<List<TranscriptionJob>>(
-            valueListenable: _jobsNotifier,
-            builder: (context, jobs, _) {
-              final strings = AppLocalizations.of(context)!;
-              final pending = jobs.where((job) =>
-                  job.status == TranscriptionJobStatus.waiting ||
-                  job.status == TranscriptionJobStatus.running).toList();
-              final history = jobs.where((job) =>
-                  job.status == TranscriptionJobStatus.completed ||
-                  job.status == TranscriptionJobStatus.failed).toList();
-              Future<void> changeJob(TranscriptionJob job, {required bool retry}) async {
-                try {
-                  final archive = _archiveLibrary!;
-                  if (retry) {
-                    await archive.retryTranscriptionJob(job.id);
-                  } else {
-                    await archive.removeTranscriptionJob(job.id);
-                  }
-                  await _reloadJobs(archive);
-                } catch (error) {
-                  if (dialogContext.mounted) {
-                    await showDialog<void>(
-                      context: dialogContext,
-                      builder: (context) => AlertDialog(
-                        content: Text(strings.queueFailed('$error')),
-                        actions: [TextButton(
-                          onPressed: () => Navigator.pop(context),
-                          child: Text(strings.close),
-                        )],
-                      ),
-                    );
-                  }
-                }
+        valueListenable: _jobsNotifier,
+        builder: (context, jobs, _) {
+          final strings = AppLocalizations.of(context)!;
+          final pending = jobs
+              .where(
+                (job) =>
+                    job.status == TranscriptionJobStatus.waiting ||
+                    job.status == TranscriptionJobStatus.running,
+              )
+              .toList();
+          final history = jobs
+              .where(
+                (job) =>
+                    job.status == TranscriptionJobStatus.completed ||
+                    job.status == TranscriptionJobStatus.failed,
+              )
+              .toList();
+          Future<void> changeJob(
+            TranscriptionJob job, {
+            required bool retry,
+          }) async {
+            try {
+              final archive = _archiveLibrary!;
+              if (retry) {
+                await archive.retryTranscriptionJob(job.id);
+              } else {
+                await archive.removeTranscriptionJob(job.id);
               }
-              Widget jobTile(TranscriptionJob job) {
-                final status = switch (job.status) {
-                  TranscriptionJobStatus.waiting => strings.jobWaiting,
-                  TranscriptionJobStatus.running => strings.jobRunning,
-                  TranscriptionJobStatus.completed => strings.jobCompleted,
-                  TranscriptionJobStatus.failed => strings.jobFailed,
-                };
-                return ValueListenableBuilder<Map<int, double?>>(
-                  valueListenable: _queueProgress,
-                  builder: (context, progressByJob, _) {
-                    final progress = progressByJob[job.id];
-                    return ListTile(
-                      title: Text(job.audioPath),
-                      subtitle: Text(
-                        '${job.model} / ${job.language} · $status'
-                        '${job.status == TranscriptionJobStatus.running && progress != null ? ' (${(progress * 100).round()}%)' : ''}'
-                        '${job.error == null ? '' : '\n${job.error}'}',
+              await _reloadJobs(archive);
+            } catch (error) {
+              if (dialogContext.mounted) {
+                await showDialog<void>(
+                  context: dialogContext,
+                  builder: (context) => AlertDialog(
+                    content: Text(strings.queueFailed('$error')),
+                    actions: [
+                      TextButton(
+                        onPressed: () => Navigator.pop(context),
+                        child: Text(strings.close),
                       ),
-                      isThreeLine: job.error != null,
-                      trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                        if (job.status == TranscriptionJobStatus.failed)
-                          IconButton(
-                            tooltip: strings.retryJob,
-                            onPressed: () => changeJob(job, retry: true),
-                            icon: const Icon(Icons.refresh),
-                          ),
-                        IconButton(
-                          tooltip: strings.removeJob,
-                          onPressed: job.status == TranscriptionJobStatus.running
-                              ? null
-                              : () => changeJob(job, retry: false),
-                          icon: const Icon(Icons.delete_outline),
-                        ),
-                      ]),
-                    );
-                  },
+                    ],
+                  ),
                 );
               }
-              return AlertDialog(
-        title: Text(strings.processingQueue),
-        content: SizedBox(
-          width: 650,
-          height: 400,
-          child: Column(
-              children: [
-                Text(_queueSummary(strings, jobs)),
-                Text(strings.queueFileSafetyNote),
-                if (_queueError != null)
-                  Text(strings.queueFailed('$_queueError'),
-                    style: TextStyle(color: Theme.of(context).colorScheme.error)),
-                Expanded(
-                  child: ListView.builder(
-                    itemCount: jobs.length + 2,
-                    itemBuilder: (context, index) {
-                      if (index == 0) return ListTile(title: Text(strings.queuePending(pending.length)));
-                      if (index <= pending.length) return jobTile(pending[index - 1]);
-                      if (index == pending.length + 1) return ListTile(title: Text(strings.queueHistory(history.length)));
-                      return jobTile(history[index - pending.length - 2]);
-                    },
+            }
+          }
+
+          Widget jobTile(TranscriptionJob job) {
+            final status = switch (job.status) {
+              TranscriptionJobStatus.waiting => strings.jobWaiting,
+              TranscriptionJobStatus.running => strings.jobRunning,
+              TranscriptionJobStatus.completed => strings.jobCompleted,
+              TranscriptionJobStatus.failed => strings.jobFailed,
+            };
+            return ValueListenableBuilder<Map<int, double?>>(
+              valueListenable: _queueProgress,
+              builder: (context, progressByJob, _) {
+                final progress = progressByJob[job.id];
+                return ListTile(
+                  title: Text(job.audioPath),
+                  subtitle: Text(
+                    '${job.model} / ${job.language} · $status'
+                    '${job.status == TranscriptionJobStatus.running && progress != null ? ' (${(progress * 100).round()}%)' : ''}'
+                    '${job.error == null ? '' : '\n${job.error}'}',
                   ),
+                  isThreeLine: job.error != null,
+                  trailing: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (job.status == TranscriptionJobStatus.failed)
+                        IconButton(
+                          tooltip: strings.retryJob,
+                          onPressed: () => changeJob(job, retry: true),
+                          icon: const Icon(Icons.refresh),
+                        ),
+                      IconButton(
+                        tooltip: strings.removeJob,
+                        onPressed: job.status == TranscriptionJobStatus.running
+                            ? null
+                            : () => changeJob(job, retry: false),
+                        icon: const Icon(Icons.delete_outline),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            );
+          }
+
+          return AlertDialog(
+            title: Text(strings.processingQueue),
+            content: SizedBox(
+              width: 650,
+              height: 400,
+              child: Column(
+                children: [
+                  Text(_queueSummary(strings, jobs)),
+                  Text(strings.queueFileSafetyNote),
+                  if (_queueError != null)
+                    Text(
+                      strings.queueFailed('$_queueError'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  Expanded(
+                    child: ListView.builder(
+                      itemCount: jobs.length + 2,
+                      itemBuilder: (context, index) {
+                        if (index == 0) {
+                          return ListTile(
+                            title: Text(strings.queuePending(pending.length)),
+                          );
+                        }
+                        if (index <= pending.length) {
+                          return jobTile(pending[index - 1]);
+                        }
+                        if (index == pending.length + 1) {
+                          return ListTile(
+                            title: Text(strings.queueHistory(history.length)),
+                          );
+                        }
+                        return jobTile(history[index - pending.length - 2]);
+                      },
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              if (_isQueueRunning)
+                TextButton(
+                  onPressed: _pauseQueue ? null : _pauseProcessingQueue,
+                  child: Text(
+                    _pauseQueue ? strings.pausingQueue : strings.pauseQueue,
+                  ),
+                )
+              else
+                FilledButton(
+                  onPressed:
+                      pending.any(
+                            (job) =>
+                                job.status == TranscriptionJobStatus.waiting,
+                          ) &&
+                          _transcribingPath == null &&
+                          !_isPreparingQueue
+                      ? _startQueue
+                      : null,
+                  child: Text(strings.resumeQueue),
                 ),
-              ],
-            ),
-        ),
-        actions: [
-          if (_isQueueRunning)
-            TextButton(
-              onPressed: _pauseQueue ? null : _pauseProcessingQueue,
-              child: Text(_pauseQueue ? strings.pausingQueue : strings.pauseQueue),
-            )
-          else
-            FilledButton(
-              onPressed: pending.any((job) => job.status == TranscriptionJobStatus.waiting) &&
-                      _transcribingPath == null && !_isPreparingQueue
-                  ? _startQueue : null,
-              child: Text(strings.resumeQueue),
-            ),
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: Text(strings.close),
-          ),
-        ],
-      );
-            },
+              TextButton(
+                onPressed: () => Navigator.pop(context),
+                child: Text(strings.close),
+              ),
+            ],
+          );
+        },
       ),
     );
   }
@@ -1572,11 +2104,79 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     }
   }
 
+  Future<void> _recoverAudio() async {
+    final strings = AppLocalizations.of(context)!;
+    final selected = await openFile(
+      acceptedTypeGroups: [
+        XTypeGroup(label: strings.audioFiles, extensions: ['wav']),
+      ],
+    );
+    if (selected == null || !mounted) return;
+    await _recoverSelectedAudio(selected.path);
+  }
+
+  Future<void> _recoverSelectedAudio(String path) async {
+    final strings = AppLocalizations.of(context)!;
+    setState(() => _isImporting = true);
+    try {
+      final recovered = await recoverWavRecording(File(path));
+      if (recovered == null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context)
+              .showSnackBar(SnackBar(content: Text(strings.recoveryNotNeeded)));
+        }
+        return;
+      }
+      final library = _archiveLibrary;
+      if (library == null) throw StateError('Library is not ready');
+      await library.addIndividualFiles([recovered.path]);
+      if (!mounted) return;
+      setState(() {
+        _individualFiles.add(recovered.path);
+        _libraryRevision++;
+        _selectedFolder = p.dirname(recovered.path);
+      });
+      await _refreshFolders();
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(strings.recoverySaved(recovered.path))),
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(strings.recoveryFailed('$error'))),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _isImporting = false);
+    }
+  }
+
   Future<void> _showAboutDialog(BuildContext context) {
     return showDialog<void>(
       context: context,
       builder: (context) => const _VoiceTraceAboutDialog(),
     );
+  }
+
+  void _setThemeMode(ThemeMode value) {
+    widget.onThemeChanged(value);
+    final archive = _archiveLibrary;
+    if (archive == null) return;
+    archive
+        .saveSetting('theme', value == ThemeMode.dark ? 'dark' : 'light')
+        .catchError((Object error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  AppLocalizations.of(context)!.settingsSaveFailed('$error'),
+                ),
+              ),
+            );
+          }
+        });
   }
 
   Future<void> _showSettings() => showDialog<void>(
@@ -1585,11 +2185,919 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
     builder: (context) => _SettingsDialog(
       themeMode: widget.themeMode,
       locale: widget.locale,
-      onThemeChanged: widget.onThemeChanged,
+      onThemeChanged: _setThemeMode,
       onLocaleChanged: widget.onLocaleChanged,
       settingsDirectory: _supportDirectory,
+      recordingDirectory: _recordingDirectory,
+      defaultRecordingDirectory: _archiveLibrary == null
+          ? null
+          : Directory(
+              '${_archiveLibrary!.directory.path}${Platform.pathSeparator}Recordings',
+            ),
+      onRecordingDirectoryChanged: _setRecordingDirectory,
+      recordingActive: _activeRecording != null || _activeVarRecording != null,
     ),
   );
+
+  Future<void> _setRecordingDirectory(Directory? selected) async {
+    if (_activeRecording != null || _activeVarRecording != null) {
+      throw StateError('Stop recording before changing its folder.');
+    }
+    final archive = _archiveLibrary;
+    final support = _supportDirectory;
+    if (archive == null || support == null) return;
+    final defaultDirectory = Directory(
+      '${archive.directory.path}${Platform.pathSeparator}Recordings',
+    );
+    final directory = selected ?? defaultDirectory;
+    final folders = {..._folders, directory.path}.toList();
+    await directory.create(recursive: true);
+    await archive.saveFolders(folders);
+    await RecordingDirectoryPreference(
+      support,
+      defaultDirectory,
+    ).save(selected);
+    if (!mounted) return;
+    setState(() {
+      _recordingDirectory = directory;
+      _folders
+        ..clear()
+        ..addAll(folders);
+    });
+    await _refreshFolders();
+  }
+
+  Future<List<String>> _installedRecordingModels() async {
+    final directory = _modelDirectory;
+    if (directory == null) return [];
+    final store = WhisperModelStore(directory);
+    final installed = <String>[];
+    for (final model in whisperModels) {
+      if (await store.fileFor(model).exists()) installed.add(model.id);
+    }
+    return installed;
+  }
+
+  Future<void> _showNormalRecordingSetup() async {
+    final directory = _recordingDirectory;
+    final archive = _archiveLibrary;
+    if (directory == null || archive == null) return;
+    final defaultDirectory = recordingModeDirectory(
+      directory,
+      voiceActivated: false,
+    );
+    final offlineModels = await _installedRecordingModels();
+    if (!mounted) return;
+    final profile = await showDialog<RecordingProfile>(
+      context: context,
+      builder: (context) => RecordingSetupDialog(
+        offlineModelName: _whisperSelection?.model.id,
+        offlineModels: offlineModels,
+        initialProfile:
+            _savedNormalProfile ??
+            RecordingProfile(
+              directory: defaultDirectory.path,
+              namePattern: RecordingProfile.defaultPattern,
+            ),
+        defaultDirectory: defaultDirectory,
+      ),
+    );
+    if (profile != null && mounted) {
+      await _startRecording(profile, saveProfile: true);
+    }
+  }
+
+  Future<void> _showVarRecordingSetup() async {
+    final directory = _recordingDirectory;
+    final archive = _archiveLibrary;
+    if (directory == null || archive == null) return;
+    final defaultDirectory = recordingModeDirectory(
+      directory,
+      voiceActivated: true,
+    );
+    final offlineModels = await _installedRecordingModels();
+    if (!mounted) return;
+    final profile = await showDialog<VarProfile>(
+      context: context,
+      builder: (context) => RecordingSetupDialog(
+        voiceActivated: true,
+        offlineModelName: _whisperSelection?.model.id,
+        offlineModels: offlineModels,
+        initialProfile:
+            _savedVarProfile ??
+            VarProfile(
+              directory: defaultDirectory.path,
+              namePattern: 'VAR-[YYYY-MM-DD]_[HH-MM-SS]_[00001]',
+            ),
+        defaultDirectory: defaultDirectory,
+      ),
+    );
+    if (profile != null && mounted) {
+      await _startVarRecording(profile);
+    }
+  }
+
+  String? _autoTranscriptionModel(RecordingProfile profile) {
+    if (!profile.autoTranscribe) return null;
+    final model = profile.offlineModelId ?? _whisperSelection?.model.id;
+    if (model == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            AppLocalizations.of(context)!.autoTranscribeUnavailable,
+          ),
+        ),
+      );
+    }
+    return model;
+  }
+
+  String _recordingLanguageFor(String? modelId) {
+    if (_defaultLanguage == 'auto' || modelId == null) {
+      return _defaultLanguage;
+    }
+    final models = whisperModels.where((model) => model.id == modelId);
+    return models.isNotEmpty && models.first.supportsLanguage(_defaultLanguage)
+        ? _defaultLanguage
+        : 'auto';
+  }
+
+  LiveTranscriptionSession? _createLiveSession(
+    String? modelId,
+    String language,
+  ) {
+    _livePreview.value = const LiveTranscriptPreview();
+    final models = whisperModels.where((model) => model.id == modelId);
+    final modelDirectory = _modelDirectory;
+    final support = _supportDirectory;
+    if (models.isEmpty || modelDirectory == null || support == null) {
+      return null;
+    }
+    final model = models.first;
+    final store = WhisperModelStore(modelDirectory);
+    final missingModelMessage = AppLocalizations.of(context)!.modelMissing;
+    Future<RuntimePaths>? runtime;
+    return LiveTranscriptionSession(
+      onUpdate: (preview) {
+        if (mounted) _livePreview.value = preview;
+      },
+      transcribe: (pcm) async {
+        if (!await store.isValid(model)) {
+          throw StateError(missingModelMessage);
+        }
+        final paths = await (runtime ??= RuntimeManager(support)
+            .ensureInstalled((_, _) {}));
+        final settings = await TranscriptionSettingsStore(support).load();
+        final engine = WhisperCppEngine(
+          executable: paths.whisper,
+          ffmpeg: paths.ffmpeg,
+          threads: settings.threadBudget(Platform.numberOfProcessors),
+        );
+        return transcribePcmWindow(
+          pcm,
+          engine: engine,
+          modelPath: store.fileFor(model).path,
+          language: language,
+        );
+      },
+    );
+  }
+
+  void _addLivePcm(Uint8List bytes) {
+    try {
+      _liveSession?.add(bytes);
+    } catch (error) {
+      _liveSession?.close();
+      _liveSession = null;
+      if (mounted) _livePreview.value = LiveTranscriptPreview(error: error);
+    }
+  }
+
+  Future<void> _saveLiveTranscript(
+    String? audioPath,
+    String? model,
+    String? language,
+  ) async {
+    final text = _livePreview.value.text.trim();
+    final archive = _archiveLibrary;
+    if (audioPath == null || text.isEmpty || archive == null) return;
+    try {
+      await saveLiveRecordingTranscript(
+        archive,
+        audioPath: audioPath,
+        model: model ?? '',
+        text: text,
+        language: language,
+      );
+      if (mounted) setState(() => _transcriptPaths.add(audioPath));
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.saveTranscriptFailed('$error'),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _startVarRecording(VarProfile profile) async {
+    if (_recordingBusy ||
+        _activeRecording != null ||
+        _activeVarRecording != null) {
+      return;
+    }
+    setState(() => _recordingBusy = true);
+    try {
+      final archive = _archiveLibrary;
+      if (archive == null) return;
+      final transcriptionModel = _autoTranscriptionModel(profile);
+      final liveModel = profile.liveTranscribe
+          ? profile.offlineModelId ?? _whisperSelection?.model.id
+          : null;
+      final liveLanguage = _recordingLanguageFor(liveModel);
+      final folders = {..._folders, profile.directory}.toList();
+      await archive.saveFolders(folders);
+      if (mounted) {
+        setState(() {
+          _folders
+            ..clear()
+            ..addAll(folders);
+        });
+      }
+      late final VoiceActivatedRecording session;
+      session = VoiceActivatedRecording(
+        profile,
+        onPcm: _liveWaveform.addPcm,
+        onRecordedPcm: _addLivePcm,
+        onSegmentChanged: () {
+          if (!mounted || _activeVarRecording != session) return;
+          final wasWriting = _activeRecordingPath != null;
+          if (session.currentPath != null) {
+            _varLiveTranscriptAudioPath ??= session.currentPath;
+            _liveWaveform.startSegment(session.segmentCount);
+          } else if (wasWriting) {
+            _liveWaveform.endSegment();
+          }
+          setState(() => _activeRecordingPath = session.currentPath);
+          if (wasWriting && session.currentPath == null) {
+            _liveSession?.endSegment();
+            unawaited(_refreshFolders());
+            final model = _recordingTranscriptionModel;
+            final language = _recordingTranscriptionLanguage;
+            final path = session.lastSegmentPath;
+            if (session.unexpectedStop == null &&
+                path != null &&
+                model != null &&
+                language != null) {
+              _enqueueClosedRecording(path, model, language);
+            }
+          }
+        },
+        onUnexpectedStop: (_) {
+          if (mounted && !_recordingBusy && _activeVarRecording == session) {
+            unawaited(_stopVarRecording());
+          }
+        },
+      );
+      try {
+        _liveWaveform.reset();
+        _varLiveTranscriptAudioPath = null;
+        _liveSession = _createLiveSession(liveModel, liveLanguage);
+        await session.start();
+        _varLiveTranscriptAudioPath ??= session.currentPath;
+        if (!mounted) {
+          await session.dispose();
+          return;
+        }
+        setState(() {
+          _activeVarRecording = session;
+          _varThreshold = profile.threshold;
+          _varSilenceSeconds = profile.silenceSeconds;
+          _activeRecordingPath = session.currentPath;
+          _activeMicrophoneName = profile.microphoneName;
+          _activeMicrophoneId = profile.microphoneId;
+          _recordingStartedAt = DateTime.now();
+          _recordingTranscriptionModel = transcriptionModel;
+          _recordingLiveTranscriptionModel = liveModel;
+          _recordingLiveTranscriptionLanguage = liveLanguage;
+          _recordingTranscriptionLanguage = _recordingLanguageFor(
+            transcriptionModel,
+          );
+        });
+      } catch (_) {
+        _liveSession?.close();
+        _liveSession = null;
+        await session.dispose();
+        rethrow;
+      }
+      try {
+        await archive.saveSetting('var_recording_profile', profile.encode());
+        if (mounted) setState(() => _savedVarProfile = profile);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.profileSaveFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _recordingBusy = false);
+        if (_activeVarRecording?.unexpectedStop != null) {
+          unawaited(_stopVarRecording());
+        } else if (_activeVarRecording != null) {
+          unawaited(_showActiveRecordingDialog());
+        }
+      }
+    }
+  }
+
+  Future<bool> _stopVarRecording() async {
+    final active = _activeVarRecording;
+    if (_recordingBusy || active == null) return false;
+    setState(() => _recordingBusy = true);
+    try {
+      try {
+        await active.stop();
+        await _saveLiveTranscript(
+          _varLiveTranscriptAudioPath,
+          _recordingLiveTranscriptionModel,
+          _recordingLiveTranscriptionLanguage,
+        );
+      } finally {
+        _liveSession?.close();
+        _liveSession = null;
+        _varLiveTranscriptAudioPath = null;
+        _activeRecordingPath = null;
+        _activeMicrophoneName = null;
+        _activeMicrophoneId = null;
+        _recordingStartedAt = null;
+        _recordingTranscriptionModel = null;
+        _recordingLiveTranscriptionModel = null;
+        _recordingLiveTranscriptionLanguage = null;
+        _recordingTranscriptionLanguage = null;
+        try {
+          await active.dispose();
+          _activeVarRecording = null;
+          _dismissRecordingDialog();
+        } finally {
+          await _refreshFolders();
+        }
+      }
+      if (active.unexpectedStop != null && mounted) {
+        final stop = active.unexpectedStop!;
+        final strings = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              stop.reason == RecordStopReason.routeChange
+                  ? strings.microphoneDisconnected
+                  : strings.recordingFailed(stop.error ?? stop.reason.name),
+            ),
+          ),
+        );
+      }
+      return true;
+    } catch (error) {
+      if (mounted) {
+        final strings = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              active.unexpectedStop?.reason == RecordStopReason.routeChange
+                  ? strings.microphoneDisconnected
+                  : strings.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _recordingBusy = false);
+    }
+  }
+
+  void _updateVarThreshold(double value) {
+    final active = _activeVarRecording;
+    if (active == null) return;
+    active.setThreshold(value);
+    setState(() => _varThreshold = value);
+  }
+
+  void _updateVarSilence(int value) {
+    final active = _activeVarRecording;
+    if (active == null) return;
+    active.setSilenceSeconds(value);
+    setState(() => _varSilenceSeconds = value);
+  }
+
+  void _saveVarMonitoringSettings() {
+    final active = _activeVarRecording;
+    final archive = _archiveLibrary;
+    if (active == null || archive == null) return;
+    final previous = _savedVarProfile ?? active.profile;
+    final profile = VarProfile(
+      directory: previous.directory,
+      namePattern: previous.namePattern,
+      microphoneId: previous.microphoneId,
+      microphoneName: previous.microphoneName,
+      autoTranscribe: previous.autoTranscribe,
+      liveTranscribe: previous.liveTranscribe,
+      offlineModelId: previous.offlineModelId,
+      threshold: _varThreshold,
+      prebufferMilliseconds: previous.prebufferMilliseconds,
+      silenceSeconds: _varSilenceSeconds,
+    );
+    _varSettingsSave = _varSettingsSave.then((_) async {
+      try {
+        await archive.saveSetting('var_recording_profile', profile.encode());
+        if (mounted) setState(() => _savedVarProfile = profile);
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.profileSaveFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
+    });
+  }
+
+  Future<void> _switchRecordingMicrophone(InputDevice? device) async {
+    final normal = _activeRecording;
+    final voiceActivated = _activeVarRecording;
+    if (_recordingBusy || (normal == null && voiceActivated == null)) {
+      throw StateError('Recording is not active.');
+    }
+    setState(() => _recordingBusy = true);
+    try {
+      if (normal != null) {
+        await normal.switchMicrophone(device);
+      } else {
+        await voiceActivated!.switchMicrophone(device);
+      }
+      if (!mounted) return;
+      setState(() {
+        _activeMicrophoneId = device?.id;
+        _activeMicrophoneName = device?.label;
+      });
+      final archive = _archiveLibrary;
+      if (archive == null) return;
+      final RecordingProfile profile;
+      final String key;
+      if (normal != null) {
+        final previous = _activeNormalProfile ?? _savedNormalProfile!;
+        profile = RecordingProfile(
+          directory: previous.directory,
+          namePattern: previous.namePattern,
+          microphoneId: device?.id,
+          microphoneName: device?.label,
+          autoTranscribe: previous.autoTranscribe,
+          liveTranscribe: previous.liveTranscribe,
+          offlineModelId: previous.offlineModelId,
+        );
+        key = 'normal_recording_profile';
+      } else {
+        await _varSettingsSave;
+        final previous = _savedVarProfile ?? voiceActivated!.profile;
+        profile = VarProfile(
+          directory: previous.directory,
+          namePattern: previous.namePattern,
+          microphoneId: device?.id,
+          microphoneName: device?.label,
+          autoTranscribe: previous.autoTranscribe,
+          liveTranscribe: previous.liveTranscribe,
+          offlineModelId: previous.offlineModelId,
+          threshold: _varThreshold,
+          prebufferMilliseconds: previous.prebufferMilliseconds,
+          silenceSeconds: _varSilenceSeconds,
+        );
+        key = 'var_recording_profile';
+      }
+      try {
+        await archive.saveSetting(key, profile.encode());
+        if (mounted) {
+          setState(() {
+            if (normal != null) {
+              _savedNormalProfile = profile;
+              _activeNormalProfile = profile;
+            } else {
+              _savedVarProfile = profile as VarProfile;
+            }
+          });
+        }
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.profileSaveFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _recordingBusy = false);
+        if (normal?.unexpectedStop != null) {
+          unawaited(_stopRecording());
+        } else if (voiceActivated?.unexpectedStop != null) {
+          unawaited(_stopVarRecording());
+        }
+      }
+    }
+  }
+
+  Future<bool?> _savedMicrophoneAvailable(RecordingProfile profile) async {
+    if (profile.microphoneId == null) return true;
+    final recorder = AudioRecorder();
+    try {
+      final devices = await recorder.listInputDevices();
+      if (devices.any((device) => device.id == profile.microphoneId)) {
+        return true;
+      }
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.microphoneFallback(
+                profile.microphoneName ?? profile.microphoneId!,
+              ),
+            ),
+          ),
+        );
+      }
+      return false;
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.microphoneLoadFailed('$error'),
+            ),
+          ),
+        );
+      }
+      return null;
+    } finally {
+      await recorder.dispose();
+    }
+  }
+
+  Future<void> _quickRecord() async {
+    if (_activeRecording != null || _activeVarRecording != null) {
+      await _showActiveRecordingDialog();
+      return;
+    }
+    final profile = _savedNormalProfile;
+    if (profile == null) {
+      await _showNormalRecordingSetup();
+      return;
+    }
+    final available = await _savedMicrophoneAvailable(profile);
+    if (available == null || !mounted) return;
+    final selectedProfile = available
+        ? profile
+        : RecordingProfile(
+            directory: profile.directory,
+            namePattern: profile.namePattern,
+            autoTranscribe: profile.autoTranscribe,
+            liveTranscribe: profile.liveTranscribe,
+            offlineModelId: profile.offlineModelId,
+          );
+    await _startRecording(selectedProfile, saveProfile: !available);
+  }
+
+  Future<void> _quickVarRecord() async {
+    if (_activeRecording != null || _activeVarRecording != null) {
+      await _showActiveRecordingDialog();
+      return;
+    }
+    final profile = _savedVarProfile;
+    if (profile == null) {
+      await _showVarRecordingSetup();
+      return;
+    }
+    final available = await _savedMicrophoneAvailable(profile);
+    if (available == null || !mounted) return;
+    await _startVarRecording(
+      available
+          ? profile
+          : VarProfile(
+              directory: profile.directory,
+              namePattern: profile.namePattern,
+              autoTranscribe: profile.autoTranscribe,
+              liveTranscribe: profile.liveTranscribe,
+              offlineModelId: profile.offlineModelId,
+              threshold: profile.threshold,
+              prebufferMilliseconds: profile.prebufferMilliseconds,
+              silenceSeconds: profile.silenceSeconds,
+            ),
+    );
+  }
+
+  Future<void> _showActiveRecordingDialog() async {
+    if (_recordingDialogOpen || !mounted) return;
+    final normal = _activeRecording;
+    final voiceActivated = _activeVarRecording;
+    if (normal == null && voiceActivated == null) return;
+    _recordingDialogOpen = true;
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (dialogContext) {
+          _recordingDialogContext = dialogContext;
+          return LiveRecordingDialog(
+            waveform: _liveWaveform,
+            startedAt: _recordingStartedAt ?? DateTime.now(),
+            microphoneName: _activeMicrophoneName,
+            microphoneId: _activeMicrophoneId,
+            onMicrophoneChanged: _switchRecordingMicrophone,
+            normalRecording: normal,
+            varRecording: voiceActivated,
+            offlineTranscriptionModel: _recordingTranscriptionModel,
+            liveTranscriptionModel: _recordingLiveTranscriptionModel,
+            liveTranscriptionEnabled: _recordingLiveTranscriptionModel != null,
+            livePreview: _livePreview,
+            currentPath: () => _activeRecordingPath,
+            recordedDuration: () =>
+                normal?.recordedDuration ??
+                (voiceActivated?.currentPath == null
+                    ? voiceActivated?.lastSegmentDuration
+                    : voiceActivated?.currentDuration) ??
+                Duration.zero,
+            isPaused: () => _recordingPaused,
+            isBusy: () => _recordingBusy,
+            onStop: normal != null ? _stopRecording : _stopVarRecording,
+            onDiscard: normal != null
+                ? () => _stopRecording(discard: true)
+                : null,
+            onPause: _toggleRecordingPause,
+            threshold: _varThreshold,
+            silenceSeconds: _varSilenceSeconds,
+            onThresholdChanged: _updateVarThreshold,
+            onSilenceChanged: _updateVarSilence,
+            onVarSettingsSaved: _saveVarMonitoringSettings,
+          );
+        },
+      );
+    } finally {
+      _recordingDialogContext = null;
+      _recordingDialogOpen = false;
+    }
+  }
+
+  void _dismissRecordingDialog() {
+    final dialogContext = _recordingDialogContext;
+    if (dialogContext != null && dialogContext.mounted) {
+      Navigator.of(dialogContext).removeRoute(ModalRoute.of(dialogContext)!);
+    }
+  }
+
+  Future<void> _startRecording(
+    RecordingProfile profile, {
+    bool saveProfile = false,
+  }) async {
+    if (_recordingBusy) return;
+    setState(() => _recordingBusy = true);
+    try {
+      if (_activeRecording != null || _activeVarRecording != null) return;
+      final archive = _archiveLibrary;
+      if (archive == null) return;
+      final transcriptionModel = _autoTranscriptionModel(profile);
+      final liveModel = profile.liveTranscribe
+          ? profile.offlineModelId ?? _whisperSelection?.model.id
+          : null;
+      final liveLanguage = _recordingLanguageFor(liveModel);
+      final folders = {..._folders, profile.directory}.toList();
+      await archive.saveFolders(folders);
+      if (mounted) {
+        setState(() {
+          _folders
+            ..clear()
+            ..addAll(folders);
+        });
+      }
+      late final WavRecording recording;
+      recording = WavRecording(
+        Directory(profile.directory),
+        namePattern: profile.namePattern,
+        microphoneId: profile.microphoneId,
+        onPcm: (bytes) {
+          _liveWaveform.addPcm(bytes);
+          _addLivePcm(bytes);
+        },
+        onUnexpectedStop: (_) {
+          if (mounted && !_recordingBusy && _activeRecording == recording) {
+            unawaited(_stopRecording());
+          }
+        },
+      );
+      try {
+        _liveWaveform.reset();
+        _liveSession = _createLiveSession(liveModel, liveLanguage);
+        final file = await recording.start();
+        if (!mounted) {
+          await recording.dispose();
+          return;
+        }
+        setState(() {
+          _activeRecording = recording;
+          _activeNormalProfile = profile;
+          _activeRecordingPath = file.path;
+          _activeMicrophoneName = profile.microphoneName;
+          _activeMicrophoneId = profile.microphoneId;
+          _recordingStartedAt = DateTime.now();
+          _recordingPaused = false;
+          _recordingTranscriptionModel = transcriptionModel;
+          _recordingLiveTranscriptionModel = liveModel;
+          _recordingLiveTranscriptionLanguage = liveLanguage;
+          _recordingTranscriptionLanguage = _recordingLanguageFor(
+            transcriptionModel,
+          );
+        });
+      } catch (_) {
+        _liveSession?.close();
+        _liveSession = null;
+        await recording.dispose();
+        rethrow;
+      }
+      if (saveProfile) {
+        try {
+          await archive.saveSetting(
+            'normal_recording_profile',
+            profile.encode(),
+          );
+          if (mounted) setState(() => _savedNormalProfile = profile);
+        } catch (error) {
+          if (mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  AppLocalizations.of(context)!.profileSaveFailed('$error'),
+                ),
+              ),
+            );
+          }
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _recordingBusy = false);
+        if (_activeRecording?.unexpectedStop != null) {
+          unawaited(_stopRecording());
+        } else if (_activeRecording != null) {
+          unawaited(_showActiveRecordingDialog());
+        }
+      }
+    }
+  }
+
+  Future<void> _toggleRecordingPause() async {
+    final active = _activeRecording;
+    if (active == null || _recordingBusy) return;
+    setState(() => _recordingBusy = true);
+    try {
+      if (_recordingPaused) {
+        await active.resume();
+        if (mounted) {
+          setState(() => _recordingPaused = false);
+        }
+      } else {
+        await active.pause();
+        if (mounted) {
+          setState(() => _recordingPaused = true);
+        }
+      }
+    } catch (error) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              AppLocalizations.of(context)!.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _recordingBusy = false);
+        if (_activeRecording?.unexpectedStop != null) {
+          unawaited(_stopRecording());
+        }
+      }
+    }
+  }
+
+  Future<bool> _stopRecording({bool discard = false}) async {
+    final active = _activeRecording;
+    if (_recordingBusy || active == null) return false;
+    final model = _recordingTranscriptionModel;
+    final language = _recordingTranscriptionLanguage;
+    File? closedFile;
+    setState(() => _recordingBusy = true);
+    try {
+      try {
+        if (discard) {
+          await active.discard();
+        } else {
+          closedFile = await active.stop();
+          await _saveLiveTranscript(
+            closedFile?.path ?? _activeRecordingPath,
+            _recordingLiveTranscriptionModel,
+            _recordingLiveTranscriptionLanguage,
+          );
+        }
+      } finally {
+        _liveSession?.close();
+        _liveSession = null;
+        _activeRecordingPath = null;
+        _activeMicrophoneName = null;
+        _activeMicrophoneId = null;
+        _activeNormalProfile = null;
+        _recordingStartedAt = null;
+        _recordingPaused = false;
+        _recordingTranscriptionModel = null;
+        _recordingLiveTranscriptionModel = null;
+        _recordingLiveTranscriptionLanguage = null;
+        _recordingTranscriptionLanguage = null;
+        try {
+          await active.dispose();
+          _activeRecording = null;
+          _dismissRecordingDialog();
+        } finally {
+          await _refreshFolders();
+        }
+      }
+      if (closedFile != null &&
+          active.unexpectedStop == null &&
+          model != null &&
+          language != null) {
+        _enqueueClosedRecording(closedFile.path, model, language);
+      }
+      if (active.unexpectedStop != null && mounted) {
+        final stop = active.unexpectedStop!;
+        final strings = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              stop.reason == RecordStopReason.routeChange
+                  ? strings.microphoneDisconnected
+                  : strings.recordingFailed(stop.error ?? stop.reason.name),
+            ),
+          ),
+        );
+      }
+      return true;
+    } catch (error) {
+      if (mounted) {
+        final strings = AppLocalizations.of(context)!;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              active.unexpectedStop?.reason == RecordStopReason.routeChange
+                  ? strings.microphoneDisconnected
+                  : strings.recordingFailed('$error'),
+            ),
+          ),
+        );
+      }
+      return false;
+    } finally {
+      if (mounted) setState(() => _recordingBusy = false);
+    }
+  }
 
   String _extensionOf(String fileName) {
     final separator = fileName.lastIndexOf('.');
@@ -1658,14 +3166,24 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
             }),
             onRemoveFolder: _removeFolder,
             onSettings: _showSettings,
+            recordingDirectory: _recordingDirectory?.path,
+            onRecord: _quickRecord,
+            onNormalSettings: _showNormalRecordingSetup,
+            onVarRecord: _quickVarRecord,
+            onVarSettings: _showVarRecordingSetup,
+            onReturnToRecording: _showActiveRecordingDialog,
+            activeRecording: _activeRecording,
+            activeVarRecording: _activeVarRecording,
+            recordingBusy: _recordingBusy,
+            libraryReady: _archiveLibrary != null,
           ),
           Semantics(
             label: strings.resizeFolderPane,
             onIncrease: () => setState(() {
-              _sidebarWidth = (_sidebarWidth + 20).clamp(180, 480);
+              _sidebarWidth = (_sidebarWidth + 20).clamp(_minSidebarWidth, 480);
             }),
             onDecrease: () => setState(() {
-              _sidebarWidth = (_sidebarWidth - 20).clamp(180, 480);
+              _sidebarWidth = (_sidebarWidth - 20).clamp(_minSidebarWidth, 480);
             }),
             child: Focus(
               onKeyEvent: (node, event) {
@@ -1679,7 +3197,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                     : 0.0;
                 if (delta == 0) return KeyEventResult.ignored;
                 setState(
-                  () => _sidebarWidth = (_sidebarWidth + delta).clamp(180, 480),
+                  () => _sidebarWidth = (_sidebarWidth + delta).clamp(
+                    _minSidebarWidth,
+                    480,
+                  ),
                 );
                 return KeyEventResult.handled;
               },
@@ -1689,7 +3210,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                   behavior: HitTestBehavior.opaque,
                   onHorizontalDragUpdate: (details) => setState(() {
                     _sidebarWidth = (_sidebarWidth + details.delta.dx).clamp(
-                      180,
+                      _minSidebarWidth,
                       480,
                     );
                   }),
@@ -1704,6 +3225,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
               children: [
                 _TopBar(
                   onImport: _importAudio,
+                  onRecover: _recoverAudio,
                   onAddFolder: _addFolder,
                   onSelectModel: _selectModel,
                   onOpenLibrary: _openLibrary,
@@ -1714,16 +3236,21 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                       _whisperSelection?.model.languages ?? whisperLanguages,
                   onDefaultLanguageChanged: _setDefaultLanguage,
                   isImporting: _isImporting,
+                  recordingActive:
+                      _activeRecording != null || _activeVarRecording != null,
                   libraryReady: _archiveLibrary != null,
                 ),
                 Expanded(
                   child: Padding(
-                    padding: const EdgeInsets.fromLTRB(32, 28, 32, 20),
+                    padding: const EdgeInsets.fromLTRB(32, 16, 32, 12),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         _LibraryHeader(
                           recordingCount: _visibleRecordings.length,
+                          sort: _recordingSort,
+                          onSortChanged: (sort) =>
+                              setState(() => _recordingSort = sort),
                         ),
                         if (_folderLoadError != null)
                           Text(
@@ -1741,7 +3268,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                               color: Theme.of(context).colorScheme.error,
                             ),
                           ),
-                        const SizedBox(height: 22),
+                        if (_recoverablePaths.isNotEmpty)
+                          Text(
+                            strings.recoverableRecordings(
+                              _recoverablePaths.length,
+                            ),
+                            style: TextStyle(
+                              color: Theme.of(context).colorScheme.error,
+                            ),
+                          ),
+                        const SizedBox(height: 12),
                         if (_selectedFolder != null)
                           Text(
                             _selectedFolder!,
@@ -1866,9 +3402,29 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                                     Text(strings.processingQueue),
                                     Text(
                                       strings.queueBadge(
-                                        _jobs.where((job) => job.status == TranscriptionJobStatus.completed || job.status == TranscriptionJobStatus.failed).length,
+                                        _jobs
+                                            .where(
+                                              (job) =>
+                                                  job.status ==
+                                                      TranscriptionJobStatus
+                                                          .completed ||
+                                                  job.status ==
+                                                      TranscriptionJobStatus
+                                                          .failed,
+                                            )
+                                            .length,
                                         _jobs.length,
-                                        _jobs.where((job) => job.status == TranscriptionJobStatus.waiting || job.status == TranscriptionJobStatus.running).length,
+                                        _jobs
+                                            .where(
+                                              (job) =>
+                                                  job.status ==
+                                                      TranscriptionJobStatus
+                                                          .waiting ||
+                                                  job.status ==
+                                                      TranscriptionJobStatus
+                                                          .running,
+                                            )
+                                            .length,
                                       ),
                                     ),
                                   ],
@@ -1903,11 +3459,24 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                               ),
                           ],
                         ),
-                        _SearchField(
-                          onChanged: (value) =>
-                              setState(() => _searchQuery = value),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _SearchField(
+                                onChanged: (value) =>
+                                    setState(() => _searchQuery = value),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: strings.searchTranscripts,
+                              onPressed: _archiveLibrary == null
+                                  ? null
+                                  : _searchTranscripts,
+                              icon: const Icon(Icons.text_snippet_outlined),
+                            ),
+                          ],
                         ),
-                        const SizedBox(height: 20),
+                        const SizedBox(height: 10),
                         Expanded(
                           child: visibleRecordings.isEmpty
                               ? _EmptyLibrary(
@@ -1918,6 +3487,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage> {
                                 )
                               : _RecordingList(
                                   recordings: visibleRecordings,
+                                  recoverablePaths: _recoverablePaths,
+                                  onRecover: (recording) =>
+                                      _recoverSelectedAudio(recording.path),
                                   onRemove: _removeFromLibrary,
                                   isFolderRecording: (recording) =>
                                       _folderRecordings.any(
@@ -1981,6 +3553,8 @@ class ImportedAudio {
   final int sizeBytes;
   final DateTime importedAt;
 }
+
+enum _RecordingSort { newest, oldest, nameAscending, nameDescending }
 
 enum _ExportConflictAction { skip, rename, overwrite }
 
@@ -2518,6 +4092,10 @@ class _SettingsDialog extends StatefulWidget {
     required this.onThemeChanged,
     required this.onLocaleChanged,
     required this.settingsDirectory,
+    required this.recordingDirectory,
+    required this.defaultRecordingDirectory,
+    required this.onRecordingDirectoryChanged,
+    required this.recordingActive,
   });
 
   final ThemeMode themeMode;
@@ -2525,6 +4103,10 @@ class _SettingsDialog extends StatefulWidget {
   final ValueChanged<ThemeMode> onThemeChanged;
   final ValueChanged<Locale> onLocaleChanged;
   final Directory? settingsDirectory;
+  final Directory? recordingDirectory;
+  final Directory? defaultRecordingDirectory;
+  final Future<void> Function(Directory?) onRecordingDirectoryChanged;
+  final bool recordingActive;
 
   @override
   State<_SettingsDialog> createState() => _SettingsDialogState();
@@ -2535,6 +4117,28 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   late Locale _locale = widget.locale;
   RuntimeOverrides _overrides = const RuntimeOverrides();
   Object? _runtimeError;
+  Directory? _recordingDirectory;
+  Object? _recordingError;
+
+  Future<void> _changeRecordingDirectory(bool reset) async {
+    try {
+      final path = reset ? null : await getDirectoryPath();
+      if (!reset && path == null) {
+        return;
+      }
+      final directory = path == null ? null : Directory(path);
+      await widget.onRecordingDirectoryChanged(directory);
+      if (mounted) {
+        setState(() {
+          _recordingDirectory = directory ?? widget.defaultRecordingDirectory;
+          _recordingError = null;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _recordingError = error);
+    }
+  }
+
   TranscriptionSettings _transcriptionSettings = const TranscriptionSettings();
   Object? _transcriptionSettingsError;
   bool _settingsReady = false;
@@ -2543,6 +4147,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
   @override
   void initState() {
     super.initState();
+    _recordingDirectory = widget.recordingDirectory;
     _loadOverrides();
     _loadTranscriptionSettings();
   }
@@ -2808,6 +4413,51 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                     ),
                   const SizedBox(height: 20),
                   Text(
+                    strings.recordingFolder,
+                    style: Theme.of(context).textTheme.titleSmall,
+                  ),
+                  ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    title: Text(strings.recordingFolder),
+                    subtitle: Text(
+                      _recordingDirectory?.path ?? strings.automatic,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                    ),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: strings.chooseRecordingFolder,
+                          onPressed:
+                              widget.defaultRecordingDirectory == null ||
+                                  widget.recordingActive
+                              ? null
+                              : () => _changeRecordingDirectory(false),
+                          icon: const Icon(Icons.folder_open),
+                        ),
+                        IconButton(
+                          tooltip: strings.resetRecordingFolder,
+                          onPressed:
+                              widget.recordingActive ||
+                                  _recordingDirectory?.path ==
+                                      widget.defaultRecordingDirectory?.path
+                              ? null
+                              : () => _changeRecordingDirectory(true),
+                          icon: const Icon(Icons.restart_alt),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (_recordingError != null)
+                    Text(
+                      strings.recordingFailed('$_recordingError'),
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                  const SizedBox(height: 20),
+                  Text(
                     strings.runtimeSettings,
                     style: Theme.of(context).textTheme.titleSmall,
                   ),
@@ -2855,6 +4505,16 @@ class _LibrarySidebar extends StatelessWidget {
     required this.onToggleFolder,
     required this.onRemoveFolder,
     required this.onSettings,
+    required this.recordingDirectory,
+    required this.onRecord,
+    required this.onNormalSettings,
+    required this.onVarRecord,
+    required this.onVarSettings,
+    required this.onReturnToRecording,
+    required this.activeRecording,
+    required this.activeVarRecording,
+    required this.recordingBusy,
+    required this.libraryReady,
   });
 
   final double width;
@@ -2866,11 +4526,22 @@ class _LibrarySidebar extends StatelessWidget {
   final ValueChanged<String> onToggleFolder;
   final ValueChanged<String> onRemoveFolder;
   final VoidCallback onSettings;
+  final String? recordingDirectory;
+  final VoidCallback onRecord;
+  final VoidCallback onNormalSettings;
+  final VoidCallback onVarRecord;
+  final VoidCallback onVarSettings;
+  final VoidCallback onReturnToRecording;
+  final WavRecording? activeRecording;
+  final VoiceActivatedRecording? activeVarRecording;
+  final bool recordingBusy;
+  final bool libraryReady;
 
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final strings = AppLocalizations.of(context)!;
+    final isRecording = activeRecording != null || activeVarRecording != null;
 
     return Container(
       width: width,
@@ -2909,7 +4580,79 @@ class _LibrarySidebar extends StatelessWidget {
               ),
             ],
           ),
-          const SizedBox(height: 34),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: activeRecording == null
+                      ? strings.normalRecordAction
+                      : strings.returnToRecording,
+                  child: FilledButton(
+                    style: FilledButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                    ),
+                    onPressed:
+                        libraryReady &&
+                            !recordingBusy &&
+                            (activeVarRecording == null)
+                        ? activeRecording == null
+                              ? onRecord
+                              : onReturnToRecording
+                        : null,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      child: Text(strings.normalRecordAction, maxLines: 1),
+                    ),
+                  ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: strings.normalRecordingSettings,
+                onPressed: libraryReady && !isRecording && !recordingBusy
+                    ? onNormalSettings
+                    : null,
+                icon: const Icon(Icons.settings_outlined),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Tooltip(
+                  message: activeVarRecording == null
+                      ? strings.varRecordAction
+                      : strings.returnToRecording,
+                  child: OutlinedButton.icon(
+                    onPressed:
+                        libraryReady &&
+                            !recordingBusy &&
+                            activeRecording == null
+                        ? activeVarRecording == null
+                              ? onVarRecord
+                              : onReturnToRecording
+                        : null,
+                    icon: activeVarRecording == null
+                        ? const Icon(Icons.graphic_eq, size: 18)
+                        : RecordingStatusIndicator(
+                            recording: activeVarRecording!.currentPath != null,
+                          ),
+                    label: Text(strings.varRecordAction),
+                  ),
+                ),
+              ),
+              IconButton(
+                tooltip: strings.varRecordingSettings,
+                onPressed: libraryReady && !isRecording && !recordingBusy
+                    ? onVarSettings
+                    : null,
+                icon: const Icon(Icons.settings_outlined),
+              ),
+            ],
+          ),
+          const SizedBox(height: 16),
           _SidebarItem(
             icon: Icons.library_music_outlined,
             label: strings.audioLibrary,
@@ -3142,9 +4885,21 @@ class _FolderTree extends StatelessWidget {
   }
 }
 
+Future<AppExitResponse> requestRecordingExit({
+  required bool busy,
+  Future<bool> Function()? stopNormal,
+  Future<bool> Function()? stopVar,
+}) async {
+  if (busy) return AppExitResponse.cancel;
+  if (stopNormal != null && !await stopNormal()) return AppExitResponse.cancel;
+  if (stopVar != null && !await stopVar()) return AppExitResponse.cancel;
+  return AppExitResponse.exit;
+}
+
 class _TopBar extends StatelessWidget {
   const _TopBar({
     required this.onImport,
+    required this.onRecover,
     required this.onAddFolder,
     required this.onSelectModel,
     required this.onOpenLibrary,
@@ -3154,10 +4909,12 @@ class _TopBar extends StatelessWidget {
     required this.availableLanguages,
     required this.onDefaultLanguageChanged,
     required this.isImporting,
+    required this.recordingActive,
     required this.libraryReady,
   });
 
   final VoidCallback onImport;
+  final VoidCallback onRecover;
   final VoidCallback onAddFolder;
   final VoidCallback onSelectModel;
   final VoidCallback onOpenLibrary;
@@ -3167,6 +4924,7 @@ class _TopBar extends StatelessWidget {
   final List<WhisperLanguage> availableLanguages;
   final ValueChanged<String> onDefaultLanguageChanged;
   final bool isImporting;
+  final bool recordingActive;
   final bool libraryReady;
 
   @override
@@ -3195,9 +4953,10 @@ class _TopBar extends StatelessWidget {
             OutlinedButton.icon(
               onPressed: onSelectModel,
               icon: const Icon(Icons.memory, size: 18),
-              label: Text(
-                modelName == null
-                    ? strings.models
+              label: _SelectionButtonLabel(
+                title: strings.models,
+                selection: modelName == null
+                    ? strings.chooseModel
                     : strings.whisperModel(modelName!),
               ),
             ),
@@ -3220,46 +4979,54 @@ class _TopBar extends StatelessWidget {
                       }
                     : null,
                 icon: const Icon(Icons.language, size: 18),
-                label: Text(
-                  defaultLanguage == 'auto'
-                      ? strings.automaticDetection
+                label: _SelectionButtonLabel(
+                  title: strings.speechLanguageButton,
+                  selection: defaultLanguage == 'auto'
+                      ? strings.automatic
                       : whisperLanguageByCode(defaultLanguage)?.label ??
                             defaultLanguage,
                 ),
               ),
             ),
             const SizedBox(width: 8),
-            PopupMenuButton<bool>(
-              enabled: !isImporting,
-              onSelected: (folder) => folder ? onAddFolder() : onImport(),
-              itemBuilder: (context) => [
-                PopupMenuItem(value: false, child: Text(strings.importAudio)),
-                PopupMenuItem(value: true, child: Text(strings.addFolder)),
+            MenuAnchor(
+              menuChildren: [
+                MenuItemButton(
+                  onPressed: onImport,
+                  leadingIcon: const Icon(Icons.audio_file_outlined),
+                  child: Text(strings.importAudio),
+                ),
+                MenuItemButton(
+                  onPressed: libraryReady && !recordingActive
+                      ? onRecover
+                      : null,
+                  leadingIcon: const Icon(Icons.healing_outlined),
+                  child: Text(strings.recoverRecording),
+                ),
+                MenuItemButton(
+                  onPressed: onAddFolder,
+                  leadingIcon: const Icon(Icons.create_new_folder_outlined),
+                  child: Text(strings.addFolder),
+                ),
               ],
-              child: Semantics(
-                button: true,
-                enabled: !isImporting,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 20,
-                    vertical: 10,
-                  ),
-                  decoration: BoxDecoration(
-                    color: isImporting
-                        ? colors.onSurface.withValues(alpha: 0.12)
-                        : colors.primary,
-                    borderRadius: BorderRadius.circular(20),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(Icons.add, size: 18, color: colors.onPrimary),
-                      const SizedBox(width: 8),
-                      Text(
-                        isImporting ? strings.importing : strings.add,
-                        style: TextStyle(color: colors.onPrimary),
-                      ),
-                    ],
-                  ),
+              builder: (context, controller, child) => FilledButton.icon(
+                onPressed: isImporting
+                    ? null
+                    : () => controller.isOpen
+                          ? controller.close()
+                          : controller.open(),
+                icon: isImporting
+                    ? const SizedBox.square(
+                        dimension: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.add, size: 18),
+                label: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(isImporting ? strings.importing : strings.add),
+                    if (!isImporting) const Icon(Icons.arrow_drop_down),
+                  ],
                 ),
               ),
             ),
@@ -3274,6 +5041,29 @@ class _TopBar extends StatelessWidget {
       ),
     );
   }
+}
+
+class _SelectionButtonLabel extends StatelessWidget {
+  const _SelectionButtonLabel({required this.title, required this.selection});
+
+  final String title;
+  final String selection;
+
+  @override
+  Widget build(BuildContext context) => Column(
+    mainAxisSize: MainAxisSize.min,
+    crossAxisAlignment: CrossAxisAlignment.start,
+    children: [
+      Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+      Text(
+        selection,
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: Theme.of(context).textTheme.bodySmall
+            ?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant),
+      ),
+    ],
+  );
 }
 
 class _VoiceTraceAboutDialog extends StatelessWidget {
@@ -3388,9 +5178,15 @@ class _AboutValue extends StatelessWidget {
 }
 
 class _LibraryHeader extends StatelessWidget {
-  const _LibraryHeader({required this.recordingCount});
+  const _LibraryHeader({
+    required this.recordingCount,
+    required this.sort,
+    required this.onSortChanged,
+  });
 
   final int recordingCount;
+  final _RecordingSort sort;
+  final ValueChanged<_RecordingSort> onSortChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -3421,6 +5217,52 @@ class _LibraryHeader extends StatelessWidget {
         Text(
           strings.fileCount(recordingCount),
           style: TextStyle(fontSize: 12, color: colors.onSurfaceVariant),
+        ),
+        const SizedBox(width: 12),
+        Semantics(
+          label: strings.sortRecordings,
+          child: SizedBox(
+            width: 156,
+            height: 32,
+            child: DropdownButton<_RecordingSort>(
+              value: sort,
+              isExpanded: true,
+              isDense: true,
+              onChanged: (value) {
+                if (value != null) onSortChanged(value);
+              },
+              items: [
+                DropdownMenuItem(
+                  value: _RecordingSort.newest,
+                  child: Text(
+                    strings.sortNewest,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: _RecordingSort.oldest,
+                  child: Text(
+                    strings.sortOldest,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: _RecordingSort.nameAscending,
+                  child: Text(
+                    strings.sortNameAscending,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                DropdownMenuItem(
+                  value: _RecordingSort.nameDescending,
+                  child: Text(
+                    strings.sortNameDescending,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+              ],
+            ),
+          ),
         ),
       ],
     );
@@ -3526,6 +5368,8 @@ class _EmptyLibrary extends StatelessWidget {
 class _RecordingList extends StatelessWidget {
   const _RecordingList({
     required this.recordings,
+    required this.recoverablePaths,
+    required this.onRecover,
     required this.onRemove,
     required this.isFolderRecording,
     required this.selectedFolder,
@@ -3543,6 +5387,8 @@ class _RecordingList extends StatelessWidget {
   });
 
   final List<ImportedAudio> recordings;
+  final Set<String> recoverablePaths;
+  final ValueChanged<ImportedAudio> onRecover;
   final ValueChanged<ImportedAudio> onRemove;
   final bool Function(ImportedAudio) isFolderRecording;
   final String? selectedFolder;
@@ -3582,6 +5428,10 @@ class _RecordingList extends StatelessWidget {
                     final queueJob = active.isEmpty ? null : active.first;
                     return _RecordingRow(
                       recording: recordings[index],
+                      recoverable: recoverablePaths.contains(
+                        libraryPathKey(recording.path),
+                      ),
+                      onRecover: () => onRecover(recording),
                       selected: selectedPaths.contains(
                         libraryPathKey(recordings[index].path),
                       ),
@@ -3654,6 +5504,8 @@ class _RecordingListHeader extends StatelessWidget {
 class _RecordingRow extends StatelessWidget {
   const _RecordingRow({
     required this.recording,
+    required this.recoverable,
+    required this.onRecover,
     required this.selected,
     required this.onSelectionChanged,
     required this.relativeFolder,
@@ -3667,6 +5519,8 @@ class _RecordingRow extends StatelessWidget {
   });
 
   final ImportedAudio recording;
+  final bool recoverable;
+  final VoidCallback onRecover;
   final bool selected;
   final ValueChanged<bool> onSelectionChanged;
   final String? relativeFolder;
@@ -3714,6 +5568,16 @@ class _RecordingRow extends StatelessWidget {
                       fontWeight: FontWeight.w500,
                     ),
                   ),
+                  if (recoverable)
+                    TextButton.icon(
+                      onPressed: onRecover,
+                      icon: Icon(
+                        Icons.warning_amber_outlined,
+                        size: 18,
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                      label: Text(strings.recoverThisRecording),
+                    ),
                   if (relativeFolder != null && relativeFolder != '.')
                     Text(
                       relativeFolder!,

@@ -15,6 +15,7 @@
 - Keep speech-to-text integrations provider- and model-independent; declare engine capabilities rather than assuming every engine supports every feature.
 - Never commit recordings, personal data, API keys, or access tokens.
 - Do not create a development schedule unless explicitly requested.
+- In all project documentation, use `VAR (Voice Activated Recording)` for voice-activated recording. `VAC` is an earlier typo; do not use it as the feature name. Keep the distinction between recording and dictation explicit.
 
 ## Platform Scope and Architecture
 

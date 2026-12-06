@@ -1,25 +1,132 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:voice_trace/archive_library.dart';
+import 'package:voice_trace/live_transcription.dart';
 import 'package:voice_trace/runtime_manager.dart';
 import 'package:voice_trace/transcription.dart';
 import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  test(
+    'live window writes a temporary WAV and deletes it on failure',
+    () async {
+      final pcm = Uint8List.fromList([0, 64, 0, 32]);
+      late String temporaryPath;
+      final engine = _WindowEngine((path) async {
+        temporaryPath = path;
+        final bytes = await File(path).readAsBytes();
+        expect(bytes.length, 44 + pcm.length);
+        expect(bytes.sublist(44), pcm);
+        throw StateError('preview failed');
+      });
+      await expectLater(
+        transcribePcmWindow(
+          pcm,
+          engine: engine,
+          modelPath: 'tiny.bin',
+          language: 'hu',
+        ),
+        throwsStateError,
+      );
+      expect(await File(temporaryPath).exists(), isFalse);
+    },
+  );
+
+  test(
+    'live preview bounds backlog and isolates transcription failure',
+    () async {
+      final first = Completer<String>();
+      final second = Completer<String>();
+      var calls = 0;
+      final previews = <LiveTranscriptPreview>[];
+      final session = LiveTranscriptionSession(
+        windowBytes: 4,
+        transcribe: (pcm) {
+          calls++;
+          expect(pcm.length, 4);
+          return calls == 1 ? first.future : second.future;
+        },
+        onUpdate: previews.add,
+      );
+      session.add(Uint8List(4));
+      session.add(Uint8List(8));
+      expect(calls, 1);
+      expect(previews.last.skippedAudio, isTrue);
+      expect(previews.last.backlog.inMicroseconds, lessThan(1000));
+      first.complete('partial text');
+      await Future<void>.delayed(Duration.zero);
+      expect(calls, 2);
+      second.completeError(StateError('model failed'));
+      await Future<void>.delayed(Duration.zero);
+      expect(previews.last.text, 'partial text');
+      expect(previews.last.error, isA<StateError>());
+      session.add(Uint8List(4));
+      expect(calls, 2);
+      session.close();
+    },
+  );
+
   test('passes the configured thread count to the Whisper CLI', () {
-    final args = WhisperCppEngine(executable: 'whisper', threads: 7).argumentsFor(
-      modelPath: 'model', wav: 'audio', language: 'hu', output: 'output',
+    final args = WhisperCppEngine(executable: 'whisper', threads: 7)
+        .argumentsFor(
+          modelPath: 'model',
+          wav: 'audio',
+          language: 'hu',
+          output: 'output',
+        );
+    expect(
+      args,
+      containsAllInOrder([
+        '-m',
+        'model',
+        '-f',
+        'audio',
+        '-l',
+        'hu',
+        '-t',
+        '7',
+        '-otxt',
+      ]),
     );
-    expect(args, containsAllInOrder(['-m', 'model', '-f', 'audio', '-l', 'hu', '-t', '7', '-otxt']));
     expect(
       WhisperCppEngine(executable: 'whisper').argumentsFor(
-        modelPath: 'model', wav: 'audio', language: 'auto', output: 'output',
+        modelPath: 'model',
+        wav: 'audio',
+        language: 'auto',
+        output: 'output',
       ),
       isNot(contains('-t')),
     );
   });
+
+  test(
+    'live preview flushes a short segment and ignores late results',
+    () async {
+      final pending = Completer<String>();
+      final previews = <LiveTranscriptPreview>[];
+      final session = LiveTranscriptionSession(
+        windowBytes: 8,
+        transcribe: (pcm) {
+          expect(pcm.length, 4);
+          return pending.future;
+        },
+        onUpdate: previews.add,
+      );
+      session.add(Uint8List(4));
+      expect(previews.last.processing, isFalse);
+      session.endSegment();
+      expect(previews.last.processing, isTrue);
+      session.close();
+      final before = previews.length;
+      pending.complete('late result');
+      await Future<void>.delayed(Duration.zero);
+      expect(previews, hasLength(before));
+    },
+  );
   test(
     'transcribes local sample with real managed tools and stores timestamps',
     () async {
@@ -230,4 +337,22 @@ void main() {
         Platform.environment['WHISPER_TEST_ROOT'] == null,
     timeout: const Timeout(Duration(minutes: 15)),
   );
+}
+
+class _WindowEngine implements TranscriptionEngine {
+  _WindowEngine(this.onFile);
+
+  final Future<TranscriptionResult> Function(String path) onFile;
+
+  @override
+  String get id => 'test';
+
+  @override
+  Future<TranscriptionResult> transcribe({
+    required String audioPath,
+    required String modelPath,
+    String language = 'auto',
+    void Function(String)? onDetectedLanguage,
+    void Function(double)? onProgress,
+  }) => onFile(audioPath);
 }

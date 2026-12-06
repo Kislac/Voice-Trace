@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:voice_trace/archive_library.dart';
 import 'package:voice_trace/transcript_export.dart';
 import 'package:voice_trace/transcript_segment.dart';
 
@@ -140,4 +141,110 @@ void main() {
       expect(await directory.list().length, 1);
     },
   );
+
+  test(
+    'live and final transcripts use separate files without overwrites',
+    () async {
+      final directory = await Directory.systemTemp.createTemp(
+        'voice_trace_recording_transcripts_',
+      );
+      addTearDown(() => directory.delete(recursive: true));
+      final source = Directory(p.join(directory.path, 'read_only_source'));
+      await source.create();
+      final audio = p.join(source.path, 'take.wav');
+      await File(audio).writeAsString('audio stays intact');
+      final live = await writeLiveTranscriptFile(
+        directory,
+        audio,
+        'interim words',
+      );
+      final finalFile = await writeFinalTranscriptFile(
+        directory,
+        audio,
+        7,
+        'final words',
+      );
+      expect(await live.readAsString(), 'interim words');
+      expect(await finalFile.readAsString(), 'final words');
+      expect(live.parent.path, directory.path);
+      expect(finalFile.parent.path, directory.path);
+      expect(live.path, isNot(finalFile.path));
+      expect(await File(audio).readAsString(), 'audio stays intact');
+      final nextLive = await writeLiveTranscriptFile(
+        directory,
+        audio,
+        'other words',
+      );
+      expect(nextLive.path, isNot(live.path));
+      expect(await live.readAsString(), 'interim words');
+    },
+  );
+
+  test('saved live text reopens as its own transcript version', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_live_version_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final archive = await ArchiveLibrary.open(directory);
+    addTearDown(archive.close);
+    final audioPath = p.join(directory.path, 'take.wav');
+    await saveLiveRecordingTranscript(
+      archive,
+      audioPath: audioPath,
+      model: 'tiny',
+      language: 'hu',
+      text: 'Interim words',
+    );
+    await archive.saveTranscript(
+      audioPath: audioPath,
+      engine: 'whisper.cpp',
+      model: 'tiny',
+      text: 'Final words',
+    );
+    final versions = await archive.loadTranscriptsFor(audioPath);
+    expect(versions, hasLength(2));
+    expect(
+      versions.where((version) => version['engine'] == 'live').single['text'],
+      'Interim words',
+    );
+    expect(
+      versions
+          .where((version) => version['engine'] == 'whisper.cpp')
+          .single['text'],
+      'Final words',
+    );
+    final files = await directory
+        .list()
+        .where((entry) => entry.path.endsWith('.txt'))
+        .toList();
+    expect(files, hasLength(1));
+    expect(await File(files.single.path).readAsString(), 'Interim words');
+    final reopened = await ArchiveLibrary.open(directory);
+    addTearDown(reopened.close);
+    expect(await reopened.loadTranscriptsFor(audioPath), hasLength(2));
+  });
+
+  test('existing live text file can be linked to its recording', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_import_live_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final archive = await ArchiveLibrary.open(directory);
+    addTearDown(archive.close);
+    final audioPath = p.join(directory.path, 'take.wav');
+    final existing = await writeLiveTranscriptFile(
+      directory,
+      audioPath,
+      'Previously saved live words',
+    );
+    await importLiveRecordingTranscript(
+      archive,
+      audioPath: audioPath,
+      file: existing,
+    );
+    final versions = await archive.loadTranscriptsFor(audioPath);
+    expect(versions.single['engine'], 'live');
+    expect(versions.single['text'], 'Previously saved live words');
+    expect(await existing.readAsString(), 'Previously saved live words');
+  });
 }
