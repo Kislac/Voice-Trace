@@ -21,6 +21,8 @@ import 'l10n/app_localizations.dart';
 import 'language_dropdown.dart';
 import 'live_transcription.dart';
 import 'local_recording.dart';
+import 'openai_transcription.dart';
+import 'openai_settings.dart';
 import 'recording_setup_dialog.dart';
 import 'model_dialog.dart';
 import 'runtime_manager.dart';
@@ -229,6 +231,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   Future<void> _automaticEnqueues = Future<void>.value();
   bool _autoQueuePending = false;
   String? _recordingTranscriptionModel;
+  bool _recordingOnlineTranscribe = false;
   String? _recordingLiveTranscriptionModel;
   String? _recordingLiveTranscriptionLanguage;
   String? _recordingTranscriptionLanguage;
@@ -1693,16 +1696,26 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     );
   }
 
-  void _enqueueClosedRecording(String path, String model, String language) {
+  void _enqueueClosedRecording(
+    String path,
+    String? model,
+    String language, {
+    bool online = false,
+  }) {
     final archive = _archiveLibrary;
     if (archive == null) return;
     _automaticEnqueues = _automaticEnqueues
         .then((_) async {
-          await archive.enqueueTranscriptions(
-            audioPaths: [path],
-            model: model,
-            language: language,
-          );
+          for (final selected in [
+            ?model,
+            if (online) OpenAiTranscription.model,
+          ]) {
+            await archive.enqueueTranscriptions(
+              audioPaths: [path],
+              model: selected,
+              language: language,
+            );
+          }
           if (!mounted) return;
           final jobs = await archive.loadTranscriptionJobs();
           if (!mounted) return;
@@ -1735,6 +1748,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     final archive = _archiveLibrary!;
     final modelStore = WhisperModelStore(_modelDirectory!);
     final modelMissingMessage = AppLocalizations.of(context)!.modelMissing;
+    final openAiNeedsCheckMessage =
+      AppLocalizations.of(context)!.openAiNeedsCheck;
     try {
       final settings = await TranscriptionSettingsStore(_supportDirectory!)
           .load();
@@ -1757,6 +1772,42 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             _queueProgress.value = {..._queueProgress.value, job.id: null};
           }
           try {
+            if (job.model == OpenAiTranscription.model) {
+              final credentials = OpenAiCredentials();
+              if (!await credentials.verified) {
+                throw StateError(openAiNeedsCheckMessage);
+              }
+              final key = await credentials.readKey();
+              if (key == null) {
+                throw StateError(openAiNeedsCheckMessage);
+              }
+              final client = OpenAiTranscription();
+              try {
+                final result = await client.transcribe(
+                  audioPath: job.audioPath,
+                  key: key,
+                  language: job.language,
+                );
+                final seconds = result.billedSeconds ??
+                    ((await File(job.audioPath).length()) - 44) / 32000;
+                await writeFinalTranscriptFile(
+                  archive.directory,
+                  job.audioPath,
+                  job.id,
+                  result.text,
+                );
+                return QueueTranscriptionResult(
+                  engine: 'openai',
+                  text: result.text,
+                  detectedLanguage: result.detectedLanguage,
+                  estimatedUsd: OpenAiTranscription.estimatedCost(
+                    seconds.clamp(0, double.infinity),
+                  ),
+                );
+              } finally {
+                client.close();
+              }
+            }
             final model = whisperModels.where((model) => model.id == job.model);
             if (model.isEmpty) {
               throw StateError('$modelMissingMessage (${job.model})');
@@ -2188,6 +2239,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       onThemeChanged: _setThemeMode,
       onLocaleChanged: widget.onLocaleChanged,
       settingsDirectory: _supportDirectory,
+      archive: _archiveLibrary,
       recordingDirectory: _recordingDirectory,
       defaultRecordingDirectory: _archiveLibrary == null
           ? null
@@ -2247,12 +2299,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       voiceActivated: false,
     );
     final offlineModels = await _installedRecordingModels();
+    final onlineAvailable = await OpenAiCredentials().verified;
     if (!mounted) return;
     final profile = await showDialog<RecordingProfile>(
       context: context,
       builder: (context) => RecordingSetupDialog(
         offlineModelName: _whisperSelection?.model.id,
         offlineModels: offlineModels,
+        onlineAvailable: onlineAvailable,
         initialProfile:
             _savedNormalProfile ??
             RecordingProfile(
@@ -2276,6 +2330,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       voiceActivated: true,
     );
     final offlineModels = await _installedRecordingModels();
+    final onlineAvailable = await OpenAiCredentials().verified;
     if (!mounted) return;
     final profile = await showDialog<VarProfile>(
       context: context,
@@ -2283,6 +2338,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         voiceActivated: true,
         offlineModelName: _whisperSelection?.model.id,
         offlineModels: offlineModels,
+        onlineAvailable: onlineAvailable,
         initialProfile:
             _savedVarProfile ??
             VarProfile(
@@ -2410,9 +2466,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       return;
     }
     setState(() => _recordingBusy = true);
+    final openAiNeedsCheckMessage =
+      AppLocalizations.of(context)!.openAiNeedsCheck;
     try {
       final archive = _archiveLibrary;
       if (archive == null) return;
+      if (profile.onlineTranscribe && !await OpenAiCredentials().verified) {
+        throw StateError(openAiNeedsCheckMessage);
+      }
       final transcriptionModel = _autoTranscriptionModel(profile);
       final liveModel = profile.liveTranscribe
           ? profile.offlineModelId ?? _whisperSelection?.model.id
@@ -2450,9 +2511,11 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             final path = session.lastSegmentPath;
             if (session.unexpectedStop == null &&
                 path != null &&
-                model != null &&
-                language != null) {
-              _enqueueClosedRecording(path, model, language);
+                language != null &&
+                (model != null || _recordingOnlineTranscribe)) {
+              _enqueueClosedRecording(
+                path, model, language, online: _recordingOnlineTranscribe,
+              );
             }
           }
         },
@@ -2481,6 +2544,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _activeMicrophoneId = profile.microphoneId;
           _recordingStartedAt = DateTime.now();
           _recordingTranscriptionModel = transcriptionModel;
+          _recordingOnlineTranscribe = profile.onlineTranscribe;
           _recordingLiveTranscriptionModel = liveModel;
           _recordingLiveTranscriptionLanguage = liveLanguage;
           _recordingTranscriptionLanguage = _recordingLanguageFor(
@@ -2550,6 +2614,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         _activeMicrophoneId = null;
         _recordingStartedAt = null;
         _recordingTranscriptionModel = null;
+        _recordingOnlineTranscribe = false;
         _recordingLiveTranscriptionModel = null;
         _recordingLiveTranscriptionLanguage = null;
         _recordingTranscriptionLanguage = null;
@@ -2621,6 +2686,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       autoTranscribe: previous.autoTranscribe,
       liveTranscribe: previous.liveTranscribe,
       offlineModelId: previous.offlineModelId,
+      onlineTranscribe: previous.onlineTranscribe,
       threshold: _varThreshold,
       prebufferMilliseconds: previous.prebufferMilliseconds,
       silenceSeconds: _varSilenceSeconds,
@@ -2675,6 +2741,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           autoTranscribe: previous.autoTranscribe,
           liveTranscribe: previous.liveTranscribe,
           offlineModelId: previous.offlineModelId,
+          onlineTranscribe: previous.onlineTranscribe,
         );
         key = 'normal_recording_profile';
       } else {
@@ -2688,6 +2755,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           autoTranscribe: previous.autoTranscribe,
           liveTranscribe: previous.liveTranscribe,
           offlineModelId: previous.offlineModelId,
+          onlineTranscribe: previous.onlineTranscribe,
           threshold: _varThreshold,
           prebufferMilliseconds: previous.prebufferMilliseconds,
           silenceSeconds: _varSilenceSeconds,
@@ -2785,6 +2853,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             autoTranscribe: profile.autoTranscribe,
             liveTranscribe: profile.liveTranscribe,
             offlineModelId: profile.offlineModelId,
+            onlineTranscribe: profile.onlineTranscribe,
           );
     await _startRecording(selectedProfile, saveProfile: !available);
   }
@@ -2810,6 +2879,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
               autoTranscribe: profile.autoTranscribe,
               liveTranscribe: profile.liveTranscribe,
               offlineModelId: profile.offlineModelId,
+              onlineTranscribe: profile.onlineTranscribe,
               threshold: profile.threshold,
               prebufferMilliseconds: profile.prebufferMilliseconds,
               silenceSeconds: profile.silenceSeconds,
@@ -2837,6 +2907,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             normalRecording: normal,
             varRecording: voiceActivated,
             offlineTranscriptionModel: _recordingTranscriptionModel,
+            onlineTranscriptionModel: _recordingOnlineTranscribe
+              ? OpenAiTranscription.model
+              : null,
             liveTranscriptionModel: _recordingLiveTranscriptionModel,
             liveTranscriptionEnabled: _recordingLiveTranscriptionModel != null,
             livePreview: _livePreview,
@@ -2881,10 +2954,15 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   }) async {
     if (_recordingBusy) return;
     setState(() => _recordingBusy = true);
+    final openAiNeedsCheckMessage =
+      AppLocalizations.of(context)!.openAiNeedsCheck;
     try {
       if (_activeRecording != null || _activeVarRecording != null) return;
       final archive = _archiveLibrary;
       if (archive == null) return;
+      if (profile.onlineTranscribe && !await OpenAiCredentials().verified) {
+        throw StateError(openAiNeedsCheckMessage);
+      }
       final transcriptionModel = _autoTranscriptionModel(profile);
       final liveModel = profile.liveTranscribe
           ? profile.offlineModelId ?? _whisperSelection?.model.id
@@ -2931,6 +3009,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _recordingStartedAt = DateTime.now();
           _recordingPaused = false;
           _recordingTranscriptionModel = transcriptionModel;
+          _recordingOnlineTranscribe = profile.onlineTranscribe;
           _recordingLiveTranscriptionModel = liveModel;
           _recordingLiveTranscriptionLanguage = liveLanguage;
           _recordingTranscriptionLanguage = _recordingLanguageFor(
@@ -3024,6 +3103,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     final active = _activeRecording;
     if (_recordingBusy || active == null) return false;
     final model = _recordingTranscriptionModel;
+    final online = _recordingOnlineTranscribe;
     final language = _recordingTranscriptionLanguage;
     File? closedFile;
     setState(() => _recordingBusy = true);
@@ -3049,6 +3129,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         _recordingStartedAt = null;
         _recordingPaused = false;
         _recordingTranscriptionModel = null;
+        _recordingOnlineTranscribe = false;
         _recordingLiveTranscriptionModel = null;
         _recordingLiveTranscriptionLanguage = null;
         _recordingTranscriptionLanguage = null;
@@ -3062,9 +3143,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       }
       if (closedFile != null &&
           active.unexpectedStop == null &&
-          model != null &&
+          (model != null || online) &&
           language != null) {
-        _enqueueClosedRecording(closedFile.path, model, language);
+        _enqueueClosedRecording(closedFile.path, model, language, online: online);
       }
       if (active.unexpectedStop != null && mounted) {
         final stop = active.unexpectedStop!;
@@ -4092,6 +4173,7 @@ class _SettingsDialog extends StatefulWidget {
     required this.onThemeChanged,
     required this.onLocaleChanged,
     required this.settingsDirectory,
+    required this.archive,
     required this.recordingDirectory,
     required this.defaultRecordingDirectory,
     required this.onRecordingDirectoryChanged,
@@ -4103,6 +4185,7 @@ class _SettingsDialog extends StatefulWidget {
   final ValueChanged<ThemeMode> onThemeChanged;
   final ValueChanged<Locale> onLocaleChanged;
   final Directory? settingsDirectory;
+  final ArchiveLibrary? archive;
   final Directory? recordingDirectory;
   final Directory? defaultRecordingDirectory;
   final Future<void> Function(Directory?) onRecordingDirectoryChanged;
@@ -4411,6 +4494,8 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                         color: Theme.of(context).colorScheme.error,
                       ),
                     ),
+                  const SizedBox(height: 20),
+                  OpenAiSettings(archive: widget.archive),
                   const SizedBox(height: 20),
                   Text(
                     strings.recordingFolder,

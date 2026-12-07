@@ -1,16 +1,127 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:voice_trace/archive_library.dart';
 import 'package:voice_trace/live_transcription.dart';
+import 'package:voice_trace/openai_transcription.dart';
 import 'package:voice_trace/runtime_manager.dart';
 import 'package:voice_trace/transcription.dart';
 import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  test('OpenAI verification belongs only to the saved key', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final credentials = OpenAiCredentials();
+    expect(await credentials.verified, isFalse);
+    await credentials.replaceKey('first-secret');
+    expect(await credentials.verified, isFalse);
+    await expectLater(credentials.markVerified('other-secret'), throwsStateError);
+    await credentials.markVerified('first-secret');
+    expect(await credentials.verified, isTrue);
+    await credentials.replaceKey('second-secret');
+    expect(await credentials.verified, isFalse);
+    await credentials.replaceKey('');
+    expect(await credentials.readKey(), isNull);
+    expect(await credentials.verified, isFalse);
+  });
+
+  test('OpenAI check verifies the model without uploading audio', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    final requests = <String>[];
+    server.listen((request) async {
+      requests.add('${request.method} ${request.uri.path}');
+      expect(request.headers.value('authorization'), 'Bearer test-secret');
+      request.response.headers.contentType = ContentType.json;
+      request.response.write('{"id":"gpt-transcribe"}');
+      await request.response.close();
+    });
+    final client = OpenAiTranscription(
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/v1/'),
+    );
+    addTearDown(client.close);
+    await client.checkConnection('test-secret');
+    expect(requests, ['GET /v1/models/gpt-transcribe']);
+  });
+
+  test('OpenAI file transcription streams the recording and reads usage', () async {
+    final directory = await Directory.systemTemp.createTemp('openai_test_');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/recording.wav');
+    await file.writeAsBytes(Uint8List(48));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    server.listen((request) async {
+      expect(request.method, 'POST');
+      expect(request.uri.path, '/v1/audio/transcriptions');
+      final body = await utf8.decoder.bind(request).join();
+      expect(body, contains('name="model"'));
+      expect(body, contains('gpt-transcribe'));
+      expect(body, contains('name="file"; filename="recording.wav"'));
+      expect(body, contains('content-type: audio/wav'));
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        '{"text":"hello","languages":[{"code":"en"}],'
+        '"usage":{"type":"duration","seconds":12}}',
+      );
+      await request.response.close();
+    });
+    final client = OpenAiTranscription(
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/v1/'),
+    );
+    addTearDown(client.close);
+    final result = await client.transcribe(
+      audioPath: file.path,
+      key: 'test-secret',
+      language: 'en',
+    );
+    expect(result.text, 'hello');
+    expect(result.detectedLanguage, 'en');
+    expect(OpenAiTranscription.estimatedCost(result.billedSeconds!), 0.0009);
+    expect(await file.length(), 48);
+  });
+
+  test('OpenAI errors do not include credentials or server response', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    server.listen((request) async {
+      request.response.statusCode = 401;
+      request.response.write('test-secret');
+      await request.response.close();
+    });
+    final client = OpenAiTranscription(
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/v1/'),
+    );
+    addTearDown(client.close);
+    await expectLater(
+      client.checkConnection('test-secret'),
+      throwsA(predicate((error) =>
+          error is OpenAiRequestException &&
+          !error.toString().contains('test-secret'))),
+    );
+  });
+
+  test('OpenAI rejects oversized audio before any upload', () async {
+    final directory = await Directory.systemTemp.createTemp('openai_large_');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/recording.wav');
+    final handle = await file.open(mode: FileMode.write);
+    await handle.truncate(OpenAiTranscription.maxFileBytes + 1);
+    await handle.close();
+    final client = OpenAiTranscription();
+    addTearDown(client.close);
+    await expectLater(
+      client.transcribe(audioPath: file.path, key: 'test-secret'),
+      throwsStateError,
+    );
+    expect(await file.length(), OpenAiTranscription.maxFileBytes + 1);
+  });
+
   test(
     'live window writes a temporary WAV and deletes it on failure',
     () async {

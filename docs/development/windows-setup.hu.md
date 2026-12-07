@@ -29,7 +29,7 @@ Ezzel a környezettel a `flutter doctor -v` a Windows fejlesztési célt rendben
 
 - Git for Windows.
 - Flutter stable SDK. A Dart SDK külön telepítése nem szükséges, mert a Flutter SDK tartalmazza.
-- Visual Studio vagy Visual Studio Build Tools `Desktop development with C++` workloaddal és Windows SDK-val.
+- Visual Studio vagy Visual Studio Build Tools `Desktop development with C++` workloaddal, Windows SDK-val és a választható C++ ATL komponenssel (a Windows titoktároló pluginhez).
 - Windows Developer Mode, mert a desktop Flutter plugin-ek symlinkeket használhatnak.
 - VS Code. A Flutter kiegészítő a Dart kiegészítőt is telepíti.
 
@@ -41,7 +41,7 @@ A Visual Studio itt buildeszköz, nem a kötelező szerkesztő. A projekt fejles
 
 Telepítsd a [Git for Windows](https://git-scm.com/download/win) aktuális verzióját.
 
-Telepítsd a [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) aktuális verzióját, és jelöld be a `Desktop development with C++` workloadot. A Visual Studio Installerben ellenőrizd, hogy a Windows SDK és a C++ MSVC build tools összetevő is kiválasztott.
+Telepítsd a [Visual Studio Build Tools](https://visualstudio.microsoft.com/downloads/#build-tools-for-visual-studio-2022) aktuális verzióját, és jelöld be a `Desktop development with C++` workloadot. A Visual Studio Installerben ellenőrizd, hogy a Windows SDK, a C++ MSVC build tools és a használt MSVC-változathoz tartozó C++ ATL összetevő is kiválasztott. A `flutter_secure_storage` Windows-plugin fordításához az `atlstr.h` fejléc szükséges; hiányában a build `C1083` hibával leáll. A korábban ellenőrzött buildkörnyezetek az új plugin bevezetése előtt voltak sikeresek; az új Windows buildet az ATL telepítése után ismét ellenőrizni kell.
 
 Az ezen az útmutatón rögzített gépen a régebbi Visual Studio Build Tools 2019 (16.11.52) is megfelelt a Flutter 3.50.1 `flutter doctor` ellenőrzésén és a Voice Trace Windows buildjén. Új gépre a Visual Studio által aktuálisan támogatott Build Tools kiadás ajánlott; a tényleges toolchain állapotát mindig a `flutter doctor -v` döntse el.
 

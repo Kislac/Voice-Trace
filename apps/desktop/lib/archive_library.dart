@@ -61,7 +61,7 @@ class ArchiveLibrary {
     try {
       final version =
           database.select('PRAGMA user_version').first.values.first as int;
-      if (version > 5) {
+      if (version > 6) {
         throw StateError('Unsupported archive database version: $version');
       }
       database.execute('PRAGMA foreign_keys = ON');
@@ -108,6 +108,12 @@ class ArchiveLibrary {
           )
         ''');
         database.execute('''
+          CREATE TABLE IF NOT EXISTS online_transcription_estimates (
+            job_id INTEGER PRIMARY KEY,
+            estimated_usd REAL NOT NULL CHECK (estimated_usd >= 0)
+          )
+        ''');
+        database.execute('''
           CREATE TABLE IF NOT EXISTS transcript_segments (
             transcript_id INTEGER NOT NULL REFERENCES transcripts(id) ON DELETE CASCADE,
             segment_index INTEGER NOT NULL,
@@ -127,7 +133,7 @@ class ArchiveLibrary {
             'ALTER TABLE transcripts ADD COLUMN detected_language TEXT',
           );
         }
-        database.execute('PRAGMA user_version = 5');
+        database.execute('PRAGMA user_version = 6');
         database.execute('COMMIT');
       } catch (_) {
         database.execute('ROLLBACK');
@@ -323,6 +329,7 @@ class ArchiveLibrary {
     required String text,
     String? detectedLanguage,
     List<TranscriptSegment> segments = const [],
+    double? estimatedUsd,
   }) async {
     _database.execute('BEGIN IMMEDIATE');
     try {
@@ -345,6 +352,12 @@ class ArchiveLibrary {
         ],
       );
       _saveSegments(_database.lastInsertRowId, segments);
+      if (estimatedUsd != null) {
+        _database.execute(
+          'INSERT INTO online_transcription_estimates (job_id, estimated_usd) VALUES (?, ?)',
+          [id, estimatedUsd],
+        );
+      }
       _database.execute(
         "UPDATE transcription_jobs SET status = 'completed', error = NULL WHERE id = ?",
         [id],
@@ -355,6 +368,12 @@ class ArchiveLibrary {
       rethrow;
     }
   }
+
+  Future<double> onlineEstimatedUsd() async =>
+      (_database.select(
+                'SELECT COALESCE(SUM(estimated_usd), 0) AS total FROM online_transcription_estimates',
+              ).single['total'] as num)
+          .toDouble();
 
   Future<void> saveTranscript({
     required String audioPath,

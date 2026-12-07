@@ -6,6 +6,7 @@ import 'dart:ui' show AppExitResponse, ImageByteFormat;
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
@@ -17,6 +18,7 @@ import 'package:voice_trace/live_transcription.dart';
 import 'package:voice_trace/local_recording.dart';
 import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
+import 'package:voice_trace/openai_settings.dart';
 import 'package:voice_trace/recording_setup_dialog.dart';
 import 'package:voice_trace/transcript_export.dart';
 import 'package:voice_trace/transcript_segment.dart';
@@ -25,6 +27,33 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('OpenAI settings require a saved and checked key', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: const Scaffold(body: OpenAiSettings(archive: null)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('No key saved'), findsOneWidget);
+    final check = find.widgetWithText(OutlinedButton, 'Check connection');
+    expect(tester.widget<OutlinedButton>(check).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'test-secret');
+    await tester.pump();
+    await tester.tap(find.text('Save key'));
+    await tester.pumpAndSettle();
+    expect(find.text('Key saved; connection not checked'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(check).onPressed, isNotNull);
+    expect(find.text('test-secret'), findsNothing);
+    await tester.tap(find.byTooltip('Remove saved key'));
+    await tester.pumpAndSettle();
+    expect(find.text('No key saved'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(check).onPressed, isNull);
+  });
+
   testWidgets('VAR indicator distinguishes monitoring from active recording', (
     tester,
   ) async {
@@ -779,7 +808,7 @@ void main() {
     }
   });
 
-  testWidgets('offline auto transcription requires a model and is opt-in', (
+  testWidgets('offline and online recording opt-ins are independent', (
     tester,
   ) async {
     for (final locale in [const Locale('en'), const Locale('hu')]) {
@@ -787,6 +816,7 @@ void main() {
         for (final voiceActivated in [false, true]) {
           RecordingProfile? result;
           String? modelName;
+          var onlineVerified = false;
           await tester.pumpWidget(
             MaterialApp(
               locale: locale,
@@ -808,6 +838,7 @@ void main() {
                             offlineModels: modelName == null
                                 ? []
                                 : ['tiny', 'base'],
+                            onlineAvailable: onlineVerified,
                             initialProfile: voiceActivated
                                 ? const VarProfile(
                                     directory: 'C:\\Recordings',
@@ -843,6 +874,10 @@ void main() {
             CheckboxListTile,
             strings.liveTranscribeRecording,
           );
+          final onlineCheckbox = find.widgetWithText(
+            CheckboxListTile,
+            strings.onlineTranscribeRecording,
+          );
           await tester.ensureVisible(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
@@ -851,6 +886,8 @@ void main() {
             tester.widget<CheckboxListTile>(liveCheckbox).onChanged,
             isNull,
           );
+          expect(tester.widget<CheckboxListTile>(onlineCheckbox).onChanged,
+              isNull);
           expect(
             find.text(strings.autoTranscribeRequiresModel),
             findsOneWidget,
@@ -859,12 +896,15 @@ void main() {
           await tester.pumpAndSettle();
 
           modelName = 'tiny';
+          onlineVerified = true;
           await tester.tap(find.text('Open'));
           await tester.pumpAndSettle();
           await tester.ensureVisible(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
           expect(tester.widget<CheckboxListTile>(liveCheckbox).value, isFalse);
+            expect(tester.widget<CheckboxListTile>(onlineCheckbox).value,
+              isFalse);
           expect(
             find.text(strings.autoTranscribeModel('tiny')),
             findsOneWidget,
@@ -887,6 +927,12 @@ void main() {
           await tester.tap(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
+            await tester.ensureVisible(onlineCheckbox);
+            await tester.pumpAndSettle();
+            await tester.tap(onlineCheckbox);
+            await tester.pumpAndSettle();
+            expect(tester.widget<CheckboxListTile>(onlineCheckbox).value,
+              isTrue);
           await tester.tap(
             find.widgetWithText(FilledButton, strings.startRecording),
           );
@@ -894,6 +940,7 @@ void main() {
           expect(result?.autoTranscribe, isTrue);
           expect(result?.liveTranscribe, isTrue);
           expect(result?.offlineModelId, 'base');
+          expect(result?.onlineTranscribe, isTrue);
         }
       }
     }
@@ -2253,6 +2300,7 @@ void main() {
   testWidgets('record buttons and settings open distinct recording setups', (
     tester,
   ) async {
+    FlutterSecureStorage.setMockInitialValues({});
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);

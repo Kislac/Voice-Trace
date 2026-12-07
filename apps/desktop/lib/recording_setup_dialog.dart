@@ -20,6 +20,7 @@ class RecordingSetupDialog extends StatefulWidget {
     this.voiceActivated = false,
     this.offlineModelName,
     this.offlineModels,
+    this.onlineAvailable = false,
   });
 
   final RecordingProfile initialProfile;
@@ -28,6 +29,7 @@ class RecordingSetupDialog extends StatefulWidget {
   final bool voiceActivated;
   final String? offlineModelName;
   final List<String>? offlineModels;
+  final bool onlineAvailable;
 
   @override
   State<RecordingSetupDialog> createState() => _RecordingSetupDialogState();
@@ -41,6 +43,7 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
   late String? _microphoneId = widget.initialProfile.microphoneId;
   late bool _autoTranscribe = widget.initialProfile.autoTranscribe;
   late bool _liveTranscribe = widget.initialProfile.liveTranscribe;
+  late bool _onlineTranscribe = widget.initialProfile.onlineTranscribe;
   late final List<String> _offlineModels =
       widget.offlineModels ??
       [if (widget.offlineModelName != null) widget.offlineModelName!];
@@ -443,6 +446,17 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                     : (value) =>
                           setState(() => _liveTranscribe = value ?? false),
               ),
+                      CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(strings.onlineTranscribeRecording),
+                      subtitle: Text(widget.onlineAvailable
+                        ? strings.onlineTranscribeEstimate
+                        : strings.openAiNeedsCheck),
+                      value: _onlineTranscribe && widget.onlineAvailable,
+                      onChanged: widget.onlineAvailable
+                        ? (value) => setState(() => _onlineTranscribe = value ?? false)
+                        : null,
+                      ),
             ],
           ),
         ),
@@ -479,6 +493,7 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                           liveTranscribe:
                               _liveTranscribe && _offlineModelId != null,
                           offlineModelId: _offlineModelId,
+                          onlineTranscribe: _onlineTranscribe && widget.onlineAvailable,
                           threshold: _threshold,
                           prebufferMilliseconds: _prebufferMilliseconds,
                           silenceSeconds: _silenceSeconds,
@@ -493,6 +508,7 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
                           liveTranscribe:
                               _liveTranscribe && _offlineModelId != null,
                           offlineModelId: _offlineModelId,
+                          onlineTranscribe: _onlineTranscribe && widget.onlineAvailable,
                         );
                   Navigator.pop(context, profile);
                 },
@@ -569,6 +585,7 @@ class LiveRecordingDialog extends StatefulWidget {
     this.normalRecording,
     this.varRecording,
     this.offlineTranscriptionModel,
+    this.onlineTranscriptionModel,
     this.liveTranscriptionModel,
     this.liveTranscriptionEnabled,
     this.livePreview,
@@ -595,6 +612,7 @@ class LiveRecordingDialog extends StatefulWidget {
   final WavRecording? normalRecording;
   final VoiceActivatedRecording? varRecording;
   final String? offlineTranscriptionModel;
+  final String? onlineTranscriptionModel;
   final String? liveTranscriptionModel;
   final bool? liveTranscriptionEnabled;
   final ValueListenable<LiveTranscriptPreview>? livePreview;
@@ -816,7 +834,9 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
                   ),
                   const Spacer(),
                   Tooltip(
-                    message: widget.offlineTranscriptionModel != null
+                    message: widget.onlineTranscriptionModel != null
+                        ? strings.onlineTranscribeRecording
+                        : widget.offlineTranscriptionModel != null
                         ? strings.transcriptionModeOffline
                         : liveEnabled
                         ? strings.liveTranscribeRecording
@@ -824,7 +844,9 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
                     child: SizedBox.square(
                       dimension: 36,
                       child: Icon(
-                        widget.offlineTranscriptionModel != null
+                        widget.onlineTranscriptionModel != null
+                            ? Icons.cloud_upload_outlined
+                            : widget.offlineTranscriptionModel != null
                             ? Icons.offline_bolt_outlined
                             : liveEnabled
                             ? Icons.subtitles_outlined
@@ -836,12 +858,14 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
                   Tooltip(
                     message:
                         (widget.offlineTranscriptionModel ??
-                                widget.liveTranscriptionModel) ==
+                          widget.liveTranscriptionModel ??
+                          widget.onlineTranscriptionModel) ==
                             null
                         ? strings.recordingModelNone
                         : strings.recordingModelName(
                             (widget.offlineTranscriptionModel ??
-                                widget.liveTranscriptionModel)!,
+                              widget.liveTranscriptionModel ??
+                              widget.onlineTranscriptionModel)!,
                           ),
                     child: SizedBox.square(
                       dimension: 36,
@@ -1011,7 +1035,9 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
                             controller: _transcriptScroll,
                             padding: const EdgeInsets.all(16),
                             child: !liveEnabled
-                                ? Text(strings.transcriptionModeOff)
+                              ? Text(widget.onlineTranscriptionModel != null
+                                ? strings.liveTranscriptFinalNote
+                                : strings.transcriptionModeOff)
                                 : widget.livePreview == null
                                 ? Text(strings.liveTranscriptWaiting)
                                 : ValueListenableBuilder<LiveTranscriptPreview>(

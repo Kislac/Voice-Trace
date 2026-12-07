@@ -6,6 +6,35 @@ import 'package:voice_trace/archive_library.dart';
 import 'package:voice_trace/transcript_segment.dart';
 
 void main() {
+  test('online estimates survive job removal and reopening', () async {
+    final directory = await Directory.systemTemp.createTemp('online_cost_');
+    addTearDown(() => directory.delete(recursive: true));
+    final library = await ArchiveLibrary.open(directory);
+    await library.enqueueTranscriptions(
+      audioPaths: ['recording.wav'],
+      model: 'gpt-transcribe',
+      language: 'auto',
+    );
+    final job = (await library.loadTranscriptionJobs()).single;
+    await library.startTranscriptionJob(job.id);
+    await library.completeTranscriptionJob(
+      id: job.id,
+      engine: 'openai',
+      text: 'recording',
+      estimatedUsd: 0.0045,
+    );
+    await library.removeTranscriptionJob(job.id);
+    await library.close();
+    final reopened = await ArchiveLibrary.open(directory);
+    try {
+      expect(await reopened.onlineEstimatedUsd(), 0.0045);
+      expect((await reopened.loadTranscriptsFor('recording.wav')).single['text'],
+          'recording');
+    } finally {
+      await reopened.close();
+    }
+  });
+
   test('persists user settings alongside existing archive data', () async {
     final directory = await Directory.systemTemp.createTemp(
       'voice_trace_settings_',

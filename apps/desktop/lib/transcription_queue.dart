@@ -7,12 +7,14 @@ class QueueTranscriptionResult {
     required this.text,
     this.detectedLanguage,
     this.segments = const [],
+    this.estimatedUsd,
   });
 
   final String engine;
   final String text;
   final String? detectedLanguage;
   final List<TranscriptSegment> segments;
+  final double? estimatedUsd;
 }
 
 class TranscriptionQueue {
@@ -55,6 +57,7 @@ class TranscriptionQueue {
             text: result.text,
             detectedLanguage: result.detectedLanguage,
             segments: result.segments,
+            estimatedUsd: result.estimatedUsd,
           );
           await onChanged();
         }
