@@ -270,6 +270,15 @@ class ArchiveLibrary {
     }
   }
 
+  Future<void> removeUnfinishedTranscriptionJobs(Iterable<int> ids) async {
+    for (final id in ids) {
+      _database.execute(
+        "DELETE FROM transcription_jobs WHERE id = ? AND status IN ('waiting', 'running')",
+        [id],
+      );
+    }
+  }
+
   Future<void> retryTranscriptionJob(int id) async {
     _database.execute(
       "UPDATE transcription_jobs SET status = 'waiting', error = NULL WHERE id = ? AND status = 'failed'",

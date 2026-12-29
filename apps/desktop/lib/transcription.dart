@@ -1,7 +1,27 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'transcript_segment.dart';
+
+class TranscriptionCancelledException implements Exception {
+  const TranscriptionCancelledException();
+}
+
+class TranscriptionCancellation {
+  final _completer = Completer<void>();
+
+  bool get isCancelled => _completer.isCompleted;
+  Future<void> get whenCancelled => _completer.future;
+
+  void cancel() {
+    if (!isCancelled) _completer.complete();
+  }
+
+  void throwIfCancelled() {
+    if (isCancelled) throw const TranscriptionCancelledException();
+  }
+}
 
 abstract class TranscriptionEngine {
   String get id;
@@ -80,14 +100,24 @@ class WhisperCppEngine implements TranscriptionEngine {
     String language = 'auto',
     void Function(String)? onDetectedLanguage,
     void Function(double)? onProgress,
+    TranscriptionCancellation? cancellation,
   }) async {
+    Future<Process> start(String program, List<String> arguments) async {
+      cancellation?.throwIfCancelled();
+      final process = await Process.start(program, arguments);
+      if (cancellation != null) {
+        unawaited(cancellation.whenCancelled.then((_) => process.kill()));
+      }
+      return process;
+    }
+
     final temporary = await Directory.systemTemp.createTemp(
       'voice_trace_transcription_',
     );
     try {
       final wav = '${temporary.path}/input.wav';
       final output = '${temporary.path}/transcript';
-      final conversion = await Process.run(ffmpeg, [
+      final conversion = await start(ffmpeg, [
         '-nostdin',
         '-v',
         'error',
@@ -101,10 +131,17 @@ class WhisperCppEngine implements TranscriptionEngine {
         'pcm_s16le',
         wav,
       ]);
-      if (conversion.exitCode != 0) {
-        throw StateError('Audio conversion failed: ${conversion.stderr}');
+      final conversionError = conversion.stderr
+          .transform(systemEncoding.decoder)
+          .join();
+      final conversionOutput = conversion.stdout.drain<void>();
+      final conversionExit = await conversion.exitCode;
+      final conversionMessage = await conversionError;
+      await conversionOutput;
+      if (conversionExit != 0) {
+        throw StateError('Audio conversion failed: $conversionMessage');
       }
-      final process = await Process.start(executable, argumentsFor(
+      final process = await start(executable, argumentsFor(
         modelPath: modelPath, wav: wav, language: language, output: output,
       ));
       final errors = StringBuffer();

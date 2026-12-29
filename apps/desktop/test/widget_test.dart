@@ -1414,7 +1414,7 @@ void main() {
     await waitFor(find.text('recordings'));
     await tester.tap(find.text('recordings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Export folder'));
+    await tester.tap(find.text('Export Transcript'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Direct files only'));
     await waitFor(find.textContaining('Files without transcripts:'));
@@ -1425,7 +1425,7 @@ void main() {
     expect(find.textContaining('1 file'), findsWidgets);
     await tester.tap(find.text('Cancel').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Export folder'));
+    await tester.tap(find.text('Export Transcript'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Include subfolders'));
     await waitFor(find.textContaining('Files without transcripts: 1.'));
@@ -1958,6 +1958,49 @@ void main() {
     expect(find.text('tiny / auto · Waiting'), findsNWidgets(2));
   });
 
+  testWidgets('cancel removes unfinished jobs and keeps finished ones', (
+    tester,
+  ) async {
+    final temporary = Directory.systemTemp.createTempSync(
+      'voice_trace_queue_cancel_',
+    );
+    final archiveDir = Directory(p.join(temporary.path, 'archive'));
+    await tester.runAsync(() async {
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.enqueueTranscriptions(
+        audioPaths: ['waiting.wav', 'failed.wav'],
+        model: 'tiny',
+        language: 'auto',
+      );
+      final jobs = await archive.loadTranscriptionJobs();
+      await archive.startTranscriptionJob(jobs[1].id);
+      await archive.failTranscriptionJob(jobs[1].id, 'failure');
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(archiveDirectory: archiveDir, supportDirectory: temporary),
+    );
+    Future<void> waitUntil(bool Function() done) async {
+      for (var i = 0; i < 50 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+    }
+
+    await waitUntil(() => find.text('Resume queue').evaluate().isNotEmpty);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await waitUntil(() => find.text('Resume queue').evaluate().isEmpty);
+    expect(find.text('Resume queue'), findsNothing);
+    expect(find.widgetWithText(TextButton, 'Cancel'), findsNothing);
+    expect(find.text(' (1 / 1 processed, 0 pending)'), findsOneWidget);
+  });
+
   testWidgets('queue window removes jobs, retries failures and resumes', (
     tester,
   ) async {
@@ -2117,15 +2160,23 @@ void main() {
         ),
       );
       await tester.pump();
+      final transcribeMenu = find.descendant(
+        of: find.byWidgetPredicate((widget) => widget is PopupMenuButton),
+        matching: find.text('Transcribe'),
+      );
+      await tester.tap(transcribeMenu);
+      await tester.pumpAndSettle();
       expect(find.text('Transcribe selected (1)'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('recordings'));
       await tester.pump();
       expect(find.text('root.wav'), findsOneWidget);
       expect(find.text('nested.wav'), findsNothing);
       expect(find.text('chosen.wav'), findsNothing);
-      await tester.tap(find.text('Transcribe folder'));
+      await tester.tap(transcribeMenu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Direct files only'));
+      await tester.tap(find.text('Folder'));
       for (
         var i = 0;
         i < 20 && find.textContaining('Folder (direct):').evaluate().isEmpty;
@@ -2144,9 +2195,9 @@ void main() {
       );
       await tester.tap(find.text('Cancel').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Transcribe folder'));
+      await tester.tap(transcribeMenu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Include subfolders'));
+      await tester.tap(find.text('Folder with subfolders'));
       for (
         var i = 0;
         i < 20 && find.textContaining('Folder (recursive):').evaluate().isEmpty;
@@ -2164,6 +2215,8 @@ void main() {
         contains('2 files'),
       );
       await tester.tap(find.text('Cancel').last);
+      await tester.pumpAndSettle();
+      await tester.tap(transcribeMenu);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Transcribe selected (1)'));
       for (
@@ -2216,6 +2269,13 @@ void main() {
       await tester.tap(find.text('Audio library').first);
       await tester.pump();
       expect(find.text('chosen.wav'), findsOneWidget);
+      await tester.tap(find.text('Select all files'));
+      await tester.pump();
+      await tester.tap(transcribeMenu);
+      await tester.pumpAndSettle();
+      expect(find.text('Transcribe selected (3)'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       expect(find.text('Import audio'), findsOneWidget);

@@ -1,5 +1,6 @@
 import 'archive_library.dart';
 import 'transcript_segment.dart';
+import 'transcription.dart';
 
 class QueueTranscriptionResult {
   const QueueTranscriptionResult({
@@ -46,6 +47,9 @@ class TranscriptionQueue {
           QueueTranscriptionResult result;
           try {
             result = await transcribe(job);
+          } on TranscriptionCancelledException {
+            // The caller removes cancelled jobs once all workers have stopped.
+            return;
           } catch (error) {
             await archive.failTranscriptionJob(job.id, '$error');
             await onChanged();
