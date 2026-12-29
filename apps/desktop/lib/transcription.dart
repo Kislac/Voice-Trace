@@ -84,11 +84,15 @@ class WhisperCppEngine implements TranscriptionEngine {
     required this.executable,
     this.ffmpeg = 'ffmpeg',
     this.threads,
+    this.vadModel,
   }) : assert(threads == null || threads > 0);
 
   final String executable;
   final String ffmpeg;
   final int? threads;
+
+  /// Skips non-speech audio, where Whisper tends to invent text.
+  final String? vadModel;
 
   List<String> argumentsFor({
     required String modelPath,
@@ -98,6 +102,7 @@ class WhisperCppEngine implements TranscriptionEngine {
   }) => [
     '-m', modelPath, '-f', wav, '-l', language,
     if (threads != null) ...['-t', '$threads'],
+    if (vadModel != null) ...['--vad', '--vad-model', vadModel!],
     '-otxt', '-oj', '-of', output, '-pp',
   ];
 

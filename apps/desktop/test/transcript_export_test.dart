@@ -143,7 +143,7 @@ void main() {
   );
 
   test(
-    'live and final transcripts use separate files without overwrites',
+    'live transcripts use separate files without overwrites',
     () async {
       final directory = await Directory.systemTemp.createTemp(
         'voice_trace_recording_transcripts_',
@@ -158,17 +158,8 @@ void main() {
         audio,
         'interim words',
       );
-      final finalFile = await writeFinalTranscriptFile(
-        directory,
-        audio,
-        7,
-        'final words',
-      );
       expect(await live.readAsString(), 'interim words');
-      expect(await finalFile.readAsString(), 'final words');
       expect(live.parent.path, directory.path);
-      expect(finalFile.parent.path, directory.path);
-      expect(live.path, isNot(finalFile.path));
       expect(await File(audio).readAsString(), 'audio stays intact');
       final nextLive = await writeLiveTranscriptFile(
         directory,

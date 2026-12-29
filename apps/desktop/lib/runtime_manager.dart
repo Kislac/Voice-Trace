@@ -12,6 +12,8 @@ class RuntimePaths {
     required this.whisper,
     required this.ffmpeg,
     this.whisperServer,
+    this.vadModel,
+    this.vadError,
   });
 
   final String whisper;
@@ -19,6 +21,12 @@ class RuntimePaths {
 
   /// Set only when the managed GPU runtime is in use.
   final String? whisperServer;
+
+  /// Voice activity detection model; not used with a custom Whisper executable.
+  final String? vadModel;
+
+  /// Why the VAD model could not be downloaded.
+  final Object? vadError;
 }
 
 class RuntimeOverrides {
@@ -117,6 +125,15 @@ Future<bool> _verifyManifest(String root) async {
   return true;
 }
 
+/// Silero VAD (MIT) converted for whisper.cpp; a single file, not an archive.
+const vadModelPackage = RuntimePackage(
+  id: 'silero-vad-v5.1.2',
+  url: 'https://huggingface.co/ggml-org/whisper-vad/resolve/9ffd54a1e1ee413ddf265af9913beaf518d1639b/ggml-silero-v5.1.2.bin',
+  sha256: '29940d98d42b91fbd05ce489f3ecf7c72f0a42f027e4875919a28fb4c04ea2cf',
+  executable: 'ggml-silero-v5.1.2.bin',
+  maxSize: 16 * 1024 * 1024,
+);
+
 const whisperRuntimePackage = RuntimePackage(
   id: 'whisper-b5454-x64',
   url: 'https://github.com/ggml-org/whisper.cpp/releases/download/b5454/whisper-bin-x64.zip',
@@ -178,13 +195,65 @@ class RuntimeManager {
       ffmpegRuntimePackage,
       onProgress,
     );
+    String? vadModel;
+    Object? vadError;
+    final custom = overrides.whisper;
+    // An older custom executable may not know the VAD options.
+    if (gpu != null || custom == null || custom.isEmpty) {
+      try {
+        vadModel = await installVadModel(
+          (progress) => onProgress(vadModelPackage.id, progress),
+        );
+      } catch (error) {
+        vadError = error;
+      }
+    }
     return RuntimePaths(
       whisper: whisper,
       ffmpeg: ffmpeg,
       whisperServer: gpu == null
           ? null
           : '${File(gpu).parent.path}/whisper-server.exe',
+      vadModel: vadModel,
+      vadError: vadError,
     );
+  }
+
+  Future<String> installVadModel(void Function(double?) onProgress) async {
+    final target = File(
+      '${directory.path}/runtimes/${vadModelPackage.id}/'
+      '${vadModelPackage.executable}',
+    );
+    if (await target.exists()) return target.path;
+    await target.parent.create(recursive: true);
+    final staging = await target.parent.createTemp('download-');
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 15);
+    try {
+      final response = await (await client.getUrl(
+        Uri.parse(vadModelPackage.url),
+      )).close();
+      if (response.statusCode != HttpStatus.ok) {
+        throw HttpException('Download failed: HTTP ${response.statusCode}');
+      }
+      final bytes = <int>[];
+      await for (final chunk in response.timeout(const Duration(seconds: 30))) {
+        bytes.addAll(chunk);
+        if (bytes.length > vadModelPackage.maxSize) break;
+        if (response.contentLength > 0) {
+          onProgress(bytes.length / response.contentLength);
+        }
+      }
+      if (sha256.convert(bytes).toString() != vadModelPackage.sha256) {
+        throw const FormatException('Runtime checksum mismatch');
+      }
+      final part = File('${staging.path}/model.bin');
+      await part.writeAsBytes(bytes, flush: true);
+      await part.rename(target.path);
+      return target.path;
+    } finally {
+      client.close(force: true);
+      await staging.delete(recursive: true);
+    }
   }
 
   /// Whether the driver of an NVIDIA GPU is present.

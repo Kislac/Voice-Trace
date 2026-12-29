@@ -219,6 +219,48 @@ void main() {
       await library.close();
     }
   });
+  test('identical audio shares transcripts until they are deleted', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_hash_');
+    addTearDown(() => directory.delete(recursive: true));
+    Future<String> write(String name, String content) async {
+      final file = File('${directory.path}/$name');
+      await file.writeAsString(content);
+      return file.path;
+    }
+
+    final original = await write('original.wav', 'same audio');
+    final copy = await write('copy.wav', 'same audio');
+    final other = await write('other.wav', 'other audio');
+    final library = await ArchiveLibrary.open(
+      Directory('${directory.path}/archive'),
+    );
+    addTearDown(library.close);
+    await library.saveTranscript(
+      audioPath: original,
+      engine: 'test',
+      model: 'one',
+      text: 'words',
+    );
+
+    expect(await library.uniqueByContent([original, copy, other]), [
+      original,
+      other,
+    ]);
+    final shared = (await library.loadTranscriptsFor(copy)).single;
+    expect(shared['audioPath'], copy);
+    expect(await library.transcriptPaths(), {original, copy});
+
+    // A moved file keeps its transcripts.
+    final moved = '${directory.path}/moved.wav';
+    await File(original).rename(moved);
+    expect(await library.loadTranscriptsFor(moved), hasLength(1));
+    expect(await library.loadTranscriptsFor(other), isEmpty);
+
+    await library.deleteTranscripts([shared['id'] as int]);
+    expect(await library.loadTranscriptsFor(copy), isEmpty);
+    expect(await library.transcriptPaths(), isEmpty);
+  });
+
   test('uses the Voice Trace directory in the user home', () {
     final home = Platform.isWindows
         ? Platform.environment['USERPROFILE']

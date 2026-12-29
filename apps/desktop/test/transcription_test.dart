@@ -225,9 +225,11 @@ void main() {
 
     await fake(whisperRuntimePackage.id, 'whisper-cli.exe');
     await fake(ffmpegRuntimePackage.id, 'ffmpeg.exe');
+    await fake(vadModelPackage.id, vadModelPackage.executable);
     final manager = RuntimeManager(directory);
     Future<RuntimePaths> paths() => manager.ensureInstalled((_, _) {});
 
+    expect((await paths()).vadModel, endsWith(vadModelPackage.executable));
     expect((await paths()).whisperServer, isNull);
     final gpu = File(
       await fake(whisperGpuRuntimePackage.id, 'whisper-cli.exe'),
@@ -264,6 +266,7 @@ void main() {
     selected = await paths();
     expect(selected.whisper, custom);
     expect(selected.whisperServer, isNull);
+    expect(selected.vadModel, isNull);
   });
 
   test('passes the configured thread count to the Whisper CLI', () {

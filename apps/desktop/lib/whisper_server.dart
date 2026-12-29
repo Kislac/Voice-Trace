@@ -20,12 +20,14 @@ class WhisperServerEngine implements TranscriptionEngine {
     required this.fallback,
     this.ffmpeg = 'ffmpeg',
     this.threads,
+    this.vadModel,
     this.onFallback,
   });
 
   final String executable;
   final String ffmpeg;
   final int? threads;
+  final String? vadModel;
 
   /// Used for the current file when the server cannot deliver a result.
   final Future<WhisperCppEngine> Function() fallback;
@@ -183,6 +185,7 @@ class WhisperServerEngine implements TranscriptionEngine {
         '--port', '$port',
         '--print-progress',
         if (threads != null) ...['-t', '$threads'],
+        if (vadModel != null) ...['--vad', '--vad-model', vadModel!],
       ]);
       ChildProcessGuard.bind(process.pid);
       _process = process;

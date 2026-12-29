@@ -22,6 +22,7 @@ import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
 import 'package:voice_trace/openai_settings.dart';
 import 'package:voice_trace/recording_setup_dialog.dart';
+import 'package:voice_trace/transcript_delete_dialog.dart';
 import 'package:voice_trace/transcript_export.dart';
 import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/transcription_settings.dart';
@@ -1411,7 +1412,8 @@ void main() {
       final second = File(p.join(child.path, 'second.wav'));
       final missing = File(p.join(child.path, 'missing.wav'));
       for (final file in [first, second, missing]) {
-        await file.writeAsString('audio');
+        // Identical content would share transcripts.
+        await file.writeAsString('audio ${p.basename(file.path)}');
       }
       final archive = await ArchiveLibrary.open(archiveDir);
       await archive.saveFolders([source.path]);
@@ -1806,6 +1808,12 @@ void main() {
         model: 'tiny',
         text: 'Live preview words',
       );
+      await archive.saveTranscript(
+        audioPath: audio.path,
+        engine: 'silent',
+        model: 'clip',
+        text: '',
+      );
       await archive.close();
     });
     addTearDown(() async {
@@ -1860,6 +1868,10 @@ void main() {
     await tester.tap(find.text('Live transcript preview'));
     await tester.pumpAndSettle();
     expect(find.text('Live preview words'), findsOneWidget);
+    await tester.ensureVisible(find.text('silent / clip'));
+    await tester.tap(find.text('silent / clip'));
+    await tester.pumpAndSettle();
+    expect(find.text('No speech was recognized.'), findsOneWidget);
   });
 
   testWidgets('manual correction preserves the timed original version', (
@@ -2417,21 +2429,43 @@ void main() {
         expect(positions, orderedEquals(positions.toList()..sort()));
       }
 
-      expect(find.text('Newest first'), findsOneWidget);
       expectOrder(['beta.wav', 'alpha.wav', 'zeta.wav']);
-      Future<void> selectSort(String current, String next) async {
-        await tester.tap(find.text(current));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(next).last);
+      for (final (header, cell) in [
+        ('Name', 'beta.wav'),
+        ('Format', 'WAV'),
+        ('Size', '5 B'),
+        ('Length', '—'),
+      ]) {
+        expect(
+          tester.getTopLeft(find.text(header)).dx,
+          tester.getTopLeft(find.text(cell).first).dx,
+          reason: '$header column is misaligned',
+        );
+      }
+      Future<void> sortBy(String column) async {
+        await tester.tap(find.byTooltip('Sort by $column'));
         await tester.pumpAndSettle();
       }
 
-      await selectSort('Newest first', 'Oldest first');
+      await sortBy('Added');
       expectOrder(['zeta.wav', 'alpha.wav', 'beta.wav']);
-      await selectSort('Oldest first', 'Name A-Z');
+      await sortBy('Name');
       expectOrder(['alpha.wav', 'beta.wav', 'zeta.wav']);
-      await selectSort('Name A-Z', 'Name Z-A');
+      await sortBy('Name');
       expectOrder(['zeta.wav', 'beta.wav', 'alpha.wav']);
+
+      await tester.tap(find.text('Filters'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Size from'),
+        '1000',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('beta.wav'), findsNothing);
+      expect(find.text('No matching files'), findsOneWidget);
+      await tester.tap(find.text('Clear filters'));
+      await tester.pumpAndSettle();
+      expect(find.text('beta.wav'), findsOneWidget);
     },
   );
 
@@ -3153,6 +3187,47 @@ void main() {
         isNull,
       );
     }
+  });
+
+  testWidgets('deletes only the versions of the checked models', (tester) async {
+    Set<int>? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showDialog<Set<int>>(
+              context: context,
+              builder: (context) => DeleteTranscriptsDialog(
+                scope: 'Selected files',
+                models: {
+                  'whisper.cpp / tiny': DeletableTranscripts()
+                    ..ids.addAll([1, 2])
+                    ..files.addAll(['a', 'b']),
+                  'openai / gpt-transcribe': DeletableTranscripts()
+                    ..ids.add(3)
+                    ..files.add('a'),
+                },
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final delete = find.widgetWithText(FilledButton, 'Delete');
+    expect(tester.widget<FilledButton>(delete).onPressed, isNull);
+    await tester.tap(find.text('whisper.cpp / tiny'));
+    await tester.pump();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(result, {1, 2});
   });
 
   testWidgets('shows determinate and indeterminate transcription progress', (
