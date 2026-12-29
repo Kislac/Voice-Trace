@@ -2817,7 +2817,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
     await tester.pumpAndSettle();
     expect(result?.language, 'auto');
-    expect(result?.model.id, 'tiny');
+    expect(result?.model?.id, 'tiny');
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextField));
@@ -2898,7 +2898,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
       await tester.pumpAndSettle();
-      expect(result?.model.id, 'large-v3');
+      expect(result?.model?.id, 'large-v3');
       expect(result?.language, 'yue');
 
       await tester.tap(find.text('Open'));
@@ -2910,6 +2910,44 @@ void main() {
       );
     },
   );
+
+  testWidgets('offers OpenAI transcription when the key is verified', (
+    tester,
+  ) async {
+    TranscriptionSelection? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async =>
+                result = await showDialog<TranscriptionSelection>(
+                  context: context,
+                  builder: (context) => SpeechLanguageDialog(
+                    model: whisperModels.first,
+                    onlineAvailable: true,
+                  ),
+                ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('OpenAI gpt-transcribe (online)').last);
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
+    await tester.pumpAndSettle();
+    expect(result?.model, isNull);
+    expect(result?.modelId, 'gpt-transcribe');
+  });
 
   testWidgets(
     'switching to an incompatible model selects automatic detection',

@@ -279,6 +279,29 @@ class ArchiveLibrary {
     }
   }
 
+  /// Empties the queue history once nothing is left to process. Failed jobs
+  /// stay so that they can be retried.
+  Future<void> removeCompletedTranscriptionJobs() async {
+    _database.execute(
+      "DELETE FROM transcription_jobs WHERE status = 'completed' AND NOT EXISTS (SELECT 1 FROM transcription_jobs WHERE status IN ('waiting', 'running'))",
+    );
+  }
+
+  Future<void> removeFinishedTranscriptionJobs() async {
+    _database.execute(
+      "DELETE FROM transcription_jobs WHERE status IN ('completed', 'failed')",
+    );
+  }
+
+  /// Records the cost of an online transcription made outside the queue.
+  /// Negative keys cannot collide with queue job ids.
+  Future<void> addOnlineEstimate(double estimatedUsd) async {
+    _database.execute(
+      'INSERT INTO online_transcription_estimates (job_id, estimated_usd) SELECT MIN(0, COALESCE(MIN(job_id), 0)) - 1, ? FROM online_transcription_estimates',
+      [estimatedUsd],
+    );
+  }
+
   Future<void> retryTranscriptionJob(int id) async {
     _database.execute(
       "UPDATE transcription_jobs SET status = 'waiting', error = NULL WHERE id = ? AND status = 'failed'",

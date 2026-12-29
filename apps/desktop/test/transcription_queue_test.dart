@@ -46,6 +46,42 @@ void main() {
     await reopened.close();
   });
 
+  test('clears finished jobs and keeps online cost keys apart', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_clear_');
+    final archive = await ArchiveLibrary.open(directory);
+    addTearDown(() async {
+      await archive.close();
+      await directory.delete(recursive: true);
+    });
+    await archive.enqueueTranscriptions(
+      audioPaths: ['done', 'broken', 'pending'],
+      model: 'tiny', language: 'auto',
+    );
+    var job = (await archive.claimNextTranscriptionJob())!;
+    await archive.completeTranscriptionJob(
+      id: job.id, engine: 'test', text: 'result', estimatedUsd: 1,
+    );
+    job = (await archive.claimNextTranscriptionJob())!;
+    await archive.failTranscriptionJob(job.id, 'failure');
+    await archive.removeCompletedTranscriptionJobs();
+    expect(await archive.loadTranscriptionJobs(), hasLength(3));
+    job = (await archive.claimNextTranscriptionJob())!;
+    await archive.completeTranscriptionJob(
+      id: job.id, engine: 'test', text: 'result',
+    );
+    await archive.removeCompletedTranscriptionJobs();
+    expect(
+      (await archive.loadTranscriptionJobs()).map((job) => job.audioPath),
+      ['broken'],
+    );
+    await archive.removeFinishedTranscriptionJobs();
+    expect(await archive.loadTranscriptionJobs(), isEmpty);
+    await archive.addOnlineEstimate(2);
+    await archive.addOnlineEstimate(3);
+    expect(await archive.onlineEstimatedUsd(), 6);
+    expect(await archive.loadTranscriptsFor('done'), hasLength(1));
+  });
+
   test('cancellation stops claiming and leaves jobs for removal', () async {
     final directory = await Directory.systemTemp.createTemp('voice_trace_cancel_');
     addTearDown(() => directory.delete(recursive: true));

@@ -62,6 +62,8 @@
   "varRecordingSettings": "VAR recording settings",
   "autoTranscribeRecording": "Transcribe saved recording automatically (offline)",
   "liveTranscribeRecording": "Transcribe while recording (offline)",
+  "openAiModelOption": "OpenAI {model} (online)",
+  "@openAiModelOption": {"placeholders": {"model": {"type": "String"}}},
   "onlineTranscribeRecording": "Transcribe saved recording with OpenAI (online)",
   "onlineTranscribeEstimate": "Uploads the completed audio. Estimated cost: $0.0045/min; up to 25 MB per file.",
   "openAiNeedsCheck": "Save an OpenAI API key and pass the connection check in Settings first.",

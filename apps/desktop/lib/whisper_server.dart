@@ -35,6 +35,17 @@ class WhisperServerEngine implements TranscriptionEngine {
   String? _model;
   Uri? _address;
   bool _unavailable = false;
+  void Function(double)? _onProgress;
+
+  static final _progressPattern = RegExp(r'progress\s*=\s*(\d+)%');
+
+  /// The progress reported by a server log line, between 0 and 1.
+  static double? parseProgress(String line) {
+    final match = _progressPattern.firstMatch(line);
+    return match == null
+        ? null
+        : (int.parse(match.group(1)!) / 100).clamp(0, 1).toDouble();
+  }
 
   @override
   String get id => 'whisper.cpp';
@@ -108,7 +119,15 @@ class WhisperServerEngine implements TranscriptionEngine {
         await convertToWhisperWav(ffmpeg, audioPath, wav, cancellation);
         try {
           await _ensureServer(modelPath, cancellation);
-          final response = await _infer(wav, language, cancellation);
+          final ({TranscriptionResult result, String? detectedLanguage})
+          response;
+          // Requests never overlap, so server progress belongs to this file.
+          _onProgress = onProgress;
+          try {
+            response = await _infer(wav, language, cancellation);
+          } finally {
+            _onProgress = null;
+          }
           final detected = response.detectedLanguage;
           if (language == 'auto' && detected != null) {
             onDetectedLanguage?.call(detected);
@@ -162,6 +181,7 @@ class WhisperServerEngine implements TranscriptionEngine {
         '-m', modelPath,
         '--host', '127.0.0.1',
         '--port', '$port',
+        '--print-progress',
         if (threads != null) ...['-t', '$threads'],
       ]);
       ChildProcessGuard.bind(process.pid);
@@ -175,6 +195,11 @@ class WhisperServerEngine implements TranscriptionEngine {
             .transform(const Utf8Decoder(allowMalformed: true))
             .transform(const LineSplitter())
             .listen((line) {
+              final progress = parseProgress(line);
+              if (progress != null) {
+                _onProgress?.call(progress);
+                return;
+              }
               log.add(line);
               if (log.length > 20) log.removeFirst();
             });

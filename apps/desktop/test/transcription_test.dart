@@ -204,6 +204,16 @@ void main() {
     );
   });
 
+  test('reads progress from Whisper server log lines', () {
+    expect(
+      WhisperServerEngine.parseProgress(
+        'whisper_print_progress_callback: progress =  45%',
+      ),
+      0.45,
+    );
+    expect(WhisperServerEngine.parseProgress('whisper_model_load: done'), null);
+  });
+
   test('uses the installed GPU runtime unless disabled or replaced', () async {
     final directory = await Directory.systemTemp.createTemp('voice_trace_gpu_');
     addTearDown(() => directory.delete(recursive: true));
