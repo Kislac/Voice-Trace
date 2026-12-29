@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:ui' show AppExitResponse, ImageByteFormat;
 
 import 'package:flutter/rendering.dart';
+import 'package:crypto/crypto.dart';
+import 'package:voice_trace/runtime_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -3487,6 +3489,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(removed, isTrue);
     expect(file.existsSync(), isFalse);
+  });
+
+  testWidgets('switches and removes the installed GPU package', (tester) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'voice_trace_gpu_ui_',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final package = Directory(
+      '${directory.path}/runtimes/${whisperGpuRuntimePackage.id}',
+    )..createSync(recursive: true);
+    File('${package.path}/whisper-cli.exe').createSync();
+    File('${package.path}/verified.json').writeAsStringSync(
+      jsonEncode({
+        'files': {
+          'whisper-cli.exe': {'sha256': sha256.convert(const []).toString()},
+        },
+      }),
+    );
+    final store = TranscriptionSettingsStore(directory);
+
+    // File access only completes outside the fake clock.
+    Future<void> act(Future<void> Function() action) async {
+      await tester.runAsync(() async {
+        await action();
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      });
+      await tester.pumpAndSettle();
+    }
+
+    await act(
+      () => tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ModelDialog(
+              modelDirectory: directory,
+              settingsDirectory: directory,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.check_box), findsOneWidget);
+
+    await act(() => tester.tap(find.byTooltip('Use GPU acceleration')));
+    expect(find.byIcon(Icons.check_box_outline_blank), findsOneWidget);
+    expect((await tester.runAsync(store.load))!.useGpu, isFalse);
+
+    await act(() => tester.tap(find.byTooltip('Use GPU acceleration')));
+    expect((await tester.runAsync(store.load))!.useGpu, isTrue);
+
+    await act(() async {
+      await tester.tap(find.byTooltip('Remove GPU package'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove').last);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+    expect(package.existsSync(), isFalse);
   });
 
   testWidgets('uses readable semantic colors in both themes', (tester) async {

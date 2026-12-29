@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:voice_trace/archive_library.dart';
@@ -10,8 +11,10 @@ import 'package:voice_trace/live_transcription.dart';
 import 'package:voice_trace/openai_transcription.dart';
 import 'package:voice_trace/runtime_manager.dart';
 import 'package:voice_trace/transcription.dart';
+import 'package:voice_trace/transcription_settings.dart';
 import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/whisper_models.dart';
+import 'package:voice_trace/whisper_server.dart';
 
 void main() {
   test('OpenAI verification belongs only to the saved key', () async {
@@ -180,6 +183,78 @@ void main() {
       session.close();
     },
   );
+
+  test('reads segments and the likeliest language from Whisper server', () {
+    final response = WhisperServerEngine.parseResponse(
+      jsonEncode({
+        'text': ' Szia.\n Helló.\n',
+        'segments': [
+          {'text': ' Szia.', 'start': 0.29, 'end': 1.4000000000000001},
+        ],
+        'language_probabilities': {'en': 0.1, 'hu': 0.8, 'de': 0.05},
+      }),
+    );
+    expect(response.detectedLanguage, 'hu');
+    expect(response.result.text, 'Szia.\nHelló.\n');
+    expect(response.result.segments.single.startMs, 290);
+    expect(response.result.segments.single.endMs, 1400);
+    expect(
+      () => WhisperServerEngine.parseResponse('{"error":"failed"}'),
+      throwsFormatException,
+    );
+  });
+
+  test('uses the installed GPU runtime unless disabled or replaced', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_gpu_');
+    addTearDown(() => directory.delete(recursive: true));
+    Future<String> fake(String id, String name) async {
+      final file = File('${directory.path}/runtimes/$id/$name');
+      await file.create(recursive: true);
+      return file.path;
+    }
+
+    await fake(whisperRuntimePackage.id, 'whisper-cli.exe');
+    await fake(ffmpegRuntimePackage.id, 'ffmpeg.exe');
+    final manager = RuntimeManager(directory);
+    Future<RuntimePaths> paths() => manager.ensureInstalled((_, _) {});
+
+    expect((await paths()).whisperServer, isNull);
+    final gpu = File(
+      await fake(whisperGpuRuntimePackage.id, 'whisper-cli.exe'),
+    );
+    // Unrecorded or modified files are not used.
+    expect((await paths()).whisperServer, isNull);
+    final empty = sha256.convert(const []).toString();
+    await File('${gpu.parent.path}/verified.json').writeAsString(
+      jsonEncode({
+        'files': {
+          'whisper-cli.exe': {'sha256': empty},
+        },
+      }),
+    );
+    await gpu.writeAsString('tampered');
+    expect(await manager.verifyGpuRuntime(), isFalse);
+    await gpu.writeAsString('');
+    var selected = await paths();
+    expect(selected.whisper, contains(whisperGpuRuntimePackage.id));
+    expect(selected.whisperServer, endsWith('whisper-server.exe'));
+
+    await TranscriptionSettingsStore(directory).save(
+      const TranscriptionSettings(useGpu: false),
+    );
+    selected = await paths();
+    expect(selected.whisper, contains(whisperRuntimePackage.id));
+    expect(selected.whisperServer, isNull);
+
+    await TranscriptionSettingsStore(directory).save(
+      const TranscriptionSettings(),
+    );
+    final custom = await fake('custom', 'whisper-cli.exe');
+    await manager.saveOverrides(RuntimeOverrides(whisper: custom));
+    selected = await paths();
+    expect(selected.whisper, custom);
+    expect(selected.whisperServer, isNull);
+  });
 
   test('passes the configured thread count to the Whisper CLI', () {
     final args = WhisperCppEngine(executable: 'whisper', threads: 7)
@@ -465,5 +540,6 @@ class _WindowEngine implements TranscriptionEngine {
     String language = 'auto',
     void Function(String)? onDetectedLanguage,
     void Function(double)? onProgress,
+    TranscriptionCancellation? cancellation,
   }) => onFile(audioPath);
 }

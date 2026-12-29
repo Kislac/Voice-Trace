@@ -3,11 +3,18 @@ import 'dart:io';
 import 'dart:math' as math;
 
 class TranscriptionSettings {
-  const TranscriptionSettings({this.threads, this.parallelFiles = 1});
+  const TranscriptionSettings({
+    this.threads,
+    this.parallelFiles = 1,
+    this.useGpu = true,
+  });
 
   static const maxParallelFiles = 4;
   final int? threads;
   final int parallelFiles;
+
+  /// Applies when the GPU runtime is installed.
+  final bool useGpu;
 
   int threadBudget(int processors) =>
       threads ?? math.max(1, processors - 1);
@@ -33,12 +40,14 @@ class TranscriptionSettingsStore {
             (data['threads'] is! int || (data['threads'] as int) < 1)) ||
         data['parallelFiles'] is! int ||
         (data['parallelFiles'] as int) < 1 ||
-        (data['parallelFiles'] as int) > TranscriptionSettings.maxParallelFiles) {
+        (data['parallelFiles'] as int) > TranscriptionSettings.maxParallelFiles ||
+        (data['useGpu'] != null && data['useGpu'] is! bool)) {
       throw const FormatException('Invalid transcription settings');
     }
     return TranscriptionSettings(
       threads: data['threads'] as int?,
       parallelFiles: data['parallelFiles'] as int,
+      useGpu: data['useGpu'] as bool? ?? true,
     );
   }
 
@@ -55,6 +64,7 @@ class TranscriptionSettingsStore {
         jsonEncode({
           'threads': settings.threads,
           'parallelFiles': settings.parallelFiles,
+          'useGpu': settings.useGpu,
         }),
         flush: true,
       );

@@ -51,6 +51,7 @@ dependencies:
   sqlite3: ^3.9.1
   archive: ^4.7.1
   url_launcher: ^6.3.3
+  ffi: ^2.2.0
 
 dev_dependencies:
   flutter_test:

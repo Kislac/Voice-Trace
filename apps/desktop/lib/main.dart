@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -34,6 +35,7 @@ import 'transcript_segment.dart';
 import 'transcript_export.dart';
 import 'whisper_languages.dart';
 import 'whisper_models.dart';
+import 'whisper_server.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -1954,8 +1956,21 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     try {
       final settings = await TranscriptionSettingsStore(_supportDirectory!)
           .load();
-      final workers = settings.workerCount(Platform.numberOfProcessors);
+      // The GPU processes one file at a time with the model kept loaded.
+      final runtimes = RuntimeManager(_supportDirectory!);
+      final gpuSelected = await runtimes.gpuSelected();
+      final gpu = gpuSelected && await runtimes.verifyGpuRuntime();
+      if (gpuSelected && !gpu && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(AppLocalizations.of(context)!.gpuDamaged)),
+        );
+      }
+      final workers = gpu
+          ? 1
+          : settings.workerCount(Platform.numberOfProcessors);
       Future<RuntimePaths>? runtime;
+      WhisperServerEngine? server;
+      var gpuWarned = false;
       Future<void> lastUpdate = Future<void>.value();
       Future<void> updateJobs() {
         lastUpdate = lastUpdate.then((_) => _reloadJobs(archive));
@@ -1963,7 +1978,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       }
 
       final validating = <String, Future<bool>>{};
-      await TranscriptionQueue(
+      final queue = TranscriptionQueue(
         archive: archive,
         concurrency: workers,
         shouldContinue: () => mounted && !_pauseQueue,
@@ -2033,11 +2048,38 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             if (!valid) throw StateError('$modelMissingMessage (${job.model})');
             final paths = await (runtime ??= RuntimeManager(_supportDirectory!)
                 .ensureInstalled((_, _) {}));
-            final engine = WhisperCppEngine(
-              executable: paths.whisper,
-              ffmpeg: paths.ffmpeg,
-              threads: settings.threadsPerWorker(Platform.numberOfProcessors),
-            );
+            final serverPath = paths.whisperServer;
+            final TranscriptionEngine engine =
+                serverPath != null && workers == 1
+                ? server ??= WhisperServerEngine(
+                    executable: serverPath,
+                    ffmpeg: paths.ffmpeg,
+                    threads: math.min(
+                      8,
+                      settings.threadBudget(Platform.numberOfProcessors),
+                    ),
+                    fallback: () => _cpuEngine(settings),
+                    onFallback: (error) {
+                      if (gpuWarned || !mounted) return;
+                      gpuWarned = true;
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        SnackBar(
+                          content: Text(
+                            AppLocalizations.of(context)!.gpuFallback('$error'),
+                            maxLines: 4,
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                      );
+                    },
+                  )
+                : WhisperCppEngine(
+                    executable: paths.whisper,
+                    ffmpeg: paths.ffmpeg,
+                    threads: settings.threadsPerWorker(
+                      Platform.numberOfProcessors,
+                    ),
+                  );
             String? detected;
             final result = await engine.transcribe(
               audioPath: job.audioPath,
@@ -2078,7 +2120,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             }
           }
         },
-      ).run();
+      );
+      try {
+        await queue.run();
+      } finally {
+        await server?.dispose();
+      }
     } catch (error) {
       if (mounted) {
         setState(() {
@@ -2092,6 +2139,22 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         );
       }
     }
+  }
+
+  Future<WhisperCppEngine> _cpuEngine(TranscriptionSettings settings) async {
+    final runtimes = RuntimeManager(_supportDirectory!);
+    final overrides = await runtimes.loadOverrides();
+    final whisper =
+        overrides.whisper ??
+        await runtimes.install(whisperRuntimePackage, (_) {});
+    final ffmpeg =
+        overrides.ffmpeg ??
+        await runtimes.install(ffmpegRuntimePackage, (_) {});
+    return WhisperCppEngine(
+      executable: whisper,
+      ffmpeg: ffmpeg,
+      threads: settings.threadBudget(Platform.numberOfProcessors),
+    );
   }
 
   Future<void> _reloadJobs(ArchiveLibrary archive) async {
@@ -4887,6 +4950,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                                 threads: value == 0 ? null : value,
                                 parallelFiles:
                                     _transcriptionSettings.parallelFiles,
+                                useGpu: _transcriptionSettings.useGpu,
                               ),
                             );
                           },
@@ -4915,6 +4979,7 @@ class _SettingsDialogState extends State<_SettingsDialog> {
                               TranscriptionSettings(
                                 threads: _transcriptionSettings.threads,
                                 parallelFiles: value,
+                                useGpu: _transcriptionSettings.useGpu,
                               ),
                             );
                           },

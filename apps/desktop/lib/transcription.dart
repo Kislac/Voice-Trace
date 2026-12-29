@@ -23,6 +23,50 @@ class TranscriptionCancellation {
   }
 }
 
+Future<Process> _startCancellable(
+  String program,
+  List<String> arguments,
+  TranscriptionCancellation? cancellation,
+) async {
+  cancellation?.throwIfCancelled();
+  final process = await Process.start(program, arguments);
+  if (cancellation != null) {
+    unawaited(cancellation.whenCancelled.then((_) => process.kill()));
+  }
+  return process;
+}
+
+/// Converts any supported recording to the 16 kHz mono WAV that Whisper reads.
+Future<void> convertToWhisperWav(
+  String ffmpeg,
+  String audioPath,
+  String wav,
+  TranscriptionCancellation? cancellation,
+) async {
+  final conversion = await _startCancellable(ffmpeg, [
+    '-nostdin',
+    '-v',
+    'error',
+    '-i',
+    audioPath,
+    '-ar',
+    '16000',
+    '-ac',
+    '1',
+    '-c:a',
+    'pcm_s16le',
+    wav,
+  ], cancellation);
+  final error = conversion.stderr.transform(systemEncoding.decoder).join();
+  final output = conversion.stdout.drain<void>();
+  final exitCode = await conversion.exitCode;
+  final message = await error;
+  await output;
+  if (exitCode != 0) {
+    throw StateError('Audio conversion failed: $message');
+  }
+}
+
 abstract class TranscriptionEngine {
   String get id;
   Future<TranscriptionResult> transcribe({
@@ -31,6 +75,7 @@ abstract class TranscriptionEngine {
     String language = 'auto',
     void Function(String)? onDetectedLanguage,
     void Function(double)? onProgress,
+    TranscriptionCancellation? cancellation,
   });
 }
 
@@ -102,48 +147,16 @@ class WhisperCppEngine implements TranscriptionEngine {
     void Function(double)? onProgress,
     TranscriptionCancellation? cancellation,
   }) async {
-    Future<Process> start(String program, List<String> arguments) async {
-      cancellation?.throwIfCancelled();
-      final process = await Process.start(program, arguments);
-      if (cancellation != null) {
-        unawaited(cancellation.whenCancelled.then((_) => process.kill()));
-      }
-      return process;
-    }
-
     final temporary = await Directory.systemTemp.createTemp(
       'voice_trace_transcription_',
     );
     try {
       final wav = '${temporary.path}/input.wav';
       final output = '${temporary.path}/transcript';
-      final conversion = await start(ffmpeg, [
-        '-nostdin',
-        '-v',
-        'error',
-        '-i',
-        audioPath,
-        '-ar',
-        '16000',
-        '-ac',
-        '1',
-        '-c:a',
-        'pcm_s16le',
-        wav,
-      ]);
-      final conversionError = conversion.stderr
-          .transform(systemEncoding.decoder)
-          .join();
-      final conversionOutput = conversion.stdout.drain<void>();
-      final conversionExit = await conversion.exitCode;
-      final conversionMessage = await conversionError;
-      await conversionOutput;
-      if (conversionExit != 0) {
-        throw StateError('Audio conversion failed: $conversionMessage');
-      }
-      final process = await start(executable, argumentsFor(
+      await convertToWhisperWav(ffmpeg, audioPath, wav, cancellation);
+      final process = await _startCancellable(executable, argumentsFor(
         modelPath: modelPath, wav: wav, language: language, output: output,
-      ));
+      ), cancellation);
       final errors = StringBuffer();
       final stderrDone = process.stderr
           .transform(utf8.decoder)
