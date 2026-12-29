@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:sqlite3/sqlite3.dart';
 import 'package:voice_trace/archive_library.dart';
+import 'package:voice_trace/transcription.dart';
 import 'package:voice_trace/transcription_queue.dart';
 import 'package:voice_trace/transcript_segment.dart';
 
@@ -43,6 +44,73 @@ void main() {
     expect((await reopened.loadTranscriptionJobs()).map((job) => job.id),
         [jobs[1].id, jobs[2].id]);
     await reopened.close();
+  });
+
+  test('clears finished jobs and keeps online cost keys apart', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_clear_');
+    final archive = await ArchiveLibrary.open(directory);
+    addTearDown(() async {
+      await archive.close();
+      await directory.delete(recursive: true);
+    });
+    await archive.enqueueTranscriptions(
+      audioPaths: ['done', 'broken', 'pending'],
+      model: 'tiny', language: 'auto',
+    );
+    var job = (await archive.claimNextTranscriptionJob())!;
+    await archive.completeTranscriptionJob(
+      id: job.id, engine: 'test', text: 'result', estimatedUsd: 1,
+    );
+    job = (await archive.claimNextTranscriptionJob())!;
+    await archive.failTranscriptionJob(job.id, 'failure');
+    await archive.removeCompletedTranscriptionJobs();
+    expect(await archive.loadTranscriptionJobs(), hasLength(3));
+    job = (await archive.claimNextTranscriptionJob())!;
+    await archive.completeTranscriptionJob(
+      id: job.id, engine: 'test', text: 'result',
+    );
+    await archive.removeCompletedTranscriptionJobs();
+    expect(
+      (await archive.loadTranscriptionJobs()).map((job) => job.audioPath),
+      ['broken'],
+    );
+    await archive.removeFinishedTranscriptionJobs();
+    expect(await archive.loadTranscriptionJobs(), isEmpty);
+    await archive.addOnlineEstimate(2);
+    await archive.addOnlineEstimate(3);
+    expect(await archive.onlineEstimatedUsd(), 6);
+    expect(await archive.loadTranscriptsFor('done'), hasLength(1));
+  });
+
+  test('cancellation stops claiming and leaves jobs for removal', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_cancel_');
+    addTearDown(() => directory.delete(recursive: true));
+    final archive = await ArchiveLibrary.open(directory);
+    addTearDown(archive.close);
+    await archive.enqueueTranscriptions(
+      audioPaths: ['one', 'two'], model: 'tiny', language: 'hu',
+    );
+    final cancellation = TranscriptionCancellation();
+    final started = Completer<void>();
+    final task = TranscriptionQueue(
+      archive: archive,
+      shouldContinue: () => !cancellation.isCancelled,
+      onChanged: () async {},
+      transcribe: (job) async {
+        started.complete();
+        await cancellation.whenCancelled;
+        throw const TranscriptionCancelledException();
+      },
+    ).run();
+    await started.future.timeout(const Duration(seconds: 5));
+    cancellation.cancel();
+    await task;
+    final jobs = await archive.loadTranscriptionJobs();
+    expect(jobs.map((job) => job.status), [
+      TranscriptionJobStatus.running, TranscriptionJobStatus.waiting,
+    ]);
+    await archive.removeUnfinishedTranscriptionJobs(jobs.map((job) => job.id));
+    expect(await archive.loadTranscriptionJobs(), isEmpty);
   });
 
   test('runs at most the configured workers and pauses after active files', () async {

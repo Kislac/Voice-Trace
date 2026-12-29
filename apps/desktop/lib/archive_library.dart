@@ -1,5 +1,7 @@
 import 'dart:io';
+import 'dart:isolate';
 
+import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
 
 import 'transcript_segment.dart';
@@ -24,8 +26,50 @@ class TranscriptionJob {
   final String? error;
 }
 
+class _DigestSink implements Sink<Digest> {
+  late Digest value;
+
+  @override
+  void add(Digest data) => value = data;
+
+  @override
+  void close() {}
+}
+
+/// SHA-256 of every readable file, read in blocks to bound memory use.
+Map<String, String> _hashFiles(List<String> paths) {
+  final hashes = <String, String>{};
+  for (final path in paths) {
+    try {
+      final file = File(path).openSync();
+      try {
+        final digest = _DigestSink();
+        final input = sha256.startChunkedConversion(digest);
+        while (true) {
+          final block = file.readSync(1024 * 1024);
+          if (block.isEmpty) break;
+          input.add(block);
+        }
+        input.close();
+        hashes[path] = digest.value.toString();
+      } finally {
+        file.closeSync();
+      }
+    } on FileSystemException {
+      // An unreadable file simply has no fingerprint.
+    }
+  }
+  return hashes;
+}
+
+// Top level so that the isolate closure captures only the paths.
+Future<Map<String, String>> _hashInBackground(List<String> paths) =>
+    Isolate.run(() => _hashFiles(paths));
+
 class ArchiveLibrary {
   ArchiveLibrary._(this.directory, this._database);
+
+  bool _closed = false;
 
   static const databaseName = 'VoiceTrace.sqlite';
 
@@ -61,7 +105,7 @@ class ArchiveLibrary {
     try {
       final version =
           database.select('PRAGMA user_version').first.values.first as int;
-      if (version > 5) {
+      if (version > 6) {
         throw StateError('Unsupported archive database version: $version');
       }
       database.execute('PRAGMA foreign_keys = ON');
@@ -108,6 +152,12 @@ class ArchiveLibrary {
           )
         ''');
         database.execute('''
+          CREATE TABLE IF NOT EXISTS online_transcription_estimates (
+            job_id INTEGER PRIMARY KEY,
+            estimated_usd REAL NOT NULL CHECK (estimated_usd >= 0)
+          )
+        ''');
+        database.execute('''
           CREATE TABLE IF NOT EXISTS transcript_segments (
             transcript_id INTEGER NOT NULL REFERENCES transcripts(id) ON DELETE CASCADE,
             segment_index INTEGER NOT NULL,
@@ -127,7 +177,27 @@ class ArchiveLibrary {
             'ALTER TABLE transcripts ADD COLUMN detected_language TEXT',
           );
         }
-        database.execute('PRAGMA user_version = 5');
+        // Additive, so that older app versions can still open the library.
+        if (!columns.contains('audio_sha256')) {
+          database.execute(
+            'ALTER TABLE transcripts ADD COLUMN audio_sha256 TEXT',
+          );
+        }
+        database.execute('''
+          CREATE TABLE IF NOT EXISTS audio_files (
+            path TEXT PRIMARY KEY NOT NULL,
+            sha256 TEXT NOT NULL,
+            size INTEGER NOT NULL,
+            modified INTEGER NOT NULL
+          )
+        ''');
+        database.execute(
+          'CREATE INDEX IF NOT EXISTS audio_files_sha256_idx ON audio_files(sha256)',
+        );
+        database.execute(
+          'CREATE INDEX IF NOT EXISTS transcripts_sha256_idx ON transcripts(audio_sha256)',
+        );
+        database.execute('PRAGMA user_version = 6');
         database.execute('COMMIT');
       } catch (_) {
         database.execute('ROLLBACK');
@@ -264,6 +334,38 @@ class ArchiveLibrary {
     }
   }
 
+  Future<void> removeUnfinishedTranscriptionJobs(Iterable<int> ids) async {
+    for (final id in ids) {
+      _database.execute(
+        "DELETE FROM transcription_jobs WHERE id = ? AND status IN ('waiting', 'running')",
+        [id],
+      );
+    }
+  }
+
+  /// Empties the queue history once nothing is left to process. Failed jobs
+  /// stay so that they can be retried.
+  Future<void> removeCompletedTranscriptionJobs() async {
+    _database.execute(
+      "DELETE FROM transcription_jobs WHERE status = 'completed' AND NOT EXISTS (SELECT 1 FROM transcription_jobs WHERE status IN ('waiting', 'running'))",
+    );
+  }
+
+  Future<void> removeFinishedTranscriptionJobs() async {
+    _database.execute(
+      "DELETE FROM transcription_jobs WHERE status IN ('completed', 'failed')",
+    );
+  }
+
+  /// Records the cost of an online transcription made outside the queue.
+  /// Negative keys cannot collide with queue job ids.
+  Future<void> addOnlineEstimate(double estimatedUsd) async {
+    _database.execute(
+      'INSERT INTO online_transcription_estimates (job_id, estimated_usd) SELECT MIN(0, COALESCE(MIN(job_id), 0)) - 1, ? FROM online_transcription_estimates',
+      [estimatedUsd],
+    );
+  }
+
   Future<void> retryTranscriptionJob(int id) async {
     _database.execute(
       "UPDATE transcription_jobs SET status = 'waiting', error = NULL WHERE id = ? AND status = 'failed'",
@@ -323,7 +425,13 @@ class ArchiveLibrary {
     required String text,
     String? detectedLanguage,
     List<TranscriptSegment> segments = const [],
+    double? estimatedUsd,
   }) async {
+    await indexAudio(
+      _database
+          .select('SELECT audio_path FROM transcription_jobs WHERE id = ?', [id])
+          .map((row) => row['audio_path'] as String),
+    );
     _database.execute('BEGIN IMMEDIATE');
     try {
       final rows = _database.select(
@@ -332,19 +440,21 @@ class ArchiveLibrary {
       );
       if (rows.isEmpty) throw StateError('Job $id is not running');
       final job = rows.single;
-      _database.execute(
-        'INSERT INTO transcripts (audio_path, engine, model, created_at, text, selected_language, detected_language) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [
-          job['audio_path'],
-          engine,
-          job['model'],
-          DateTime.now().toUtc().toIso8601String(),
-          text,
-          job['language'],
-          detectedLanguage,
-        ],
+      _insertTranscript(
+        audioPath: job['audio_path'] as String,
+        engine: engine,
+        model: job['model'] as String,
+        text: text,
+        selectedLanguage: job['language'] as String,
+        detectedLanguage: detectedLanguage,
       );
       _saveSegments(_database.lastInsertRowId, segments);
+      if (estimatedUsd != null) {
+        _database.execute(
+          'INSERT INTO online_transcription_estimates (job_id, estimated_usd) VALUES (?, ?)',
+          [id, estimatedUsd],
+        );
+      }
       _database.execute(
         "UPDATE transcription_jobs SET status = 'completed', error = NULL WHERE id = ?",
         [id],
@@ -356,6 +466,12 @@ class ArchiveLibrary {
     }
   }
 
+  Future<double> onlineEstimatedUsd() async =>
+      (_database.select(
+                'SELECT COALESCE(SUM(estimated_usd), 0) AS total FROM online_transcription_estimates',
+              ).single['total'] as num)
+          .toDouble();
+
   Future<void> saveTranscript({
     required String audioPath,
     required String engine,
@@ -365,21 +481,118 @@ class ArchiveLibrary {
     String? detectedLanguage,
     List<TranscriptSegment> segments = const [],
   }) async {
+    await indexAudio([audioPath]);
     _database.execute('BEGIN IMMEDIATE');
     try {
-      _database.execute(
-        'INSERT INTO transcripts (audio_path, engine, model, created_at, text, selected_language, detected_language) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        [
-          audioPath,
-          engine,
-          model,
-          DateTime.now().toUtc().toIso8601String(),
-          text,
-          selectedLanguage,
-          detectedLanguage,
-        ],
+      _insertTranscript(
+        audioPath: audioPath,
+        engine: engine,
+        model: model,
+        text: text,
+        selectedLanguage: selectedLanguage,
+        detectedLanguage: detectedLanguage,
       );
       _saveSegments(_database.lastInsertRowId, segments);
+      _database.execute('COMMIT');
+    } catch (_) {
+      _database.execute('ROLLBACK');
+      rethrow;
+    }
+  }
+
+  void _insertTranscript({
+    required String audioPath,
+    required String engine,
+    required String model,
+    required String text,
+    String? selectedLanguage,
+    String? detectedLanguage,
+  }) {
+    _database.execute(
+      'INSERT INTO transcripts (audio_path, engine, model, created_at, text, selected_language, detected_language, audio_sha256) '
+      'VALUES (?, ?, ?, ?, ?, ?, ?, (SELECT sha256 FROM audio_files WHERE path = ?))',
+      [
+        audioPath,
+        engine,
+        model,
+        DateTime.now().toUtc().toIso8601String(),
+        text,
+        selectedLanguage,
+        detectedLanguage,
+        audioPath,
+      ],
+    );
+  }
+
+  /// Fingerprints new or changed files. Entries of missing files are kept, so
+  /// that their transcripts follow the content to another location.
+  Future<void> indexAudio(Iterable<String> paths) async {
+    if (_closed) return;
+    final changed = <String, FileStat>{};
+    var bytes = 0;
+    for (final path in paths.toSet()) {
+      final stat = FileStat.statSync(path);
+      if (stat.type != FileSystemEntityType.file || stat.size == 0) continue;
+      final rows = _database.select(
+        'SELECT 1 FROM audio_files WHERE path = ? AND size = ? AND modified = ?',
+        [path, stat.size, stat.modified.microsecondsSinceEpoch],
+      );
+      if (rows.isNotEmpty) continue;
+      changed[path] = stat;
+      bytes += stat.size;
+    }
+    if (changed.isEmpty) return;
+    final files = changed.keys.toList();
+    // Starting an isolate costs more than hashing a few short clips.
+    final hashes = bytes <= 8 * 1024 * 1024
+        ? _hashFiles(files)
+        : await _hashInBackground(files);
+    if (_closed) return;
+    for (final MapEntry(key: path, value: hash) in hashes.entries) {
+      final stat = changed[path]!;
+      _database.execute(
+        'INSERT OR REPLACE INTO audio_files (path, sha256, size, modified) VALUES (?, ?, ?, ?)',
+        [path, hash, stat.size, stat.modified.microsecondsSinceEpoch],
+      );
+    }
+  }
+
+  /// Fingerprints the audio of transcripts saved without one.
+  Future<void> backfillTranscriptHashes() async {
+    if (_closed) return;
+    await indexAudio(
+      _database
+          .select(
+            'SELECT DISTINCT audio_path FROM transcripts WHERE audio_sha256 IS NULL',
+          )
+          .map((row) => row['audio_path'] as String),
+    );
+    if (_closed) return;
+    _database.execute(
+      'UPDATE transcripts SET audio_sha256 = (SELECT sha256 FROM audio_files WHERE path = audio_path) '
+      'WHERE audio_sha256 IS NULL',
+    );
+  }
+
+  /// Leaves only the first of the files that have identical content.
+  Future<List<String>> uniqueByContent(List<String> paths) async {
+    await indexAudio(paths);
+    final seen = <String>{};
+    return paths.where((path) {
+      final rows = _database.select(
+        'SELECT sha256 FROM audio_files WHERE path = ?',
+        [path],
+      );
+      return rows.isEmpty || seen.add(rows.single['sha256'] as String);
+    }).toList();
+  }
+
+  Future<void> deleteTranscripts(Iterable<int> ids) async {
+    _database.execute('BEGIN IMMEDIATE');
+    try {
+      for (final id in ids) {
+        _database.execute('DELETE FROM transcripts WHERE id = ?', [id]);
+      }
       _database.execute('COMMIT');
     } catch (_) {
       _database.execute('ROLLBACK');
@@ -401,12 +614,16 @@ class ArchiveLibrary {
   Future<List<Map<String, dynamic>>> loadTranscriptsFor(
     String audioPath,
   ) async {
+    await indexAudio([audioPath]);
+    // Identical copies share their transcripts.
     final transcripts = _database
         .select(
-          'SELECT id, audio_path AS audioPath, engine, model, created_at AS createdAt, text, '
+          'SELECT id, ? AS audioPath, engine, model, created_at AS createdAt, text, '
           'selected_language AS selectedLanguage, detected_language AS detectedLanguage '
-          'FROM transcripts WHERE audio_path = ? ORDER BY created_at DESC, id DESC',
-          [audioPath],
+          'FROM transcripts WHERE audio_path = ? '
+          'OR audio_sha256 = (SELECT sha256 FROM audio_files WHERE path = ?) '
+          'ORDER BY created_at DESC, id DESC',
+          [audioPath, audioPath, audioPath],
         )
         .map((row) => Map<String, dynamic>.from(row))
         .toList();
@@ -451,11 +668,17 @@ class ArchiveLibrary {
   }
 
   Future<Set<String>> transcriptPaths() async => _database
-      .select('SELECT DISTINCT audio_path FROM transcripts')
-      .map((row) => row['audio_path'] as String)
+      .select(
+        'SELECT audio_path AS path FROM transcripts UNION '
+        'SELECT f.path FROM audio_files f JOIN transcripts t ON t.audio_sha256 = f.sha256',
+      )
+      .map((row) => row['path'] as String)
       .toSet();
 
-  Future<void> close() async => _database.close();
+  Future<void> close() async {
+    _closed = true;
+    _database.close();
+  }
 }
 
 class TranscriptStore {

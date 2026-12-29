@@ -1,7 +1,71 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
 import 'transcript_segment.dart';
+
+class TranscriptionCancelledException implements Exception {
+  const TranscriptionCancelledException();
+}
+
+class TranscriptionCancellation {
+  final _completer = Completer<void>();
+
+  bool get isCancelled => _completer.isCompleted;
+  Future<void> get whenCancelled => _completer.future;
+
+  void cancel() {
+    if (!isCancelled) _completer.complete();
+  }
+
+  void throwIfCancelled() {
+    if (isCancelled) throw const TranscriptionCancelledException();
+  }
+}
+
+Future<Process> _startCancellable(
+  String program,
+  List<String> arguments,
+  TranscriptionCancellation? cancellation,
+) async {
+  cancellation?.throwIfCancelled();
+  final process = await Process.start(program, arguments);
+  if (cancellation != null) {
+    unawaited(cancellation.whenCancelled.then((_) => process.kill()));
+  }
+  return process;
+}
+
+/// Converts any supported recording to the 16 kHz mono WAV that Whisper reads.
+Future<void> convertToWhisperWav(
+  String ffmpeg,
+  String audioPath,
+  String wav,
+  TranscriptionCancellation? cancellation,
+) async {
+  final conversion = await _startCancellable(ffmpeg, [
+    '-nostdin',
+    '-v',
+    'error',
+    '-i',
+    audioPath,
+    '-ar',
+    '16000',
+    '-ac',
+    '1',
+    '-c:a',
+    'pcm_s16le',
+    wav,
+  ], cancellation);
+  final error = conversion.stderr.transform(systemEncoding.decoder).join();
+  final output = conversion.stdout.drain<void>();
+  final exitCode = await conversion.exitCode;
+  final message = await error;
+  await output;
+  if (exitCode != 0) {
+    throw StateError('Audio conversion failed: $message');
+  }
+}
 
 abstract class TranscriptionEngine {
   String get id;
@@ -11,6 +75,7 @@ abstract class TranscriptionEngine {
     String language = 'auto',
     void Function(String)? onDetectedLanguage,
     void Function(double)? onProgress,
+    TranscriptionCancellation? cancellation,
   });
 }
 
@@ -19,11 +84,15 @@ class WhisperCppEngine implements TranscriptionEngine {
     required this.executable,
     this.ffmpeg = 'ffmpeg',
     this.threads,
+    this.vadModel,
   }) : assert(threads == null || threads > 0);
 
   final String executable;
   final String ffmpeg;
   final int? threads;
+
+  /// Skips non-speech audio, where Whisper tends to invent text.
+  final String? vadModel;
 
   List<String> argumentsFor({
     required String modelPath,
@@ -33,6 +102,7 @@ class WhisperCppEngine implements TranscriptionEngine {
   }) => [
     '-m', modelPath, '-f', wav, '-l', language,
     if (threads != null) ...['-t', '$threads'],
+    if (vadModel != null) ...['--vad', '--vad-model', vadModel!],
     '-otxt', '-oj', '-of', output, '-pp',
   ];
 
@@ -80,6 +150,7 @@ class WhisperCppEngine implements TranscriptionEngine {
     String language = 'auto',
     void Function(String)? onDetectedLanguage,
     void Function(double)? onProgress,
+    TranscriptionCancellation? cancellation,
   }) async {
     final temporary = await Directory.systemTemp.createTemp(
       'voice_trace_transcription_',
@@ -87,26 +158,10 @@ class WhisperCppEngine implements TranscriptionEngine {
     try {
       final wav = '${temporary.path}/input.wav';
       final output = '${temporary.path}/transcript';
-      final conversion = await Process.run(ffmpeg, [
-        '-nostdin',
-        '-v',
-        'error',
-        '-i',
-        audioPath,
-        '-ar',
-        '16000',
-        '-ac',
-        '1',
-        '-c:a',
-        'pcm_s16le',
-        wav,
-      ]);
-      if (conversion.exitCode != 0) {
-        throw StateError('Audio conversion failed: ${conversion.stderr}');
-      }
-      final process = await Process.start(executable, argumentsFor(
+      await convertToWhisperWav(ffmpeg, audioPath, wav, cancellation);
+      final process = await _startCancellable(executable, argumentsFor(
         modelPath: modelPath, wav: wav, language: language, output: output,
-      ));
+      ), cancellation);
       final errors = StringBuffer();
       final stderrDone = process.stderr
           .transform(utf8.decoder)

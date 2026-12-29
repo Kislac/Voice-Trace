@@ -1,16 +1,130 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:voice_trace/archive_library.dart';
 import 'package:voice_trace/live_transcription.dart';
+import 'package:voice_trace/openai_transcription.dart';
 import 'package:voice_trace/runtime_manager.dart';
 import 'package:voice_trace/transcription.dart';
+import 'package:voice_trace/transcription_settings.dart';
 import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/whisper_models.dart';
+import 'package:voice_trace/whisper_server.dart';
 
 void main() {
+  test('OpenAI verification belongs only to the saved key', () async {
+    FlutterSecureStorage.setMockInitialValues({});
+    final credentials = OpenAiCredentials();
+    expect(await credentials.verified, isFalse);
+    await credentials.replaceKey('first-secret');
+    expect(await credentials.verified, isFalse);
+    await expectLater(credentials.markVerified('other-secret'), throwsStateError);
+    await credentials.markVerified('first-secret');
+    expect(await credentials.verified, isTrue);
+    await credentials.replaceKey('second-secret');
+    expect(await credentials.verified, isFalse);
+    await credentials.replaceKey('');
+    expect(await credentials.readKey(), isNull);
+    expect(await credentials.verified, isFalse);
+  });
+
+  test('OpenAI check verifies the model without uploading audio', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    final requests = <String>[];
+    server.listen((request) async {
+      requests.add('${request.method} ${request.uri.path}');
+      expect(request.headers.value('authorization'), 'Bearer test-secret');
+      request.response.headers.contentType = ContentType.json;
+      request.response.write('{"id":"gpt-transcribe"}');
+      await request.response.close();
+    });
+    final client = OpenAiTranscription(
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/v1/'),
+    );
+    addTearDown(client.close);
+    await client.checkConnection('test-secret');
+    expect(requests, ['GET /v1/models/gpt-transcribe']);
+  });
+
+  test('OpenAI file transcription streams the recording and reads usage', () async {
+    final directory = await Directory.systemTemp.createTemp('openai_test_');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/recording.wav');
+    await file.writeAsBytes(Uint8List(48));
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    server.listen((request) async {
+      expect(request.method, 'POST');
+      expect(request.uri.path, '/v1/audio/transcriptions');
+      final body = await utf8.decoder.bind(request).join();
+      expect(body, contains('name="model"'));
+      expect(body, contains('gpt-transcribe'));
+      expect(body, contains('name="file"; filename="recording.wav"'));
+      expect(body, contains('content-type: audio/wav'));
+      request.response.headers.contentType = ContentType.json;
+      request.response.write(
+        '{"text":"hello","languages":[{"code":"en"}],'
+        '"usage":{"type":"duration","seconds":12}}',
+      );
+      await request.response.close();
+    });
+    final client = OpenAiTranscription(
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/v1/'),
+    );
+    addTearDown(client.close);
+    final result = await client.transcribe(
+      audioPath: file.path,
+      key: 'test-secret',
+      language: 'en',
+    );
+    expect(result.text, 'hello');
+    expect(result.detectedLanguage, 'en');
+    expect(OpenAiTranscription.estimatedCost(result.billedSeconds!), 0.0009);
+    expect(await file.length(), 48);
+  });
+
+  test('OpenAI errors do not include credentials or server response', () async {
+    final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(server.close);
+    server.listen((request) async {
+      request.response.statusCode = 401;
+      request.response.write('test-secret');
+      await request.response.close();
+    });
+    final client = OpenAiTranscription(
+      endpoint: Uri.parse('http://127.0.0.1:${server.port}/v1/'),
+    );
+    addTearDown(client.close);
+    await expectLater(
+      client.checkConnection('test-secret'),
+      throwsA(predicate((error) =>
+          error is OpenAiRequestException &&
+          !error.toString().contains('test-secret'))),
+    );
+  });
+
+  test('OpenAI rejects oversized audio before any upload', () async {
+    final directory = await Directory.systemTemp.createTemp('openai_large_');
+    addTearDown(() => directory.delete(recursive: true));
+    final file = File('${directory.path}/recording.wav');
+    final handle = await file.open(mode: FileMode.write);
+    await handle.truncate(OpenAiTranscription.maxFileBytes + 1);
+    await handle.close();
+    final client = OpenAiTranscription();
+    addTearDown(client.close);
+    await expectLater(
+      client.transcribe(audioPath: file.path, key: 'test-secret'),
+      throwsStateError,
+    );
+    expect(await file.length(), OpenAiTranscription.maxFileBytes + 1);
+  });
+
   test(
     'live window writes a temporary WAV and deletes it on failure',
     () async {
@@ -69,6 +183,91 @@ void main() {
       session.close();
     },
   );
+
+  test('reads segments and the likeliest language from Whisper server', () {
+    final response = WhisperServerEngine.parseResponse(
+      jsonEncode({
+        'text': ' Szia.\n Helló.\n',
+        'segments': [
+          {'text': ' Szia.', 'start': 0.29, 'end': 1.4000000000000001},
+        ],
+        'language_probabilities': {'en': 0.1, 'hu': 0.8, 'de': 0.05},
+      }),
+    );
+    expect(response.detectedLanguage, 'hu');
+    expect(response.result.text, 'Szia.\nHelló.\n');
+    expect(response.result.segments.single.startMs, 290);
+    expect(response.result.segments.single.endMs, 1400);
+    expect(
+      () => WhisperServerEngine.parseResponse('{"error":"failed"}'),
+      throwsFormatException,
+    );
+  });
+
+  test('reads progress from Whisper server log lines', () {
+    expect(
+      WhisperServerEngine.parseProgress(
+        'whisper_print_progress_callback: progress =  45%',
+      ),
+      0.45,
+    );
+    expect(WhisperServerEngine.parseProgress('whisper_model_load: done'), null);
+  });
+
+  test('uses the installed GPU runtime unless disabled or replaced', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_gpu_');
+    addTearDown(() => directory.delete(recursive: true));
+    Future<String> fake(String id, String name) async {
+      final file = File('${directory.path}/runtimes/$id/$name');
+      await file.create(recursive: true);
+      return file.path;
+    }
+
+    await fake(whisperRuntimePackage.id, 'whisper-cli.exe');
+    await fake(ffmpegRuntimePackage.id, 'ffmpeg.exe');
+    await fake(vadModelPackage.id, vadModelPackage.executable);
+    final manager = RuntimeManager(directory);
+    Future<RuntimePaths> paths() => manager.ensureInstalled((_, _) {});
+
+    expect((await paths()).vadModel, endsWith(vadModelPackage.executable));
+    expect((await paths()).whisperServer, isNull);
+    final gpu = File(
+      await fake(whisperGpuRuntimePackage.id, 'whisper-cli.exe'),
+    );
+    // Unrecorded or modified files are not used.
+    expect((await paths()).whisperServer, isNull);
+    final empty = sha256.convert(const []).toString();
+    await File('${gpu.parent.path}/verified.json').writeAsString(
+      jsonEncode({
+        'files': {
+          'whisper-cli.exe': {'sha256': empty},
+        },
+      }),
+    );
+    await gpu.writeAsString('tampered');
+    expect(await manager.verifyGpuRuntime(), isFalse);
+    await gpu.writeAsString('');
+    var selected = await paths();
+    expect(selected.whisper, contains(whisperGpuRuntimePackage.id));
+    expect(selected.whisperServer, endsWith('whisper-server.exe'));
+
+    await TranscriptionSettingsStore(directory).save(
+      const TranscriptionSettings(useGpu: false),
+    );
+    selected = await paths();
+    expect(selected.whisper, contains(whisperRuntimePackage.id));
+    expect(selected.whisperServer, isNull);
+
+    await TranscriptionSettingsStore(directory).save(
+      const TranscriptionSettings(),
+    );
+    final custom = await fake('custom', 'whisper-cli.exe');
+    await manager.saveOverrides(RuntimeOverrides(whisper: custom));
+    selected = await paths();
+    expect(selected.whisper, custom);
+    expect(selected.whisperServer, isNull);
+    expect(selected.vadModel, isNull);
+  });
 
   test('passes the configured thread count to the Whisper CLI', () {
     final args = WhisperCppEngine(executable: 'whisper', threads: 7)
@@ -354,5 +553,6 @@ class _WindowEngine implements TranscriptionEngine {
     String language = 'auto',
     void Function(String)? onDetectedLanguage,
     void Function(double)? onProgress,
+    TranscriptionCancellation? cancellation,
   }) => onFile(audioPath);
 }

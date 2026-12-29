@@ -23,6 +23,7 @@ class RecordingProfile {
     this.autoTranscribe = false,
     this.liveTranscribe = false,
     this.offlineModelId,
+    this.onlineTranscribe = false,
   });
 
   static const defaultPattern = 'Recording-[YYYY-MM-DD]_[HH-MM-SS]';
@@ -34,6 +35,7 @@ class RecordingProfile {
   final bool autoTranscribe;
   final bool liveTranscribe;
   final String? offlineModelId;
+  final bool onlineTranscribe;
 
   Map<String, Object?> toJson() => {
     'directory': directory,
@@ -43,6 +45,7 @@ class RecordingProfile {
     'autoTranscribe': autoTranscribe,
     'liveTranscribe': liveTranscribe,
     if (offlineModelId != null) 'offlineModelId': offlineModelId,
+    'onlineTranscribe': onlineTranscribe,
   };
 
   String encode() => jsonEncode(toJson());
@@ -59,6 +62,7 @@ class RecordingProfile {
         (data['microphoneName'] != null && data['microphoneName'] is! String) ||
         (data['autoTranscribe'] != null && data['autoTranscribe'] is! bool) ||
         (data['liveTranscribe'] != null && data['liveTranscribe'] is! bool) ||
+        (data['onlineTranscribe'] != null && data['onlineTranscribe'] is! bool) ||
         (data['offlineModelId'] != null &&
             (data['offlineModelId'] is! String ||
                 (data['offlineModelId'] as String).isEmpty))) {
@@ -74,6 +78,7 @@ class RecordingProfile {
           data['liveTranscribe'] as bool? ??
           (data['autoTranscribe'] as bool? ?? false),
       offlineModelId: data['offlineModelId'] as String?,
+      onlineTranscribe: data['onlineTranscribe'] as bool? ?? false,
     );
     profile.fileName(DateTime.now(), 1);
     return profile;
@@ -110,6 +115,7 @@ class VarProfile extends RecordingProfile {
     super.autoTranscribe,
     super.liveTranscribe,
     super.offlineModelId,
+    super.onlineTranscribe,
     this.threshold = 0.15,
     this.prebufferMilliseconds = 1000,
     this.silenceSeconds = 3,
@@ -144,6 +150,7 @@ class VarProfile extends RecordingProfile {
       autoTranscribe: base.autoTranscribe,
       liveTranscribe: base.liveTranscribe,
       offlineModelId: base.offlineModelId,
+      onlineTranscribe: base.onlineTranscribe,
       threshold: (data['threshold'] as num).toDouble(),
       prebufferMilliseconds: data['prebufferMilliseconds'] is int
           ? data['prebufferMilliseconds'] as int

@@ -55,9 +55,16 @@ class BatchExportSource {
 enum BatchVersionMode { latest, all, individual }
 
 class BatchExportSelection {
-  const BatchExportSelection({required this.format, required this.items});
+  const BatchExportSelection({
+    required this.format,
+    required this.items,
+    required this.destination,
+    this.combineVersions = false,
+  });
   final TranscriptExportFormat format;
   final List<FolderExportItem> items;
+  final String destination;
+  final bool combineVersions;
 }
 
 Map<String, String> selectedExportRelativeParents(List<String> paths) {
@@ -105,6 +112,11 @@ Future<List<FolderExportResult>> exportFolderTranscripts({
   required TranscriptExportFormat format,
   required List<Directory> protectedDirectories,
   required ResolveExportConflict resolveConflict,
+  Directory? allowedDirectory,
+  bool combineVersions = false,
+  Future<AudioFileMetadata?> Function(String audioPath)? audioMetadata,
+  void Function(int done, int total)? onProgress,
+  bool Function()? isCancelled,
 }) async {
   final root = await Directory(destinationFolder).resolveSymbolicLinks();
   final protectedPaths = <String>[];
@@ -113,7 +125,17 @@ Future<List<FolderExportResult>> exportFolderTranscripts({
       protectedPaths.add(await directory.resolveSymbolicLinks());
     }
   }
+  // Only the real parent is resolved, so a link named like the allowed folder
+  // cannot widen the exception.
+  final allowed =
+      allowedDirectory != null && await allowedDirectory.parent.exists()
+      ? p.join(
+          await allowedDirectory.parent.resolveSymbolicLinks(),
+          p.basename(allowedDirectory.path),
+        )
+      : null;
   void checkProtected(String path) {
+    if (allowed != null && libraryPathWithin(allowed, path)) return;
     if (protectedPaths.any((protected) => libraryPathWithin(protected, path))) {
       throw FileSystemException('Export destination is protected', path);
     }
@@ -121,7 +143,24 @@ Future<List<FolderExportResult>> exportFolderTranscripts({
 
   checkProtected(root);
   final results = <FolderExportResult>[];
+  final combine = combineVersions && format == TranscriptExportFormat.json;
+  final groups = <List<FolderExportItem>>[];
+  final combined = <String, List<FolderExportItem>>{};
   for (final item in items) {
+    if (!combine || item.transcript == null || item.loadError != null) {
+      groups.add([item]);
+      continue;
+    }
+    combined.putIfAbsent(item.audioPath, () {
+      final group = <FolderExportItem>[];
+      groups.add(group);
+      return group;
+    }).add(item);
+  }
+  for (final group in groups) {
+    onProgress?.call(results.length, groups.length);
+    if (isCancelled?.call() ?? false) break;
+    final item = group.first;
     if (item.loadError != null) {
       results.add(
         FolderExportResult(
@@ -149,12 +188,20 @@ Future<List<FolderExportResult>> exportFolderTranscripts({
       );
       continue;
     }
+    final transcriptId = combine ? null : transcript.id;
     try {
       if (sourceFolder != null &&
           !libraryPathWithin(sourceFolder, p.dirname(item.audioPath))) {
         throw StateError('Audio path is outside the selected folder');
       }
-      final content = renderTranscript(transcript, format);
+      final audio = format == TranscriptExportFormat.json
+          ? await audioMetadata?.call(item.audioPath)
+          : null;
+      final content = combine
+          ? renderCombinedTranscripts([
+              for (final version in group) version.transcript!,
+            ], audio: audio)
+          : renderTranscript(transcript, format, audio: audio);
       final relativeParent = sourceFolder == null
           ? item.relativeParent ??
                 (throw StateError('Missing relative export path'))
@@ -192,7 +239,7 @@ Future<List<FolderExportResult>> exportFolderTranscripts({
       }
       var path = p.join(
         parent,
-        '${transcript.sourceName}.v${transcript.id}.${format.name}',
+        '${transcript.sourceName}${combine ? '' : '.v${transcript.id}'}.${format.name}',
       );
       final type = await FileSystemEntity.type(path, followLinks: false);
       if (type != FileSystemEntityType.notFound) {
@@ -203,13 +250,14 @@ Future<List<FolderExportResult>> exportFolderTranscripts({
           );
         }
         final action = await resolveConflict(path);
+        if (isCancelled?.call() ?? false) break;
         if (action == null || action == ExportConflictAction.skip) {
           results.add(
             FolderExportResult(
               item.audioPath,
               FolderExportStatus.skipped,
               path: path,
-              transcriptId: transcript.id,
+              transcriptId: transcriptId,
             ),
           );
           continue;
@@ -239,7 +287,7 @@ Future<List<FolderExportResult>> exportFolderTranscripts({
           item.audioPath,
           FolderExportStatus.saved,
           path: path,
-          transcriptId: transcript.id,
+          transcriptId: transcriptId,
         ),
       );
     } catch (error) {
@@ -248,7 +296,7 @@ Future<List<FolderExportResult>> exportFolderTranscripts({
           item.audioPath,
           FolderExportStatus.failed,
           error: error,
-          transcriptId: transcript.id,
+          transcriptId: transcriptId,
         ),
       );
     }

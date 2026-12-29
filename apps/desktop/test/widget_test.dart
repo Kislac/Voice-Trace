@@ -4,8 +4,11 @@ import 'dart:io';
 import 'dart:ui' show AppExitResponse, ImageByteFormat;
 
 import 'package:flutter/rendering.dart';
+import 'package:crypto/crypto.dart';
+import 'package:voice_trace/runtime_manager.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 import 'package:record/record.dart';
@@ -17,7 +20,9 @@ import 'package:voice_trace/live_transcription.dart';
 import 'package:voice_trace/local_recording.dart';
 import 'package:voice_trace/main.dart';
 import 'package:voice_trace/model_dialog.dart';
+import 'package:voice_trace/openai_settings.dart';
 import 'package:voice_trace/recording_setup_dialog.dart';
+import 'package:voice_trace/transcript_delete_dialog.dart';
 import 'package:voice_trace/transcript_export.dart';
 import 'package:voice_trace/transcript_segment.dart';
 import 'package:voice_trace/transcription_settings.dart';
@@ -25,6 +30,33 @@ import 'package:voice_trace/whisper_languages.dart';
 import 'package:voice_trace/whisper_models.dart';
 
 void main() {
+  testWidgets('OpenAI settings require a saved and checked key', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    await tester.pumpWidget(MaterialApp(
+      localizationsDelegates: const [
+        AppLocalizations.delegate,
+        ...GlobalMaterialLocalizations.delegates,
+      ],
+      supportedLocales: AppLocalizations.supportedLocales,
+      home: const Scaffold(body: OpenAiSettings(archive: null)),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('No key saved'), findsOneWidget);
+    final check = find.widgetWithText(OutlinedButton, 'Check connection');
+    expect(tester.widget<OutlinedButton>(check).onPressed, isNull);
+    await tester.enterText(find.byType(TextField), 'test-secret');
+    await tester.pump();
+    await tester.tap(find.text('Save key'));
+    await tester.pumpAndSettle();
+    expect(find.text('Key saved; connection not checked'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(check).onPressed, isNotNull);
+    expect(find.text('test-secret'), findsNothing);
+    await tester.tap(find.byTooltip('Remove saved key'));
+    await tester.pumpAndSettle();
+    expect(find.text('No key saved'), findsOneWidget);
+    expect(tester.widget<OutlinedButton>(check).onPressed, isNull);
+  });
+
   testWidgets('VAR indicator distinguishes monitoring from active recording', (
     tester,
   ) async {
@@ -779,7 +811,7 @@ void main() {
     }
   });
 
-  testWidgets('offline auto transcription requires a model and is opt-in', (
+  testWidgets('offline and online recording opt-ins are independent', (
     tester,
   ) async {
     for (final locale in [const Locale('en'), const Locale('hu')]) {
@@ -787,6 +819,7 @@ void main() {
         for (final voiceActivated in [false, true]) {
           RecordingProfile? result;
           String? modelName;
+          var onlineVerified = false;
           await tester.pumpWidget(
             MaterialApp(
               locale: locale,
@@ -808,6 +841,7 @@ void main() {
                             offlineModels: modelName == null
                                 ? []
                                 : ['tiny', 'base'],
+                            onlineAvailable: onlineVerified,
                             initialProfile: voiceActivated
                                 ? const VarProfile(
                                     directory: 'C:\\Recordings',
@@ -843,6 +877,10 @@ void main() {
             CheckboxListTile,
             strings.liveTranscribeRecording,
           );
+          final onlineCheckbox = find.widgetWithText(
+            CheckboxListTile,
+            strings.onlineTranscribeRecording,
+          );
           await tester.ensureVisible(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
@@ -851,6 +889,8 @@ void main() {
             tester.widget<CheckboxListTile>(liveCheckbox).onChanged,
             isNull,
           );
+          expect(tester.widget<CheckboxListTile>(onlineCheckbox).onChanged,
+              isNull);
           expect(
             find.text(strings.autoTranscribeRequiresModel),
             findsOneWidget,
@@ -859,12 +899,15 @@ void main() {
           await tester.pumpAndSettle();
 
           modelName = 'tiny';
+          onlineVerified = true;
           await tester.tap(find.text('Open'));
           await tester.pumpAndSettle();
           await tester.ensureVisible(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isFalse);
           expect(tester.widget<CheckboxListTile>(liveCheckbox).value, isFalse);
+            expect(tester.widget<CheckboxListTile>(onlineCheckbox).value,
+              isFalse);
           expect(
             find.text(strings.autoTranscribeModel('tiny')),
             findsOneWidget,
@@ -887,6 +930,12 @@ void main() {
           await tester.tap(checkbox);
           await tester.pumpAndSettle();
           expect(tester.widget<CheckboxListTile>(checkbox).value, isTrue);
+            await tester.ensureVisible(onlineCheckbox);
+            await tester.pumpAndSettle();
+            await tester.tap(onlineCheckbox);
+            await tester.pumpAndSettle();
+            expect(tester.widget<CheckboxListTile>(onlineCheckbox).value,
+              isTrue);
           await tester.tap(
             find.widgetWithText(FilledButton, strings.startRecording),
           );
@@ -894,6 +943,7 @@ void main() {
           expect(result?.autoTranscribe, isTrue);
           expect(result?.liveTranscribe, isTrue);
           expect(result?.offlineModelId, 'base');
+          expect(result?.onlineTranscribe, isTrue);
         }
       }
     }
@@ -1095,6 +1145,8 @@ void main() {
                 key: ValueKey('$locale-$brightness'),
                 scope: 'scope',
                 selectedFiles: false,
+                destination: r'C:\exports',
+                pickDirectory: (_) async => null,
                 sources: const [
                   BatchExportSource(
                     audioPath: r'C:\audio\a.wav',
@@ -1227,13 +1279,22 @@ void main() {
       );
       await tester.pump();
     }
+    await tester.tap(find.text('Export Transcript'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Export selected (2)'));
     await tester.pumpAndSettle();
     expect(find.text('Latest version'), findsOneWidget);
+    expect(find.text('Files to export: 2'), findsOneWidget);
+    expect(find.text(p.join(archiveDir.path, 'Exports')), findsOneWidget);
+    await tester.tap(find.text('Browse…'));
+    await tester.pumpAndSettle();
+    expect(find.text(target.path), findsOneWidget);
     await tester.tap(find.byType(DropdownButtonFormField<BatchVersionMode>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('All versions').last);
     await tester.pumpAndSettle();
+    expect(find.text('One file per recording'), findsOneWidget);
+    expect(find.text('Files to export: 2'), findsOneWidget);
     expect(
       find.textContaining(
         'Transcripts without timing (skipped for SRT/VTT): 2.',
@@ -1246,8 +1307,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('SRT').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose save location'));
+    expect(find.text('One file per recording'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+    await waitFor(find.text('Run in background'));
+    await tester.tap(find.text('Run in background'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExportProgressDialog), findsNothing);
+    await tester.tap(find.textContaining('Exporting '));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExportProgressDialog), findsOneWidget);
     await waitFor(find.text('Selected-file export results'));
+    expect(find.byType(ExportProgressDialog), findsNothing);
     expect(find.text('2 transcripts exported.'), findsOneWidget);
     expect(find.textContaining('Skipped: no timing.'), findsNWidgets(2));
     final firstFiles = await tester.runAsync(
@@ -1263,17 +1333,40 @@ void main() {
     );
     await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Export selected (2)'));
+    Future<void> exportChosenVersion() async {
+      await tester.tap(find.text('Export Transcript'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Export selected (2)'));
+      await waitFor(find.byType(FolderExportDialog));
+      // The browsed folder is remembered for the next export.
+      expect(find.text(target.path), findsOneWidget);
+      await tester.tap(find.byType(DropdownButtonFormField<BatchVersionMode>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose per file').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey(first)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('test / a-old').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+    }
+
+    await exportChosenVersion();
+    await waitFor(find.text('Selected-file export results'));
+    expect(find.text('2 transcripts exported.'), findsOneWidget);
+    await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButtonFormField<BatchVersionMode>));
+    await exportChosenVersion();
+    await waitFor(find.text('Overwrite all'));
+    await tester.tap(find.text('Cancel export').last);
+    await waitFor(find.text('Selected-file export results'));
+    expect(find.textContaining('Export cancelled.'), findsOneWidget);
+    expect(find.byType(ExportProgressDialog), findsNothing);
+    await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose per file').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(ValueKey(first)));
-    await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('test / a-old').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose save location'));
+    await exportChosenVersion();
+    await waitFor(find.text('Overwrite all'));
+    await tester.tap(find.text('Overwrite all'));
     await waitFor(find.text('Selected-file export results'));
     expect(find.text('2 transcripts exported.'), findsOneWidget);
     final jsonFiles = await tester.runAsync(() async {
@@ -1319,7 +1412,8 @@ void main() {
       final second = File(p.join(child.path, 'second.wav'));
       final missing = File(p.join(child.path, 'missing.wav'));
       for (final file in [first, second, missing]) {
-        await file.writeAsString('audio');
+        // Identical content would share transcripts.
+        await file.writeAsString('audio ${p.basename(file.path)}');
       }
       final archive = await ArchiveLibrary.open(archiveDir);
       await archive.saveFolders([source.path]);
@@ -1367,20 +1461,20 @@ void main() {
     await waitFor(find.text('recordings'));
     await tester.tap(find.text('recordings'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Export folder'));
+    await tester.tap(find.text('Export Transcript'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Direct files only'));
+    await tester.tap(find.text('Current Folder only'));
     await waitFor(find.textContaining('Files without transcripts:'));
     expect(
       find.textContaining('Files without transcripts: 0.'),
       findsOneWidget,
     );
-    expect(find.textContaining('1 file'), findsWidgets);
+    expect(find.text('Files to export: 1'), findsOneWidget);
     await tester.tap(find.text('Cancel').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Export folder'));
+    await tester.tap(find.text('Export Transcript'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Include subfolders'));
+    await tester.tap(find.text('Current Folder with subfolders'));
     await waitFor(find.textContaining('Files without transcripts: 1.'));
     expect(
       find.textContaining(
@@ -1396,7 +1490,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Nothing can be exported'), findsOneWidget);
     final continueButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Choose save location'),
+      find.widgetWithText(FilledButton, 'Export'),
     );
     expect(continueButton.onPressed, isNull);
     await tester.tap(
@@ -1405,10 +1499,32 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('JSON').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose save location'));
+    await tester.tap(find.text('Browse…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Export'));
     await waitFor(find.text('Folder export results'));
     expect(find.text('2 transcripts exported.'), findsOneWidget);
     expect(find.textContaining('Skipped: no transcript.'), findsOneWidget);
+    expect(find.textContaining('.wav.v'), findsNothing);
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    String? opened;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (
+      call,
+    ) async {
+      if (call.method == 'launch') {
+        opened = (call.arguments as Map)['url'] as String;
+      }
+      return true;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        launcher,
+        null,
+      ),
+    );
+    await tester.tap(find.widgetWithText(TextButton, destination.path));
+    await tester.pumpAndSettle();
+    expect(opened, Uri.file(destination.path).toString());
     final files = await tester.runAsync(
       () async => destination
           .list(recursive: true)
@@ -1692,6 +1808,12 @@ void main() {
         model: 'tiny',
         text: 'Live preview words',
       );
+      await archive.saveTranscript(
+        audioPath: audio.path,
+        engine: 'silent',
+        model: 'clip',
+        text: '',
+      );
       await archive.close();
     });
     addTearDown(() async {
@@ -1746,6 +1868,10 @@ void main() {
     await tester.tap(find.text('Live transcript preview'));
     await tester.pumpAndSettle();
     expect(find.text('Live preview words'), findsOneWidget);
+    await tester.ensureVisible(find.text('silent / clip'));
+    await tester.tap(find.text('silent / clip'));
+    await tester.pumpAndSettle();
+    expect(find.text('No speech was recognized.'), findsOneWidget);
   });
 
   testWidgets('manual correction preserves the timed original version', (
@@ -1911,6 +2037,49 @@ void main() {
     expect(find.text('tiny / auto · Waiting'), findsNWidgets(2));
   });
 
+  testWidgets('cancel removes unfinished jobs and keeps finished ones', (
+    tester,
+  ) async {
+    final temporary = Directory.systemTemp.createTempSync(
+      'voice_trace_queue_cancel_',
+    );
+    final archiveDir = Directory(p.join(temporary.path, 'archive'));
+    await tester.runAsync(() async {
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.enqueueTranscriptions(
+        audioPaths: ['waiting.wav', 'failed.wav'],
+        model: 'tiny',
+        language: 'auto',
+      );
+      final jobs = await archive.loadTranscriptionJobs();
+      await archive.startTranscriptionJob(jobs[1].id);
+      await archive.failTranscriptionJob(jobs[1].id, 'failure');
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      VoiceTraceApp(archiveDirectory: archiveDir, supportDirectory: temporary),
+    );
+    Future<void> waitUntil(bool Function() done) async {
+      for (var i = 0; i < 50 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump();
+      }
+    }
+
+    await waitUntil(() => find.text('Resume queue').evaluate().isNotEmpty);
+    await tester.tap(find.widgetWithText(TextButton, 'Cancel'));
+    await waitUntil(() => find.text('Resume queue').evaluate().isEmpty);
+    expect(find.text('Resume queue'), findsNothing);
+    expect(find.widgetWithText(TextButton, 'Cancel'), findsNothing);
+    expect(find.text(' (1 / 1 processed, 0 pending)'), findsOneWidget);
+  });
+
   testWidgets('queue window removes jobs, retries failures and resumes', (
     tester,
   ) async {
@@ -2070,15 +2239,23 @@ void main() {
         ),
       );
       await tester.pump();
+      final transcribeMenu = find.descendant(
+        of: find.byWidgetPredicate((widget) => widget is PopupMenuButton),
+        matching: find.text('Transcribe'),
+      );
+      await tester.tap(transcribeMenu);
+      await tester.pumpAndSettle();
       expect(find.text('Transcribe selected (1)'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('recordings'));
       await tester.pump();
       expect(find.text('root.wav'), findsOneWidget);
       expect(find.text('nested.wav'), findsNothing);
       expect(find.text('chosen.wav'), findsNothing);
-      await tester.tap(find.text('Transcribe folder'));
+      await tester.tap(transcribeMenu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Direct files only'));
+      await tester.tap(find.text('Current Folder only'));
       for (
         var i = 0;
         i < 20 && find.textContaining('Folder (direct):').evaluate().isEmpty;
@@ -2090,19 +2267,23 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      expect(find.textContaining('Folder (direct):'), findsOneWidget);
+      expect(find.textContaining('Current Folder only:'), findsOneWidget);
       expect(
-        tester.widget<Text>(find.textContaining('Folder (direct):')).data,
+        tester.widget<Text>(find.textContaining('Current Folder only:')).data,
         contains('1 file'),
       );
       await tester.tap(find.text('Cancel').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Transcribe folder'));
+      await tester.tap(transcribeMenu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Include subfolders'));
+      await tester.tap(find.text('Current Folder with subfolders'));
       for (
         var i = 0;
-        i < 20 && find.textContaining('Folder (recursive):').evaluate().isEmpty;
+        i < 20 &&
+            find
+                .textContaining('Current Folder with subfolders:')
+                .evaluate()
+                .isEmpty;
         i++
       ) {
         await tester.pump();
@@ -2111,12 +2292,21 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      expect(find.textContaining('Folder (recursive):'), findsOneWidget);
       expect(
-        tester.widget<Text>(find.textContaining('Folder (recursive):')).data,
+        find.textContaining('Current Folder with subfolders:'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.textContaining('Current Folder with subfolders:'),
+            )
+            .data,
         contains('2 files'),
       );
       await tester.tap(find.text('Cancel').last);
+      await tester.pumpAndSettle();
+      await tester.tap(transcribeMenu);
       await tester.pumpAndSettle();
       await tester.tap(find.text('Transcribe selected (1)'));
       for (
@@ -2169,6 +2359,13 @@ void main() {
       await tester.tap(find.text('Audio library').first);
       await tester.pump();
       expect(find.text('chosen.wav'), findsOneWidget);
+      await tester.tap(find.text('Select all files'));
+      await tester.pump();
+      await tester.tap(transcribeMenu);
+      await tester.pumpAndSettle();
+      expect(find.text('Transcribe selected (3)'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Add'));
       await tester.pumpAndSettle();
       expect(find.text('Import audio'), findsOneWidget);
@@ -2232,27 +2429,50 @@ void main() {
         expect(positions, orderedEquals(positions.toList()..sort()));
       }
 
-      expect(find.text('Newest first'), findsOneWidget);
       expectOrder(['beta.wav', 'alpha.wav', 'zeta.wav']);
-      Future<void> selectSort(String current, String next) async {
-        await tester.tap(find.text(current));
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(next).last);
+      for (final (header, cell) in [
+        ('Name', 'beta.wav'),
+        ('Format', 'WAV'),
+        ('Size', '5 B'),
+        ('Length', '—'),
+      ]) {
+        expect(
+          tester.getTopLeft(find.text(header)).dx,
+          tester.getTopLeft(find.text(cell).first).dx,
+          reason: '$header column is misaligned',
+        );
+      }
+      Future<void> sortBy(String column) async {
+        await tester.tap(find.byTooltip('Sort by $column'));
         await tester.pumpAndSettle();
       }
 
-      await selectSort('Newest first', 'Oldest first');
+      await sortBy('Added');
       expectOrder(['zeta.wav', 'alpha.wav', 'beta.wav']);
-      await selectSort('Oldest first', 'Name A-Z');
+      await sortBy('Name');
       expectOrder(['alpha.wav', 'beta.wav', 'zeta.wav']);
-      await selectSort('Name A-Z', 'Name Z-A');
+      await sortBy('Name');
       expectOrder(['zeta.wav', 'beta.wav', 'alpha.wav']);
+
+      await tester.tap(find.text('Filters'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.widgetWithText(TextField, 'Size from'),
+        '1000',
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('beta.wav'), findsNothing);
+      expect(find.text('No matching files'), findsOneWidget);
+      await tester.tap(find.text('Clear filters'));
+      await tester.pumpAndSettle();
+      expect(find.text('beta.wav'), findsOneWidget);
     },
   );
 
   testWidgets('record buttons and settings open distinct recording setups', (
     tester,
   ) async {
+    FlutterSecureStorage.setMockInitialValues({});
     tester.view.physicalSize = const Size(1200, 900);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.resetPhysicalSize);
@@ -2631,7 +2851,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
     await tester.pumpAndSettle();
     expect(result?.language, 'auto');
-    expect(result?.model.id, 'tiny');
+    expect(result?.modelIds, ['tiny']);
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextField));
@@ -2697,9 +2917,9 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'Hungarian - Magyar',
       );
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.text('Whisper large-v3'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Whisper large-v3').last);
+      await tester.tap(find.text('Whisper tiny'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -2712,7 +2932,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
       await tester.pumpAndSettle();
-      expect(result?.model.id, 'large-v3');
+      expect(result?.modelIds, ['large-v3']);
       expect(result?.language, 'yue');
 
       await tester.tap(find.text('Open'));
@@ -2724,6 +2944,56 @@ void main() {
       );
     },
   );
+
+  testWidgets('queues several models, including OpenAI, for many files', (
+    tester,
+  ) async {
+    TranscriptionSelection? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async =>
+                result = await showDialog<TranscriptionSelection>(
+                  context: context,
+                  builder: (context) => SpeechLanguageDialog(
+                    model: whisperModels.first,
+                    models: [whisperModels.first, whisperModels.last],
+                    onlineAvailable: true,
+                    fileCount: 3,
+                  ),
+                ),
+            child: const Text('Open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('All offline models'));
+    await tester.tap(find.text('OpenAI gpt-transcribe (online)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Files: 3 × models: 3 = 9 transcriptions'), findsOneWidget);
+    await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
+    await tester.pumpAndSettle();
+    expect(result?.modelIds, ['tiny', 'large-v3', 'gpt-transcribe']);
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Whisper tiny'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Transcribe'))
+          .onPressed,
+      isNull,
+    );
+  });
 
   testWidgets(
     'switching to an incompatible model selects automatic detection',
@@ -2750,9 +3020,7 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'Cantonese - 粵語',
       );
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Whisper tiny').last);
+      await tester.tap(find.text('Whisper tiny'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -2919,6 +3187,47 @@ void main() {
         isNull,
       );
     }
+  });
+
+  testWidgets('deletes only the versions of the checked models', (tester) async {
+    Set<int>? result;
+    await tester.pumpWidget(
+      MaterialApp(
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () async => result = await showDialog<Set<int>>(
+              context: context,
+              builder: (context) => DeleteTranscriptsDialog(
+                scope: 'Selected files',
+                models: {
+                  'whisper.cpp / tiny': DeletableTranscripts()
+                    ..ids.addAll([1, 2])
+                    ..files.addAll(['a', 'b']),
+                  'openai / gpt-transcribe': DeletableTranscripts()
+                    ..ids.add(3)
+                    ..files.add('a'),
+                },
+              ),
+            ),
+            child: const Text('open'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('open'));
+    await tester.pumpAndSettle();
+    final delete = find.widgetWithText(FilledButton, 'Delete');
+    expect(tester.widget<FilledButton>(delete).onPressed, isNull);
+    await tester.tap(find.text('whisper.cpp / tiny'));
+    await tester.pump();
+    await tester.tap(delete);
+    await tester.pumpAndSettle();
+    expect(result, {1, 2});
   });
 
   testWidgets('shows determinate and indeterminate transcription progress', (
@@ -3303,6 +3612,68 @@ void main() {
     await tester.pumpAndSettle();
     expect(removed, isTrue);
     expect(file.existsSync(), isFalse);
+  });
+
+  testWidgets('switches and removes the installed GPU package', (tester) async {
+    final directory = Directory.systemTemp.createTempSync(
+      'voice_trace_gpu_ui_',
+    );
+    addTearDown(() => directory.deleteSync(recursive: true));
+    final package = Directory(
+      '${directory.path}/runtimes/${whisperGpuRuntimePackage.id}',
+    )..createSync(recursive: true);
+    File('${package.path}/whisper-cli.exe').createSync();
+    File('${package.path}/verified.json').writeAsStringSync(
+      jsonEncode({
+        'files': {
+          'whisper-cli.exe': {'sha256': sha256.convert(const []).toString()},
+        },
+      }),
+    );
+    final store = TranscriptionSettingsStore(directory);
+
+    // File access only completes outside the fake clock.
+    Future<void> act(Future<void> Function() action) async {
+      await tester.runAsync(() async {
+        await action();
+        await Future<void>.delayed(const Duration(milliseconds: 500));
+      });
+      await tester.pumpAndSettle();
+    }
+
+    await act(
+      () => tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [
+            AppLocalizations.delegate,
+            ...GlobalMaterialLocalizations.delegates,
+          ],
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: Scaffold(
+            body: ModelDialog(
+              modelDirectory: directory,
+              settingsDirectory: directory,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.check_box), findsOneWidget);
+
+    await act(() => tester.tap(find.byTooltip('Use GPU acceleration')));
+    expect(find.byIcon(Icons.check_box_outline_blank), findsOneWidget);
+    expect((await tester.runAsync(store.load))!.useGpu, isFalse);
+
+    await act(() => tester.tap(find.byTooltip('Use GPU acceleration')));
+    expect((await tester.runAsync(store.load))!.useGpu, isTrue);
+
+    await act(() async {
+      await tester.tap(find.byTooltip('Remove GPU package'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Remove').last);
+      await tester.pump(const Duration(milliseconds: 300));
+    });
+    expect(package.existsSync(), isFalse);
   });
 
   testWidgets('uses readable semantic colors in both themes', (tester) async {

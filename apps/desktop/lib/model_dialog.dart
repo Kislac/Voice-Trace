@@ -6,8 +6,11 @@ import 'package:material_ui/material_ui.dart';
 import 'l10n/app_localizations.dart';
 import 'language_dropdown.dart';
 import 'runtime_manager.dart';
+import 'transcription_settings.dart';
 import 'whisper_languages.dart';
 import 'whisper_models.dart';
+
+const _gpuBusy = 'gpu';
 
 class WhisperSelection {
   const WhisperSelection(this.model);
@@ -53,12 +56,170 @@ class _ModelDialogState extends State<ModelDialog> {
   bool _removing = false;
   bool _verifying = false;
   String _languageFilter = 'all';
+  bool _gpuInstalled = false;
+  bool _gpuOverridden = false;
+  TranscriptionSettings? _settings;
+
+  late final TranscriptionSettingsStore _settingsStore =
+      TranscriptionSettingsStore(widget.settingsDirectory);
+
+  bool get _gpuUsed =>
+      _gpuInstalled && !_gpuOverridden && (_settings?.useGpu ?? false);
+
+  bool get _idle =>
+      _busy == null &&
+      widget.activeModelId == null &&
+      widget.activeModelIds.isEmpty;
 
   @override
   void initState() {
     super.initState();
     _selected = widget.selection?.model.id;
     _load();
+    _loadGpu();
+  }
+
+  Future<void> _loadGpu() async {
+    try {
+      final settings = await _settingsStore.load();
+      final override = (await _runtimes.loadOverrides()).whisper;
+      final installed = await _runtimes.installedGpuRuntime() != null;
+      if (mounted) {
+        setState(() {
+          _settings = settings;
+          _gpuOverridden = override?.isNotEmpty ?? false;
+          _gpuInstalled = installed;
+        });
+      }
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    }
+  }
+
+  Future<void> _saveUseGpu(bool value) async {
+    final current = await _settingsStore.load();
+    final settings = TranscriptionSettings(
+      threads: current.threads,
+      parallelFiles: current.parallelFiles,
+      useGpu: value,
+    );
+    await _settingsStore.save(settings);
+    if (mounted) setState(() => _settings = settings);
+  }
+
+  /// Runs a GPU package operation while the rest of the dialog is blocked.
+  Future<void> _gpuTask(
+    Future<void> Function() task, {
+    bool verifying = false,
+    bool removing = false,
+  }) async {
+    setState(() {
+      _busy = _gpuBusy;
+      _error = null;
+      _progress = null;
+      _verifying = verifying;
+      _removing = removing;
+    });
+    try {
+      await task();
+    } catch (error) {
+      if (mounted) setState(() => _error = error);
+    } finally {
+      if (mounted) {
+        setState(() {
+          _busy = null;
+          _verifying = false;
+          _removing = false;
+        });
+      }
+    }
+  }
+
+  Future<bool> _verifyGpu() async {
+    final damaged = AppLocalizations.of(context)!.gpuDamaged;
+    if (await _runtimes.verifyGpuRuntime()) return true;
+    if (mounted) {
+      setState(() {
+        _gpuInstalled = false;
+        _error = damaged;
+      });
+    }
+    return false;
+  }
+
+  Future<void> _downloadGpu() => _gpuTask(() async {
+    var percent = -1;
+    await _runtimes.install(whisperGpuRuntimePackage, (progress) {
+      final next = progress == null ? -1 : (progress * 100).floor();
+      if (mounted && next != percent) {
+        percent = next;
+        setState(() => _progress = progress);
+      }
+    });
+    await _saveUseGpu(true);
+    if (mounted) setState(() => _gpuInstalled = true);
+  });
+
+  Future<void> _toggleGpu() => _gpuUsed
+      ? _gpuTask(() => _saveUseGpu(false))
+      : _gpuTask(() async {
+          if (await _verifyGpu()) await _saveUseGpu(true);
+        }, verifying: true);
+
+  Future<void> _removeGpu() async {
+    final strings = AppLocalizations.of(context)!;
+    if (!await _confirm(strings.gpuRemoveConfirm, strings.remove) || !mounted) {
+      return;
+    }
+    await _gpuTask(() async {
+      await _runtimes.removeGpuRuntime();
+      if (mounted) setState(() => _gpuInstalled = false);
+    }, removing: true);
+  }
+
+  Widget _gpuTile(AppLocalizations strings) {
+    final canToggle = _gpuInstalled && !_gpuOverridden && _busy == null;
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      onTap: canToggle ? _toggleGpu : null,
+      leading: IconButton(
+        tooltip: strings.gpuUse,
+        onPressed: canToggle ? _toggleGpu : null,
+        icon: Icon(
+          _gpuUsed ? Icons.check_box : Icons.check_box_outline_blank,
+        ),
+      ),
+      title: Text(strings.gpuAcceleration),
+      subtitle: Text(
+        _gpuOverridden
+            ? strings.gpuOverridden
+            : _gpuInstalled
+            ? strings.gpuNote
+            : strings.gpuDownloadNote,
+      ),
+      trailing: _busy == _gpuBusy
+          ? _verifying
+                ? Text(strings.verifyingModel)
+                : _removing
+                ? SizedBox(
+                    width: 80,
+                    child: LinearProgressIndicator(
+                      semanticsLabel: strings.gpuRemove,
+                    ),
+                  )
+                : ModelDownloadProgress(progress: _progress)
+          : _gpuInstalled
+          ? IconButton(
+              tooltip: strings.gpuRemove,
+              onPressed: _idle ? _removeGpu : null,
+              icon: const Icon(Icons.delete_outline),
+            )
+          : IconButton(
+              tooltip: strings.gpuDownload,
+              onPressed: _idle && _settings != null ? _downloadGpu : null,
+              icon: const Icon(Icons.download),
+            ),
+    );
   }
 
   Future<void> _load() async {
@@ -225,6 +386,8 @@ class _ModelDialogState extends State<ModelDialog> {
         return;
       }
       if (!mounted) return;
+      if (_gpuUsed && !await _verifyGpu()) return;
+      if (!mounted) return;
       setState(() => _verifying = false);
       await _prepare();
       if (mounted) {
@@ -316,6 +479,10 @@ class _ModelDialogState extends State<ModelDialog> {
               if (_busy == 'runtime') ...[
                 Text(strings.preparingRuntime),
                 LinearProgressIndicator(value: _progress),
+              ],
+              if (_gpuInstalled || RuntimeManager.hasNvidiaGpu) ...[
+                _gpuTile(strings),
+                const Divider(),
               ],
               for (final model in whisperModels.where(
                 (model) =>

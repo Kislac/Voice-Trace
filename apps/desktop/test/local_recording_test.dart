@@ -9,6 +9,30 @@ import 'package:record/record.dart';
 import 'package:voice_trace/local_recording.dart';
 
 void main() {
+  test('online recording opt-in is separate and defaults to off', () {
+    final old = RecordingProfile.decode(
+      '{"directory":"recordings","namePattern":"test",'
+      '"autoTranscribe":true,"offlineModelId":"tiny"}',
+    );
+    expect(old.onlineTranscribe, isFalse);
+    final normal = RecordingProfile(
+      directory: 'recordings',
+      namePattern: 'test',
+      onlineTranscribe: true,
+    );
+    expect(RecordingProfile.decode(normal.encode()).onlineTranscribe, isTrue);
+    final voiceActivated = VarProfile(
+      directory: 'recordings',
+      namePattern: 'test',
+      onlineTranscribe: true,
+    );
+    expect(VarProfile.decode(voiceActivated.encode()).onlineTranscribe, isTrue);
+    expect(() => RecordingProfile.decode(
+      '{"directory":"recordings","namePattern":"test",'
+      '"onlineTranscribe":"true"}',
+    ), throwsFormatException);
+  });
+
   test('new recording modes default to separate subfolders', () {
     final root = Directory(p.join('library', 'Recordings'));
     final normal = recordingModeDirectory(root, voiceActivated: false);
