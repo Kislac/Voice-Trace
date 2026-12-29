@@ -61,6 +61,8 @@
   "autoTranscribeRecording": "Mentett felvétel automatikus átírása (offline)",
   "liveTranscribeRecording": "Átírás felvétel közben (offline)",
   "openAiModelOption": "OpenAI {model} (online)",
+  "allOfflineModels": "Összes offline modell",
+  "transcriptionCount": "Fájl: {files} × modell: {models} = {total} átírás",
   "onlineTranscribeRecording": "Mentett felvétel átírása OpenAI-val (online)",
   "onlineTranscribeEstimate": "A lezárt hangfájlt feltölti. Becsült díj: 0,0045 USD/perc; legfeljebb 25 MB fájlonként.",
   "openAiNeedsCheck": "Előbb ments OpenAI API-kulcsot, és sikeresen ellenőrizd a kapcsolatot a Beállításokban.",

@@ -590,6 +590,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       }
       try {
         await archive.saveSetting('selected_model', selection.model.id);
+        // A newly chosen default replaces the remembered checkboxes.
+        await archive.saveSetting('transcribe_models', '');
       } catch (error) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
@@ -632,17 +634,67 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     List<WhisperModel> models,
     String recordingName, {
     required bool onlineAvailable,
+    int fileCount = 1,
   }) async {
-    return showDialog<TranscriptionSelection>(
+    const setting = 'transcribe_models';
+    final remembered = await _archiveLibrary?.loadSetting(setting);
+    if (!mounted) return null;
+    final selection = await showDialog<TranscriptionSelection>(
       context: context,
       builder: (context) => SpeechLanguageDialog(
         model: model,
         models: models,
         onlineAvailable: onlineAvailable,
+        initialModelIds: remembered?.split(',').toSet() ?? const {},
+        fileCount: fileCount,
         initialLanguage: _defaultLanguage,
         recordingName: recordingName,
       ),
     );
+    if (selection != null) {
+      await _archiveLibrary?.saveSetting(
+        setting,
+        selection.modelIds.join(','),
+      );
+    }
+    return selection;
+  }
+
+  bool get _hasPendingJobs => _jobs.any(
+    (job) =>
+        job.status == TranscriptionJobStatus.waiting ||
+        job.status == TranscriptionJobStatus.running,
+  );
+
+  void _showResumeExistingQueue() {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(AppLocalizations.of(context)!.resumeExistingQueue),
+      ),
+    );
+  }
+
+  /// Queues every file with every model, one model after the other, so that
+  /// each model only has to be loaded once.
+  Future<void> _enqueueSelection(
+    ArchiveLibrary archive,
+    List<ImportedAudio> recordings,
+    TranscriptionSelection selection,
+  ) async {
+    await archive.removeFinishedTranscriptionJobs();
+    for (final model in selection.modelIds) {
+      await archive.enqueueTranscriptions(
+        audioPaths: recordings.map((item) => item.path).toList(),
+        model: model,
+        language: selection.language,
+      );
+    }
+    final jobs = await archive.loadTranscriptionJobs();
+    if (!mounted) return;
+    setState(() {
+      _jobs = jobs;
+      _jobsNotifier.value = jobs;
+    });
   }
 
   Future<void> _transcribe(ImportedAudio recording) async {
@@ -676,11 +728,33 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     );
     if (selected == null || !mounted) return;
     if (_isQueueRunning || _isPreparingQueue) return;
-    final model = selected.model;
+    if (selected.modelIds.length > 1) {
+      if (_hasPendingJobs) {
+        _showResumeExistingQueue();
+        return;
+      }
+      try {
+        await _enqueueSelection(archive, [recording], selected);
+        if (mounted) _startQueue();
+      } catch (error) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(
+                AppLocalizations.of(context)!.queueFailed('$error'),
+              ),
+            ),
+          );
+        }
+      }
+      return;
+    }
+    final modelId = selected.modelIds.single;
+    final model = whisperModels.where((item) => item.id == modelId).firstOrNull;
     final selectedLanguage = selected.language;
     setState(() {
       _transcribingPath = recording.path;
-      _activeModelId = selected.modelId;
+      _activeModelId = modelId;
     });
     try {
       final String engineId;
@@ -734,7 +808,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       await TranscriptStore(archive).save(
         audioPath: recording.path,
         engine: engineId,
-        model: selected.modelId,
+        model: modelId,
         text: result.text,
         segments: result.segments,
         selectedLanguage: selectedLanguage,
@@ -1779,16 +1853,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       );
       return;
     }
-    if (_jobs.any(
-      (job) =>
-          job.status == TranscriptionJobStatus.waiting ||
-          job.status == TranscriptionJobStatus.running,
-    )) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(AppLocalizations.of(context)!.resumeExistingQueue),
-        ),
-      );
+    if (_hasPendingJobs) {
+      _showResumeExistingQueue();
       return;
     }
     setState(() => _isPreparingQueue = true);
@@ -1815,21 +1881,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         available,
         AppLocalizations.of(context)!.batchScope(scope, recordings.length),
         onlineAvailable: online,
+        fileCount: recordings.length,
       );
       if (selected == null || !mounted) return;
-      await archive.removeFinishedTranscriptionJobs();
-      await archive.enqueueTranscriptions(
-        audioPaths: recordings.map((item) => item.path).toList(),
-        model: selected.modelId,
-        language: selected.language,
-      );
-      final jobs = await archive.loadTranscriptionJobs();
+      await _enqueueSelection(archive, recordings, selected);
       if (!mounted) return;
-      setState(() {
-        _jobs = jobs;
-        _jobsNotifier.value = jobs;
-        _selectedPaths.clear();
-      });
+      setState(_selectedPaths.clear);
       _startQueue();
     } catch (error) {
       if (mounted) {
@@ -4502,13 +4559,11 @@ String transcriptLanguageLabel(
 }
 
 class TranscriptionSelection {
-  const TranscriptionSelection(this.model, this.language);
+  const TranscriptionSelection(this.modelIds, this.language);
 
-  /// The offline model, or null for online transcription with OpenAI.
-  final WhisperModel? model;
+  /// Offline model ids, and [OpenAiTranscription.model] for online use.
+  final List<String> modelIds;
   final String language;
-
-  String get modelId => model?.id ?? OpenAiTranscription.model;
 }
 
 class SpeechLanguageDialog extends StatefulWidget {
@@ -4519,12 +4574,18 @@ class SpeechLanguageDialog extends StatefulWidget {
     this.initialLanguage = 'auto',
     this.recordingName,
     this.onlineAvailable = false,
+    this.initialModelIds = const {},
+    this.fileCount = 1,
   }) : assert(model != null || onlineAvailable);
 
   /// The preselected offline model; null preselects OpenAI.
   final WhisperModel? model;
   final List<WhisperModel>? models;
   final bool onlineAvailable;
+
+  /// Preselected instead of [model] when any of them is still available.
+  final Set<String> initialModelIds;
+  final int fileCount;
   final String initialLanguage;
   final String? recordingName;
 
@@ -4611,14 +4672,57 @@ class _DefaultLanguageDialogState extends State<DefaultLanguageDialog> {
 
 class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
   final _controller = TextEditingController();
-  late WhisperModel? _model = widget.model;
+  late final List<WhisperModel> _models =
+      widget.models ?? [if (widget.model != null) widget.model!];
+  late final Set<String> _checked = _initialModels();
   late String _selected =
       widget.initialLanguage == 'auto' ||
-          (widget.model?.supportsLanguage(widget.initialLanguage) ?? true)
+          _supports(widget.initialLanguage)
       ? widget.initialLanguage
       : 'auto';
   bool _initialized = false;
   bool _languageReset = false;
+
+  Set<String> _initialModels() {
+    final available = {
+      for (final model in _models) model.id,
+      if (widget.onlineAvailable) OpenAiTranscription.model,
+    };
+    final remembered = widget.initialModelIds.intersection(available);
+    return remembered.isNotEmpty
+        ? remembered
+        : {widget.model?.id ?? OpenAiTranscription.model};
+  }
+
+  Iterable<WhisperModel> get _checkedModels =>
+      _models.where((model) => _checked.contains(model.id));
+
+  bool _supports(String language) =>
+      _checkedModels.every((model) => model.supportsLanguage(language));
+
+  /// The languages every checked offline model can transcribe.
+  List<WhisperLanguage> get _languages => whisperLanguages
+      .where((language) => _supports(language.code))
+      .toList();
+
+  void _setChecked(Iterable<String> ids, bool checked) {
+    setState(() {
+      checked ? _checked.addAll(ids) : _checked.removeAll(ids);
+      _languageReset = _selected != 'auto' && !_supports(_selected);
+      if (_languageReset) {
+        _selected = 'auto';
+        _controller.text = AppLocalizations.of(context)!.automaticDetection;
+      }
+    });
+  }
+
+  Widget _modelTile(String id, String label) => CheckboxListTile(
+    dense: true,
+    controlAffinity: ListTileControlAffinity.leading,
+    title: Text(label),
+    value: _checked.contains(id),
+    onChanged: (value) => _setChecked([id], value ?? false),
+  );
 
   @override
   void didChangeDependencies() {
@@ -4640,8 +4744,9 @@ class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
   @override
   Widget build(BuildContext context) {
     final strings = AppLocalizations.of(context)!;
-    final models =
-        widget.models ?? [if (widget.model != null) widget.model!];
+    final offline = _checkedModels.length;
+    final allOffline = offline == _models.length;
+    final total = widget.fileCount * _checked.length;
     return AlertDialog(
       title: Tooltip(
         message: widget.recordingName ?? strings.transcribe,
@@ -4653,62 +4758,66 @@ class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
       ),
       content: SizedBox(
         width: 400,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            DropdownButtonFormField<String>(
-              initialValue: _model?.id ?? OpenAiTranscription.model,
-              isExpanded: true,
-              decoration: InputDecoration(
-                labelText: strings.transcriptionModel,
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                strings.transcriptionModel,
+                style: Theme.of(context).textTheme.titleSmall,
               ),
-              items: [
-                for (final model in models)
-                  DropdownMenuItem(
-                    value: model.id,
-                    child: Text(strings.whisperModel(model.id)),
+              if (_models.length > 1)
+                CheckboxListTile(
+                  dense: true,
+                  controlAffinity: ListTileControlAffinity.leading,
+                  title: Text(strings.allOfflineModels),
+                  tristate: true,
+                  value: allOffline
+                      ? true
+                      : offline == 0
+                      ? false
+                      : null,
+                  onChanged: (_) => _setChecked(
+                    _models.map((model) => model.id),
+                    !allOffline,
                   ),
-                if (widget.onlineAvailable)
-                  DropdownMenuItem(
-                    value: OpenAiTranscription.model,
-                    child: Text(
-                      strings.openAiModelOption(OpenAiTranscription.model),
-                    ),
+                ),
+              for (final model in _models)
+                _modelTile(model.id, strings.whisperModel(model.id)),
+              if (widget.onlineAvailable)
+                _modelTile(
+                  OpenAiTranscription.model,
+                  strings.openAiModelOption(OpenAiTranscription.model),
+                ),
+              if (_checked.contains(OpenAiTranscription.model))
+                Text(strings.onlineTranscribeEstimate),
+              const SizedBox(height: 16),
+              LanguageDropdown(
+                languages: _languages,
+                label: strings.speechLanguage,
+                specialValue: 'auto',
+                specialLabel: strings.automaticDetection,
+                selected: _selected,
+                controller: _controller,
+                onSelected: (value) => setState(() {
+                  _selected = value;
+                  _languageReset = false;
+                }),
+              ),
+              if (_languageReset) Text(strings.languageResetForModel),
+              if (total > 1) ...[
+                const SizedBox(height: 12),
+                Text(
+                  strings.transcriptionCount(
+                    widget.fileCount,
+                    _checked.length,
+                    total,
                   ),
+                ),
               ],
-              onChanged: (value) {
-                if (value == null) return;
-                final model = models
-                    .where((item) => item.id == value)
-                    .firstOrNull;
-                setState(() {
-                  _model = model;
-                  _languageReset =
-                      _selected != 'auto' &&
-                      !(model?.supportsLanguage(_selected) ?? true);
-                  if (_languageReset) {
-                    _selected = 'auto';
-                    _controller.text = strings.automaticDetection;
-                  }
-                });
-              },
-            ),
-            if (_model == null) Text(strings.onlineTranscribeEstimate),
-            const SizedBox(height: 16),
-            LanguageDropdown(
-              languages: _model?.languages ?? whisperLanguages,
-              label: strings.speechLanguage,
-              specialValue: 'auto',
-              specialLabel: strings.automaticDetection,
-              selected: _selected,
-              controller: _controller,
-              onSelected: (value) => setState(() {
-                _selected = value;
-                _languageReset = false;
-              }),
-            ),
-            if (_languageReset) Text(strings.languageResetForModel),
-          ],
+            ],
+          ),
         ),
       ),
       actions: [
@@ -4723,10 +4832,14 @@ class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
                 ? strings.automaticDetection
                 : whisperLanguageByCode(_selected)?.label;
             return FilledButton(
-              onPressed: value.text == selectedLabel
+              onPressed: _checked.isNotEmpty && value.text == selectedLabel
                   ? () => Navigator.pop(
                       context,
-                      TranscriptionSelection(_model, _selected),
+                      TranscriptionSelection([
+                        for (final model in _checkedModels) model.id,
+                        if (_checked.contains(OpenAiTranscription.model))
+                          OpenAiTranscription.model,
+                      ], _selected),
                     )
                   : null,
               child: Text(strings.transcribe),

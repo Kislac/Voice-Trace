@@ -2817,7 +2817,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
     await tester.pumpAndSettle();
     expect(result?.language, 'auto');
-    expect(result?.model?.id, 'tiny');
+    expect(result?.modelIds, ['tiny']);
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
     await tester.tap(find.byType(TextField));
@@ -2883,9 +2883,9 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'Hungarian - Magyar',
       );
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
+      await tester.tap(find.text('Whisper large-v3'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Whisper large-v3').last);
+      await tester.tap(find.text('Whisper tiny'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
@@ -2898,7 +2898,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
       await tester.pumpAndSettle();
-      expect(result?.model?.id, 'large-v3');
+      expect(result?.modelIds, ['large-v3']);
       expect(result?.language, 'yue');
 
       await tester.tap(find.text('Open'));
@@ -2911,7 +2911,7 @@ void main() {
     },
   );
 
-  testWidgets('offers OpenAI transcription when the key is verified', (
+  testWidgets('queues several models, including OpenAI, for many files', (
     tester,
   ) async {
     TranscriptionSelection? result;
@@ -2929,7 +2929,9 @@ void main() {
                   context: context,
                   builder: (context) => SpeechLanguageDialog(
                     model: whisperModels.first,
+                    models: [whisperModels.first, whisperModels.last],
                     onlineAvailable: true,
+                    fileCount: 3,
                   ),
                 ),
             child: const Text('Open'),
@@ -2939,14 +2941,24 @@ void main() {
     );
     await tester.tap(find.text('Open'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButtonFormField<String>));
+    await tester.tap(find.text('All offline models'));
+    await tester.tap(find.text('OpenAI gpt-transcribe (online)'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('OpenAI gpt-transcribe (online)').last);
-    await tester.pumpAndSettle();
+    expect(find.text('Files: 3 × models: 3 = 9 transcriptions'), findsOneWidget);
     await tester.tap(find.widgetWithText(FilledButton, 'Transcribe'));
     await tester.pumpAndSettle();
-    expect(result?.model, isNull);
-    expect(result?.modelId, 'gpt-transcribe');
+    expect(result?.modelIds, ['tiny', 'large-v3', 'gpt-transcribe']);
+
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Whisper tiny'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<FilledButton>(find.widgetWithText(FilledButton, 'Transcribe'))
+          .onPressed,
+      isNull,
+    );
   });
 
   testWidgets(
@@ -2974,9 +2986,7 @@ void main() {
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
         'Cantonese - 粵語',
       );
-      await tester.tap(find.byType(DropdownButtonFormField<String>));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Whisper tiny').last);
+      await tester.tap(find.text('Whisper tiny'));
       await tester.pumpAndSettle();
       expect(
         tester.widget<TextField>(find.byType(TextField)).controller!.text,
