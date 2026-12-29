@@ -1142,6 +1142,8 @@ void main() {
                 key: ValueKey('$locale-$brightness'),
                 scope: 'scope',
                 selectedFiles: false,
+                destination: r'C:\exports',
+                pickDirectory: (_) async => null,
                 sources: const [
                   BatchExportSource(
                     audioPath: r'C:\audio\a.wav',
@@ -1274,13 +1276,22 @@ void main() {
       );
       await tester.pump();
     }
+    await tester.tap(find.text('Export Transcript'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Export selected (2)'));
     await tester.pumpAndSettle();
     expect(find.text('Latest version'), findsOneWidget);
+    expect(find.text('Files to export: 2'), findsOneWidget);
+    expect(find.text(p.join(archiveDir.path, 'Exports')), findsOneWidget);
+    await tester.tap(find.text('Browse…'));
+    await tester.pumpAndSettle();
+    expect(find.text(target.path), findsOneWidget);
     await tester.tap(find.byType(DropdownButtonFormField<BatchVersionMode>));
     await tester.pumpAndSettle();
     await tester.tap(find.text('All versions').last);
     await tester.pumpAndSettle();
+    expect(find.text('One file per recording'), findsOneWidget);
+    expect(find.text('Files to export: 2'), findsOneWidget);
     expect(
       find.textContaining(
         'Transcripts without timing (skipped for SRT/VTT): 2.',
@@ -1293,8 +1304,17 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('SRT').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose save location'));
+    expect(find.text('One file per recording'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+    await waitFor(find.text('Run in background'));
+    await tester.tap(find.text('Run in background'));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExportProgressDialog), findsNothing);
+    await tester.tap(find.textContaining('Exporting '));
+    await tester.pumpAndSettle();
+    expect(find.byType(ExportProgressDialog), findsOneWidget);
     await waitFor(find.text('Selected-file export results'));
+    expect(find.byType(ExportProgressDialog), findsNothing);
     expect(find.text('2 transcripts exported.'), findsOneWidget);
     expect(find.textContaining('Skipped: no timing.'), findsNWidgets(2));
     final firstFiles = await tester.runAsync(
@@ -1310,17 +1330,40 @@ void main() {
     );
     await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Export selected (2)'));
+    Future<void> exportChosenVersion() async {
+      await tester.tap(find.text('Export Transcript'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Export selected (2)'));
+      await waitFor(find.byType(FolderExportDialog));
+      // The browsed folder is remembered for the next export.
+      expect(find.text(target.path), findsOneWidget);
+      await tester.tap(find.byType(DropdownButtonFormField<BatchVersionMode>));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Choose per file').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(ValueKey(first)));
+      await tester.pumpAndSettle();
+      await tester.tap(find.textContaining('test / a-old').last);
+      await tester.pumpAndSettle();
+      await tester.tap(find.widgetWithText(FilledButton, 'Export'));
+    }
+
+    await exportChosenVersion();
+    await waitFor(find.text('Selected-file export results'));
+    expect(find.text('2 transcripts exported.'), findsOneWidget);
+    await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.byType(DropdownButtonFormField<BatchVersionMode>));
+    await exportChosenVersion();
+    await waitFor(find.text('Overwrite all'));
+    await tester.tap(find.text('Cancel export').last);
+    await waitFor(find.text('Selected-file export results'));
+    expect(find.textContaining('Export cancelled.'), findsOneWidget);
+    expect(find.byType(ExportProgressDialog), findsNothing);
+    await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose per file').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.byKey(ValueKey(first)));
-    await tester.pumpAndSettle();
-    await tester.tap(find.textContaining('test / a-old').last);
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose save location'));
+    await exportChosenVersion();
+    await waitFor(find.text('Overwrite all'));
+    await tester.tap(find.text('Overwrite all'));
     await waitFor(find.text('Selected-file export results'));
     expect(find.text('2 transcripts exported.'), findsOneWidget);
     final jsonFiles = await tester.runAsync(() async {
@@ -1416,18 +1459,18 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Export Transcript'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Direct files only'));
+    await tester.tap(find.text('Current Folder only'));
     await waitFor(find.textContaining('Files without transcripts:'));
     expect(
       find.textContaining('Files without transcripts: 0.'),
       findsOneWidget,
     );
-    expect(find.textContaining('1 file'), findsWidgets);
+    expect(find.text('Files to export: 1'), findsOneWidget);
     await tester.tap(find.text('Cancel').last);
     await tester.pumpAndSettle();
     await tester.tap(find.text('Export Transcript'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Include subfolders'));
+    await tester.tap(find.text('Current Folder with subfolders'));
     await waitFor(find.textContaining('Files without transcripts: 1.'));
     expect(
       find.textContaining(
@@ -1443,7 +1486,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Nothing can be exported'), findsOneWidget);
     final continueButton = tester.widget<FilledButton>(
-      find.widgetWithText(FilledButton, 'Choose save location'),
+      find.widgetWithText(FilledButton, 'Export'),
     );
     expect(continueButton.onPressed, isNull);
     await tester.tap(
@@ -1452,10 +1495,32 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('JSON').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Choose save location'));
+    await tester.tap(find.text('Browse…'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.widgetWithText(FilledButton, 'Export'));
     await waitFor(find.text('Folder export results'));
     expect(find.text('2 transcripts exported.'), findsOneWidget);
     expect(find.textContaining('Skipped: no transcript.'), findsOneWidget);
+    expect(find.textContaining('.wav.v'), findsNothing);
+    const launcher = MethodChannel('plugins.flutter.io/url_launcher');
+    String? opened;
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(launcher, (
+      call,
+    ) async {
+      if (call.method == 'launch') {
+        opened = (call.arguments as Map)['url'] as String;
+      }
+      return true;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        launcher,
+        null,
+      ),
+    );
+    await tester.tap(find.widgetWithText(TextButton, destination.path));
+    await tester.pumpAndSettle();
+    expect(opened, Uri.file(destination.path).toString());
     final files = await tester.runAsync(
       () async => destination
           .list(recursive: true)
@@ -2176,7 +2241,7 @@ void main() {
       expect(find.text('chosen.wav'), findsNothing);
       await tester.tap(transcribeMenu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Folder'));
+      await tester.tap(find.text('Current Folder only'));
       for (
         var i = 0;
         i < 20 && find.textContaining('Folder (direct):').evaluate().isEmpty;
@@ -2188,19 +2253,23 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      expect(find.textContaining('Folder (direct):'), findsOneWidget);
+      expect(find.textContaining('Current Folder only:'), findsOneWidget);
       expect(
-        tester.widget<Text>(find.textContaining('Folder (direct):')).data,
+        tester.widget<Text>(find.textContaining('Current Folder only:')).data,
         contains('1 file'),
       );
       await tester.tap(find.text('Cancel').last);
       await tester.pumpAndSettle();
       await tester.tap(transcribeMenu);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Folder with subfolders'));
+      await tester.tap(find.text('Current Folder with subfolders'));
       for (
         var i = 0;
-        i < 20 && find.textContaining('Folder (recursive):').evaluate().isEmpty;
+        i < 20 &&
+            find
+                .textContaining('Current Folder with subfolders:')
+                .evaluate()
+                .isEmpty;
         i++
       ) {
         await tester.pump();
@@ -2209,9 +2278,16 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      expect(find.textContaining('Folder (recursive):'), findsOneWidget);
       expect(
-        tester.widget<Text>(find.textContaining('Folder (recursive):')).data,
+        find.textContaining('Current Folder with subfolders:'),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<Text>(
+              find.textContaining('Current Folder with subfolders:'),
+            )
+            .data,
         contains('2 files'),
       );
       await tester.tap(find.text('Cancel').last);

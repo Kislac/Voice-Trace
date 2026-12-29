@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:ui' show AppExitResponse;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -244,6 +245,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   bool _recordingPaused = false;
   DateTime? _recordingStartedAt;
   bool _isExportingFolder = false;
+  final _exportProgress = ValueNotifier<ExportProgress?>(null);
+  DialogRoute<void>? _exportProgressRoute;
+  bool _exportCancelled = false;
 
   @override
   void initState() {
@@ -1208,7 +1212,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     if (format == null || !mounted) return;
     try {
       final export = ExportTranscript.fromArchive(recording.path, transcript);
-      final content = renderTranscript(export, format);
+      final content = renderTranscript(
+        export,
+        format,
+        audio: format == TranscriptExportFormat.json
+            ? await readAudioFileMetadata(
+                recording.path,
+                ffmpeg: await _metadataFfmpeg(),
+              )
+            : null,
+      );
       final selectedPath =
           await (widget.exportDestinationPicker ?? _defaultExportDestination)(
             format,
@@ -1221,8 +1234,16 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       }
       final parentPath = await Directory(p.dirname(path))
           .resolveSymbolicLinks();
-      for (final protected in [_archiveLibrary?.directory, _supportDirectory]) {
-        if (protected != null && await protected.exists()) {
+      final archiveDirectory = _archiveLibrary?.directory;
+      var inExports = false;
+      if (archiveDirectory != null && await archiveDirectory.exists()) {
+        inExports = libraryPathWithin(
+          p.join(await archiveDirectory.resolveSymbolicLinks(), 'Exports'),
+          parentPath,
+        );
+      }
+      for (final protected in [archiveDirectory, _supportDirectory]) {
+        if (!inExports && protected != null && await protected.exists()) {
           final protectedPath = await protected.resolveSymbolicLinks();
           if (libraryPathWithin(protectedPath, parentPath)) {
             throw StateError(strings.exportProtectedLocation);
@@ -1286,6 +1307,33 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     }
   }
 
+  Future<String?> _metadataFfmpeg() async {
+    final support = _supportDirectory;
+    if (support == null) return null;
+    try {
+      return await RuntimeManager(support).existingFfmpeg();
+    } on FileSystemException {
+      return null;
+    }
+  }
+
+  Future<void> _openExportFolder(String folder) async {
+    var opened = false;
+    try {
+      opened = await launchUrl(
+        Uri.file(folder),
+        mode: LaunchMode.externalApplication,
+      );
+    } catch (_) {
+      opened = false;
+    }
+    if (!opened && mounted) {
+      await _showExportMessage(
+        AppLocalizations.of(context)!.exportOpenFolderFailed(folder),
+      );
+    }
+  }
+
   Future<void> _showExportMessage(String message) => showDialog<void>(
     context: context,
     builder: (context) => AlertDialog(
@@ -1299,6 +1347,40 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       ],
     ),
   );
+
+  void _cancelExport() {
+    _exportCancelled = true;
+    final progress = _exportProgress.value;
+    if (progress != null) {
+      _exportProgress.value = (
+        done: progress.done,
+        total: progress.total,
+        cancelling: true,
+      );
+    }
+  }
+
+  void _showExportProgress() {
+    if (_exportProgressRoute != null) return;
+    final route = DialogRoute<void>(
+      context: context,
+      builder: (context) => ExportProgressDialog(
+        progress: _exportProgress,
+        onCancel: _cancelExport,
+      ),
+    );
+    _exportProgressRoute = route;
+    Navigator.of(context, rootNavigator: true).push(route).whenComplete(() {
+      if (_exportProgressRoute == route) _exportProgressRoute = null;
+    });
+  }
+
+  void _finishExportProgress() {
+    final route = _exportProgressRoute;
+    _exportProgressRoute = null;
+    if (route != null && route.isActive) route.navigator?.removeRoute(route);
+    if (mounted) _exportProgress.value = null;
+  }
 
   Future<void> _exportFolder(String folder, bool recursive) async {
     final strings = AppLocalizations.of(context)!;
@@ -1356,25 +1438,63 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         }
       }
       if (!mounted) return;
+      final exports = p.join(archive.directory.path, 'Exports');
+      final remembered = await archive.loadSetting('export_directory');
+      final initialDestination =
+          remembered != null && await Directory(remembered).exists()
+          ? remembered
+          : exports;
+      if (!mounted) return;
       final selection = await showDialog<BatchExportSelection>(
         context: context,
         builder: (context) => FolderExportDialog(
           scope: scope,
           sources: sources,
           selectedFiles: sourceFolder == null,
+          destination: initialDestination,
+          pickDirectory: (current) async {
+            final picker = widget.exportFolderPicker;
+            if (picker != null) return picker();
+            return getDirectoryPath(
+              initialDirectory: await Directory(current).exists()
+                  ? current
+                  : archive.directory.path,
+            );
+          },
         ),
       );
       if (selection == null || !mounted) return;
-      final destination =
-          await (widget.exportFolderPicker ?? () => getDirectoryPath())();
-      if (destination == null || !mounted) return;
+      final destination = selection.destination;
+      await archive.saveSetting('export_directory', destination);
+      if (libraryPathKey(destination) == libraryPathKey(exports)) {
+        await Directory(exports).create(recursive: true);
+      }
+      final ffmpeg = await _metadataFfmpeg();
+      var overwriteAll = false;
+      if (!mounted) return;
+      _exportCancelled = false;
+      _exportProgress.value = (done: 0, total: 0, cancelling: false);
+      _showExportProgress();
       final results = await exportFolderTranscripts(
+        onProgress: (done, total) {
+          if (!mounted) return;
+          _exportProgress.value = (
+            done: done,
+            total: total,
+            cancelling: _exportCancelled,
+          );
+        },
+        isCancelled: () => _exportCancelled,
         sourceFolder: sourceFolder,
         destinationFolder: destination,
         items: selection.items,
         format: selection.format,
         protectedDirectories: [archive.directory, ?_supportDirectory],
+        allowedDirectory: Directory(exports),
+        combineVersions: selection.combineVersions,
+        audioMetadata: (path) => readAudioFileMetadata(path, ffmpeg: ffmpeg),
         resolveConflict: (path) async {
+          if (overwriteAll) return ExportConflictAction.overwrite;
           if (!mounted) return null;
           return showDialog<ExportConflictAction>(
             context: context,
@@ -1382,6 +1502,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
               title: Text(strings.exportConflictTitle),
               content: Text(strings.exportConflictMessage(path)),
               actions: [
+                TextButton(
+                  onPressed: () {
+                    _cancelExport();
+                    Navigator.pop(context);
+                  },
+                  child: Text(strings.exportCancel),
+                ),
                 TextButton(
                   onPressed: () =>
                       Navigator.pop(context, ExportConflictAction.skip),
@@ -1392,6 +1519,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                       Navigator.pop(context, ExportConflictAction.rename),
                   child: Text(strings.exportRename),
                 ),
+                if (selection.items.length > 1)
+                  TextButton(
+                    onPressed: () {
+                      overwriteAll = true;
+                      Navigator.pop(context, ExportConflictAction.overwrite);
+                    },
+                    child: Text(strings.exportOverwriteAll),
+                  ),
                 FilledButton(
                   onPressed: () =>
                       Navigator.pop(context, ExportConflictAction.overwrite),
@@ -1402,6 +1537,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           );
         },
       );
+      _finishExportProgress();
       if (!mounted) return;
       final saved = results
           .where((item) => item.status == FolderExportStatus.saved)
@@ -1421,19 +1557,32 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                 crossAxisAlignment: CrossAxisAlignment.start,
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (_exportCancelled) Text(strings.exportCancelled),
                   Text(
                     saved == 0
                         ? strings.folderExportNone
                         : strings.folderExportSavedCount(saved),
                   ),
-                  for (final result in results)
+                  const SizedBox(height: 8),
+                  Text(strings.exportDestination),
+                  TextButton(
+                    onPressed: () => _openExportFolder(destination),
+                    child: Text(
+                      destination,
+                      style: const TextStyle(
+                        decoration: TextDecoration.underline,
+                      ),
+                    ),
+                  ),
+                  for (final result in results.where(
+                    (item) => item.status != FolderExportStatus.saved,
+                  ))
                     SelectableText(
                       '${result.audioPath}${result.transcriptId == null ? '' : ' (v${result.transcriptId})'}: ${switch (result.status) {
-                        FolderExportStatus.saved => strings.folderExportSaved(result.path!),
                         FolderExportStatus.noTranscript => strings.folderExportNoTranscript,
                         FolderExportStatus.noTiming => strings.folderExportNoTiming,
                         FolderExportStatus.skipped => strings.folderExportSkipped,
-                        FolderExportStatus.failed => strings.folderExportError('${result.error}'),
+                        _ => strings.folderExportError('${result.error}'),
                       }}',
                     ),
                 ],
@@ -1449,6 +1598,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         ),
       );
     } catch (error) {
+      _finishExportProgress();
       if (mounted) await _showExportMessage(strings.exportFailed('$error'));
     } finally {
       if (mounted) setState(() => _isExportingFolder = false);
@@ -1497,6 +1647,8 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     WidgetsBinding.instance.removeObserver(this);
     _liveSession?.close();
     _livePreview.dispose();
+    _exportCancelled = true;
+    _exportProgress.dispose();
     _folderRefreshTimer?.cancel();
     final recording = _activeRecording;
     if (recording != null) unawaited(recording.dispose());
@@ -3477,10 +3629,10 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
-                            PopupMenuButton<_TranscribeScope>(
+                            PopupMenuButton<_BatchScope>(
                               enabled: canTranscribeBatch,
                               onSelected: (scope) {
-                                if (scope == _TranscribeScope.selected) {
+                                if (scope == _BatchScope.selected) {
                                   _enqueueBatch(
                                     selectedRecordings,
                                     strings.selectedFiles,
@@ -3488,7 +3640,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                   return;
                                 }
                                 final recursive =
-                                    scope == _TranscribeScope.subfolders;
+                                    scope == _BatchScope.subfolders;
                                 final folder = _selectedFolder!;
                                 final recordings = _allRecordings.where((
                                   recording,
@@ -3508,7 +3660,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                               },
                               itemBuilder: (context) => [
                                 PopupMenuItem(
-                                  value: _TranscribeScope.selected,
+                                  value: _BatchScope.selected,
                                   enabled: selectedRecordings.isNotEmpty,
                                   child: Text(
                                     strings.transcribeSelected(
@@ -3517,12 +3669,12 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                   ),
                                 ),
                                 PopupMenuItem(
-                                  value: _TranscribeScope.folder,
+                                  value: _BatchScope.folder,
                                   enabled: _selectedFolder != null,
                                   child: Text(strings.transcribeScopeFolder),
                                 ),
                                 PopupMenuItem(
-                                  value: _TranscribeScope.subfolders,
+                                  value: _BatchScope.subfolders,
                                   enabled: _selectedFolder != null,
                                   child: Text(
                                     strings.transcribeScopeSubfolders,
@@ -3534,43 +3686,51 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                 enabled: canTranscribeBatch,
                               ),
                             ),
-                            OutlinedButton.icon(
-                              onPressed:
-                                  selectedRecordings.isEmpty ||
-                                      _isExportingFolder
-                                  ? null
-                                  : () => _exportBatch(
-                                      selectedRecordings,
-                                      strings.selectedFiles,
-                                    ),
-                              icon: const Icon(Icons.file_download_outlined),
-                              label: Text(
-                                strings.exportSelected(
-                                  selectedRecordings.length,
-                                ),
-                              ),
-                            ),
-                            PopupMenuButton<bool>(
+                            PopupMenuButton<_BatchScope>(
                               enabled:
-                                  _selectedFolder != null &&
-                                  !_isExportingFolder,
-                              onSelected: (recursive) =>
-                                  _exportFolder(_selectedFolder!, recursive),
+                                  !_isExportingFolder &&
+                                  (_selectedFolder != null ||
+                                      selectedRecordings.isNotEmpty),
+                              onSelected: (scope) {
+                                if (scope == _BatchScope.selected) {
+                                  _exportBatch(
+                                    selectedRecordings,
+                                    strings.selectedFiles,
+                                  );
+                                  return;
+                                }
+                                _exportFolder(
+                                  _selectedFolder!,
+                                  scope == _BatchScope.subfolders,
+                                );
+                              },
                               itemBuilder: (context) => [
                                 PopupMenuItem(
-                                  value: false,
+                                  value: _BatchScope.selected,
+                                  enabled: selectedRecordings.isNotEmpty,
+                                  child: Text(
+                                    strings.exportSelected(
+                                      selectedRecordings.length,
+                                    ),
+                                  ),
+                                ),
+                                PopupMenuItem(
+                                  value: _BatchScope.folder,
+                                  enabled: _selectedFolder != null,
                                   child: Text(strings.folderDirect),
                                 ),
                                 PopupMenuItem(
-                                  value: true,
+                                  value: _BatchScope.subfolders,
+                                  enabled: _selectedFolder != null,
                                   child: Text(strings.folderRecursive),
                                 ),
                               ],
                               child: _MenuLabel(
                                 label: strings.exportFolder,
                                 enabled:
-                                    _selectedFolder != null &&
-                                    !_isExportingFolder,
+                                    !_isExportingFolder &&
+                                    (_selectedFolder != null ||
+                                        selectedRecordings.isNotEmpty),
                               ),
                             ),
                           ],
@@ -3580,6 +3740,24 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                           runSpacing: 4,
                           crossAxisAlignment: WrapCrossAlignment.center,
                           children: [
+                            ValueListenableBuilder(
+                              valueListenable: _exportProgress,
+                              builder: (context, progress, _) =>
+                                  progress == null
+                                  ? const SizedBox.shrink()
+                                  : TextButton.icon(
+                                      onPressed: _showExportProgress,
+                                      icon: const Icon(
+                                        Icons.file_download_outlined,
+                                      ),
+                                      label: Text(
+                                        strings.exportProgressBadge(
+                                          progress.done,
+                                          progress.total,
+                                        ),
+                                      ),
+                                    ),
+                            ),
                             if (_jobs.isNotEmpty)
                               TextButton(
                                 onPressed: _showQueue,
@@ -3759,7 +3937,7 @@ enum _RecordingSort { newest, oldest, nameAscending, nameDescending }
 
 enum _ExportConflictAction { skip, rename, overwrite }
 
-enum _TranscribeScope { selected, folder, subfolders }
+enum _BatchScope { selected, folder, subfolders }
 
 class _MenuLabel extends StatelessWidget {
   const _MenuLabel({required this.label, required this.enabled});
@@ -3789,11 +3967,15 @@ class FolderExportDialog extends StatefulWidget {
     required this.scope,
     required this.sources,
     required this.selectedFiles,
+    required this.destination,
+    required this.pickDirectory,
   });
 
   final String scope;
   final List<BatchExportSource> sources;
   final bool selectedFiles;
+  final String destination;
+  final Future<String?> Function(String current) pickDirectory;
 
   @override
   State<FolderExportDialog> createState() => _FolderExportDialogState();
@@ -3802,6 +3984,8 @@ class FolderExportDialog extends StatefulWidget {
 class _FolderExportDialogState extends State<FolderExportDialog> {
   TranscriptExportFormat _format = TranscriptExportFormat.json;
   BatchVersionMode _mode = BatchVersionMode.latest;
+  bool _combineVersions = true;
+  late String _destination = widget.destination;
   final Map<String, int> _chosen = {};
 
   List<FolderExportItem> get _items {
@@ -3854,6 +4038,18 @@ class _FolderExportDialogState extends State<FolderExportDialog> {
         noTranscript -
         loadFailures -
         (exportRequiresTiming(_format) ? noTiming : 0);
+    final canCombine =
+        _mode == BatchVersionMode.all && _format == TranscriptExportFormat.json;
+    final combine = canCombine && _combineVersions;
+    final outputCount = combine
+        ? items
+              .where(
+                (item) => item.transcript != null && item.loadError == null,
+              )
+              .map((item) => item.audioPath)
+              .toSet()
+              .length
+        : eligible;
     return AlertDialog(
       title: Text(
         widget.selectedFiles ? strings.batchExportTitle : strings.exportFolder,
@@ -3865,7 +4061,8 @@ class _FolderExportDialogState extends State<FolderExportDialog> {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(strings.batchScope(widget.scope, widget.sources.length)),
+              Text(widget.scope),
+              Text(strings.exportFileCount(outputCount)),
               if (widget.selectedFiles) Text(strings.batchExportLayout),
               DropdownButtonFormField<BatchVersionMode>(
                 initialValue: _mode,
@@ -3928,6 +4125,29 @@ class _FolderExportDialogState extends State<FolderExportDialog> {
                   if (format != null) setState(() => _format = format);
                 },
               ),
+              if (canCombine)
+                DropdownButtonFormField<bool>(
+                  initialValue: _combineVersions,
+                  isExpanded: true,
+                  decoration: InputDecoration(
+                    labelText: strings.exportVersionFiles,
+                  ),
+                  items: [
+                    DropdownMenuItem(
+                      value: true,
+                      child: Text(strings.exportVersionsCombined),
+                    ),
+                    DropdownMenuItem(
+                      value: false,
+                      child: Text(strings.exportVersionsSeparate),
+                    ),
+                  ],
+                  onChanged: (value) {
+                    if (value != null) {
+                      setState(() => _combineVersions = value);
+                    }
+                  },
+                ),
               Text(strings.folderExportPreflight(noTranscript, noTiming)),
               if (loadFailures > 0)
                 Text(strings.batchExportLoadFailures(loadFailures)),
@@ -3936,11 +4156,24 @@ class _FolderExportDialogState extends State<FolderExportDialog> {
                   '${item.audioPath}: ${strings.folderExportError('${item.loadError}')}',
                 ),
               if (eligible == 0) Text(strings.folderExportNoEligible),
+              const SizedBox(height: 12),
+              Text(strings.exportDestination),
+              SelectableText(_destination),
             ],
           ),
         ),
       ),
       actions: [
+        OutlinedButton.icon(
+          onPressed: () async {
+            final picked = await widget.pickDirectory(_destination);
+            if (picked != null && mounted) {
+              setState(() => _destination = picked);
+            }
+          },
+          icon: const Icon(Icons.folder_open_outlined),
+          label: Text(strings.exportBrowse),
+        ),
         TextButton(
           onPressed: () => Navigator.pop(context),
           child: Text(strings.cancel),
@@ -3950,11 +4183,69 @@ class _FolderExportDialogState extends State<FolderExportDialog> {
               ? null
               : () => Navigator.pop(
                   context,
-                  BatchExportSelection(format: _format, items: items),
+                  BatchExportSelection(
+                    format: _format,
+                    items: items,
+                    destination: _destination,
+                    combineVersions: combine,
+                  ),
                 ),
-          child: Text(strings.exportChooseLocation),
+          child: Text(strings.exportStart),
         ),
       ],
+    );
+  }
+}
+
+typedef ExportProgress = ({int done, int total, bool cancelling});
+
+class ExportProgressDialog extends StatelessWidget {
+  const ExportProgressDialog({
+    super.key,
+    required this.progress,
+    required this.onCancel,
+  });
+
+  final ValueListenable<ExportProgress?> progress;
+  final VoidCallback onCancel;
+
+  @override
+  Widget build(BuildContext context) {
+    final strings = AppLocalizations.of(context)!;
+    return ValueListenableBuilder(
+      valueListenable: progress,
+      builder: (context, value, _) {
+        final done = value?.done ?? 0;
+        final total = value?.total ?? 0;
+        final cancelling = value?.cancelling ?? false;
+        return AlertDialog(
+          title: Text(strings.exportProgressTitle),
+          content: SizedBox(
+            width: 420,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                LinearProgressIndicator(
+                  value: total == 0 ? 0 : done / total,
+                ),
+                const SizedBox(height: 12),
+                Text(strings.exportProgressCount(done, total)),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: cancelling ? null : onCancel,
+              child: Text(strings.exportCancel),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(strings.exportInBackground),
+            ),
+          ],
+        );
+      },
     );
   }
 }

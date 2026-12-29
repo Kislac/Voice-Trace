@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -145,6 +146,61 @@ void main() {
       );
     },
   );
+
+  test('combines versions with audio metadata into the allowed folder', () async {
+    final temporary = await Directory.systemTemp.createTemp('combined_export_');
+    addTearDown(() => temporary.delete(recursive: true));
+    final archive = await Directory(p.join(temporary.path, 'archive')).create();
+    final exports = await Directory(p.join(archive.path, 'Exports')).create();
+    final audio = File(p.join(temporary.path, 'a.wav'));
+    await audio.writeAsString('audio');
+    const secondVersion = ExportTranscript(
+      id: 8,
+      sourceName: 'a.wav',
+      engine: 'test',
+      model: 'test',
+      createdAt: 'date',
+      text: 'older version',
+      segments: [],
+    );
+    Future<List<FolderExportResult>> run(Directory destination) =>
+        exportFolderTranscripts(
+          destinationFolder: destination.path,
+          items: [
+            for (final version in [timed, secondVersion])
+              FolderExportItem(
+                audioPath: audio.path,
+                transcript: version,
+                relativeParent: '.',
+              ),
+          ],
+          format: TranscriptExportFormat.json,
+          protectedDirectories: [archive],
+          allowedDirectory: exports,
+          combineVersions: true,
+          audioMetadata: readAudioFileMetadata,
+          resolveConflict: (_) async => ExportConflictAction.skip,
+        );
+    final first = (await run(exports)).single;
+    expect(first.error, isNull);
+    expect(first.status, FolderExportStatus.saved);
+    final json =
+        jsonDecode(
+              await File(p.join(exports.path, 'a.wav.json')).readAsString(),
+            )
+            as Map<String, dynamic>;
+    expect(json['audio']['size_bytes'], 5);
+    expect((json['versions'] as List).map((v) => v['transcript_id']), [2, 8]);
+    await expectLater(run(archive), throwsA(isA<FileSystemException>()));
+  });
+
+  test('reads the duration from FFmpeg output', () {
+    expect(
+      durationMsFromFfmpegLog('  Duration: 01:02:03.45, bitrate: 1 kb/s'),
+      3723450,
+    );
+    expect(durationMsFromFfmpegLog('Duration: N/A'), isNull);
+  });
 
   test('collision choices and protected directory are enforced', () async {
     final temporary = await Directory.systemTemp.createTemp('folder_export_');

@@ -60,28 +60,121 @@ String _timestamp(int ms, String separator) {
   return '$hours:$minutes:$seconds$separator$millis';
 }
 
+class AudioFileMetadata {
+  const AudioFileMetadata({
+    required this.fileName,
+    required this.sizeBytes,
+    required this.modifiedAt,
+    this.durationMs,
+  });
+
+  final String fileName;
+  final int sizeBytes;
+  final DateTime modifiedAt;
+  final int? durationMs;
+
+  Map<String, Object?> toJson() => {
+    'file_name': fileName,
+    'format': p.extension(fileName).replaceFirst('.', '').toLowerCase(),
+    'size_bytes': sizeBytes,
+    'duration_ms': durationMs,
+    'modified_at': modifiedAt.toUtc().toIso8601String(),
+  };
+}
+
+int? durationMsFromFfmpegLog(String log) {
+  final match = RegExp(r'Duration:\s*(\d+):(\d{2}):(\d{2})(?:\.(\d+))?')
+      .firstMatch(log);
+  if (match == null) return null;
+  return Duration(
+    hours: int.parse(match.group(1)!),
+    minutes: int.parse(match.group(2)!),
+    seconds: int.parse(match.group(3)!),
+    milliseconds: int.parse(
+      (match.group(4) ?? '').padRight(3, '0').substring(0, 3),
+    ),
+  ).inMilliseconds;
+}
+
+/// Returns null if the audio file is gone; the duration needs FFmpeg.
+Future<AudioFileMetadata?> readAudioFileMetadata(
+  String path, {
+  String? ffmpeg,
+}) async {
+  final stat = await FileStat.stat(path);
+  if (stat.type != FileSystemEntityType.file) return null;
+  int? durationMs;
+  if (ffmpeg != null) {
+    try {
+      final result = await Process.run(ffmpeg, [
+        '-nostdin',
+        '-hide_banner',
+        '-i',
+        path,
+      ]);
+      durationMs = durationMsFromFfmpegLog('${result.stderr}');
+    } on ProcessException {
+      durationMs = null;
+    }
+  }
+  return AudioFileMetadata(
+    fileName: p.basename(path),
+    sizeBytes: stat.size,
+    modifiedAt: stat.modified,
+    durationMs: durationMs,
+  );
+}
+
+Map<String, Object?> _versionJson(ExportTranscript transcript) => {
+  'engine': transcript.engine,
+  'model': transcript.model,
+  'created_at': transcript.createdAt,
+  'selected_language': transcript.selectedLanguage,
+  'detected_language': transcript.detectedLanguage,
+  'text': transcript.text,
+  'segments': [
+    for (final segment in transcript.segments)
+      {
+        'start_ms': segment.startMs,
+        'end_ms': segment.endMs,
+        'text': segment.text,
+      },
+  ],
+};
+
+String _encodeJson(Map<String, Object?> value) =>
+    '${const JsonEncoder.withIndent('  ').convert(value)}\n';
+
+/// Renders all versions of one recording into a single JSON document.
+String renderCombinedTranscripts(
+  List<ExportTranscript> versions, {
+  AudioFileMetadata? audio,
+}) => _encodeJson({
+  'schema_version': 1,
+  'source_name': versions.first.sourceName,
+  'audio': ?audio?.toJson(),
+  'versions': [
+    for (final version in versions)
+      {'transcript_id': version.id, ..._versionJson(version)},
+  ],
+});
+
 String renderTranscript(
   ExportTranscript transcript,
-  TranscriptExportFormat format,
-) {
+  TranscriptExportFormat format, {
+  AudioFileMetadata? audio,
+}) {
   switch (format) {
     case TranscriptExportFormat.txt:
       return transcript.text;
     case TranscriptExportFormat.json:
-      return '${const JsonEncoder.withIndent('  ').convert({
+      return _encodeJson({
         'schema_version': 1,
         'transcript_id': transcript.id,
         'source_name': transcript.sourceName,
-        'engine': transcript.engine,
-        'model': transcript.model,
-        'created_at': transcript.createdAt,
-        'selected_language': transcript.selectedLanguage,
-        'detected_language': transcript.detectedLanguage,
-        'text': transcript.text,
-        'segments': [
-          for (final segment in transcript.segments) {'start_ms': segment.startMs, 'end_ms': segment.endMs, 'text': segment.text},
-        ],
-      })}\n';
+        'audio': ?audio?.toJson(),
+        ..._versionJson(transcript),
+      });
     case TranscriptExportFormat.srt:
     case TranscriptExportFormat.vtt:
       if (transcript.segments.isEmpty) {
