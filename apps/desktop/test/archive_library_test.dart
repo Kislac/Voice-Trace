@@ -261,6 +261,75 @@ void main() {
     expect(await library.transcriptPaths(), isEmpty);
   });
 
+  test('a new result replaces the same model for identical audio only', () async {
+    final directory = await Directory.systemTemp.createTemp(
+      'voice_trace_replace_',
+    );
+    addTearDown(() => directory.delete(recursive: true));
+    final original = File('${directory.path}/original.wav');
+    await original.writeAsString('same audio');
+    final copy = await original.copy('${directory.path}/copy.wav');
+    final library = await ArchiveLibrary.open(
+      Directory('${directory.path}/archive'),
+    );
+    addTearDown(library.close);
+    Future<void> save(
+      String path,
+      String engine,
+      String model,
+      String text, {
+      bool replace = false,
+    }) => library.saveTranscript(
+      audioPath: path,
+      engine: engine,
+      model: model,
+      text: text,
+      replacePrevious: replace,
+    );
+    Future<Set<Object?>> texts() async => {
+      for (final version in await library.loadTranscriptsFor(original.path))
+        version['text'],
+    };
+
+    await save(copy.path, 'whisper.cpp', 'tiny', 'old');
+    await save(original.path, 'manual', 'tiny', 'corrected');
+    await save(original.path, 'whisper.cpp', 'base', 'other model');
+    await save(original.path, 'whisper.cpp', 'tiny', '  ', replace: true);
+    expect(await texts(), containsAll(['old', '  ']));
+
+    await library.enqueueTranscriptions(
+      audioPaths: [original.path],
+      model: 'tiny',
+      language: 'auto',
+    );
+    final job = (await library.claimNextTranscriptionJob())!;
+    await library.completeTranscriptionJob(
+      id: job.id,
+      engine: 'whisper.cpp',
+      text: 'new',
+    );
+    expect(await texts(), {'new', 'corrected', 'other model'});
+
+    await library.enqueueTranscriptions(
+      audioPaths: [original.path],
+      model: 'tiny',
+      language: 'auto',
+      replacePrevious: false,
+    );
+    final kept = (await library.claimNextTranscriptionJob())!;
+    await library.completeTranscriptionJob(
+      id: kept.id,
+      engine: 'whisper.cpp',
+      text: 'extra',
+    );
+    expect(await texts(), {'new', 'extra', 'corrected', 'other model'});
+
+    // Different audio at the same path does not erase the earlier result.
+    await original.writeAsString('a different recording');
+    await save(original.path, 'whisper.cpp', 'tiny', 'changed', replace: true);
+    expect(await library.loadTranscriptsFor(copy.path), hasLength(4));
+  });
+
   test('uses the Voice Trace directory in the user home', () {
     final home = Platform.isWindows
         ? Platform.environment['USERPROFILE']

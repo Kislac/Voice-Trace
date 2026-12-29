@@ -151,6 +151,13 @@ class ArchiveLibrary {
             error TEXT
           )
         ''');
+        if (!database
+            .select('PRAGMA table_info(transcription_jobs)')
+            .any((row) => row['name'] == 'replace_previous')) {
+          database.execute(
+            'ALTER TABLE transcription_jobs ADD COLUMN replace_previous INTEGER NOT NULL DEFAULT 1',
+          );
+        }
         database.execute('''
           CREATE TABLE IF NOT EXISTS online_transcription_estimates (
             job_id INTEGER PRIMARY KEY,
@@ -277,14 +284,15 @@ class ArchiveLibrary {
     required List<String> audioPaths,
     required String model,
     required String language,
+    bool replacePrevious = true,
   }) async {
     if (audioPaths.isEmpty) throw ArgumentError('No audio files selected');
     _database.execute('BEGIN IMMEDIATE');
     try {
       for (final path in audioPaths) {
         _database.execute(
-          "INSERT INTO transcription_jobs (audio_path, model, language, status) VALUES (?, ?, ?, 'waiting')",
-          [path, model, language],
+          "INSERT INTO transcription_jobs (audio_path, model, language, status, replace_previous) VALUES (?, ?, ?, 'waiting', ?)",
+          [path, model, language, replacePrevious ? 1 : 0],
         );
       }
       _database.execute('COMMIT');
@@ -435,11 +443,17 @@ class ArchiveLibrary {
     _database.execute('BEGIN IMMEDIATE');
     try {
       final rows = _database.select(
-        "SELECT audio_path, model, language FROM transcription_jobs WHERE id = ? AND status = 'running'",
+        "SELECT audio_path, model, language, replace_previous FROM transcription_jobs WHERE id = ? AND status = 'running'",
         [id],
       );
       if (rows.isEmpty) throw StateError('Job $id is not running');
       final job = rows.single;
+      if (job['replace_previous'] == 1 && text.trim().isNotEmpty) {
+        _deleteModelResults(
+          job['audio_path'] as String,
+          job['model'] as String,
+        );
+      }
       _insertTranscript(
         audioPath: job['audio_path'] as String,
         engine: engine,
@@ -480,10 +494,14 @@ class ArchiveLibrary {
     String? selectedLanguage,
     String? detectedLanguage,
     List<TranscriptSegment> segments = const [],
+    bool replacePrevious = false,
   }) async {
     await indexAudio([audioPath]);
     _database.execute('BEGIN IMMEDIATE');
     try {
+      if (replacePrevious && text.trim().isNotEmpty) {
+        _deleteModelResults(audioPath, model);
+      }
       _insertTranscript(
         audioPath: audioPath,
         engine: engine,
@@ -498,6 +516,19 @@ class ArchiveLibrary {
       _database.execute('ROLLBACK');
       rethrow;
     }
+  }
+
+  /// Removes what [model] produced earlier for this audio, including for its
+  /// identical copies. Manual corrections and live drafts are kept, and so are
+  /// results of different audio that was once stored at the same path.
+  void _deleteModelResults(String audioPath, String model) {
+    _database.execute(
+      'WITH current(hash) AS (SELECT (SELECT sha256 FROM audio_files WHERE path = ?)) '
+      "DELETE FROM transcripts WHERE model = ? AND engine NOT IN ('manual', 'live') "
+      'AND (audio_sha256 = (SELECT hash FROM current) '
+      'OR (audio_path = ? AND (audio_sha256 IS NULL OR (SELECT hash FROM current) IS NULL)))',
+      [audioPath, model, audioPath],
+    );
   }
 
   void _insertTranscript({
@@ -694,11 +725,13 @@ class TranscriptStore {
     String? selectedLanguage,
     String? detectedLanguage,
     List<TranscriptSegment> segments = const [],
+    bool replacePrevious = false,
   }) => library.saveTranscript(
     audioPath: audioPath,
     engine: engine,
     model: model,
     text: text,
+    replacePrevious: replacePrevious,
     selectedLanguage: selectedLanguage,
     detectedLanguage: detectedLanguage,
     segments: segments,

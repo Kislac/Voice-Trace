@@ -1333,13 +1333,25 @@ void main() {
     );
     await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
-    Future<void> exportChosenVersion() async {
+    Future<void> exportChosenVersion({
+      required String rememberedMode,
+      required String rememberedFormat,
+    }) async {
       await tester.tap(find.text('Export Transcript'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Export selected (2)'));
       await waitFor(find.byType(FolderExportDialog));
       // The browsed folder is remembered for the next export.
       expect(find.text(target.path), findsOneWidget);
+      // So are the options of the last started export.
+      expect(find.text(rememberedMode), findsOneWidget);
+      expect(find.text(rememberedFormat), findsOneWidget);
+      await tester.tap(
+        find.byType(DropdownButtonFormField<TranscriptExportFormat>),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('JSON').last);
+      await tester.pumpAndSettle();
       await tester.tap(find.byType(DropdownButtonFormField<BatchVersionMode>));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Choose per file').last);
@@ -1351,12 +1363,18 @@ void main() {
       await tester.tap(find.widgetWithText(FilledButton, 'Export'));
     }
 
-    await exportChosenVersion();
+    await exportChosenVersion(
+      rememberedMode: 'All versions',
+      rememberedFormat: 'SRT',
+    );
     await waitFor(find.text('Selected-file export results'));
     expect(find.text('2 transcripts exported.'), findsOneWidget);
     await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
-    await exportChosenVersion();
+    await exportChosenVersion(
+      rememberedMode: 'Choose per file',
+      rememberedFormat: 'JSON',
+    );
     await waitFor(find.text('Overwrite all'));
     await tester.tap(find.text('Cancel export').last);
     await waitFor(find.text('Selected-file export results'));
@@ -1364,7 +1382,10 @@ void main() {
     expect(find.byType(ExportProgressDialog), findsNothing);
     await tester.tap(find.text('Close').last);
     await tester.pumpAndSettle();
-    await exportChosenVersion();
+    await exportChosenVersion(
+      rememberedMode: 'Choose per file',
+      rememberedFormat: 'JSON',
+    );
     await waitFor(find.text('Overwrite all'));
     await tester.tap(find.text('Overwrite all'));
     await waitFor(find.text('Selected-file export results'));
@@ -2352,10 +2373,40 @@ void main() {
       expect(find.textContaining('missing or corrupted'), findsOneWidget);
       await tester.tap(find.text('Close').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Show files in subfolders'));
+      await tester.tap(find.byTooltip('Show files in subfolders'));
       await tester.pump();
       expect(find.text('nested.wav'), findsOneWidget);
       expect(find.text('child'), findsOneWidget);
+      await tester.tap(find.byTooltip('Show files in subfolders'));
+      await tester.pump();
+      expect(find.text('nested.wav'), findsNothing);
+      await tester.tap(find.byIcon(Icons.chevron_right));
+      await tester.pumpAndSettle();
+      Finder folderCheckbox(String name) => find.byWidgetPredicate(
+        (widget) =>
+            widget is Checkbox &&
+            widget.semanticLabel == 'Select folder $name',
+      );
+      await tester.tap(folderCheckbox('child'));
+      await tester.pumpAndSettle();
+      expect(find.text('root.wav'), findsOneWidget);
+      expect(find.text('nested.wav'), findsOneWidget);
+      expect(find.text('chosen.wav'), findsNothing);
+      await tester.tap(transcribeMenu);
+      await tester.pumpAndSettle();
+      expect(find.text('Selected folders only'), findsOneWidget);
+      await tester.tapAt(Offset.zero);
+      await tester.pumpAndSettle();
+      await tester.tap(folderCheckbox('recordings'));
+      await tester.pumpAndSettle();
+      expect(find.text('root.wav'), findsNothing);
+      expect(find.text('nested.wav'), findsOneWidget);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.tap(find.text('recordings'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('root.wav'), findsOneWidget);
+      expect(find.text('nested.wav'), findsOneWidget);
       await tester.tap(find.text('Audio library').first);
       await tester.pump();
       expect(find.text('chosen.wav'), findsOneWidget);

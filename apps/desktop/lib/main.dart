@@ -192,7 +192,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
   int _libraryRevision = 0;
   Object? _folderLoadError;
   List<String> _unavailableFolders = [];
-  String? _selectedFolder;
+  /// Keyed by [libraryPathKey]; empty means the whole library.
+  final Map<String, String> _selectedFolders = {};
+  String? _folderAnchor;
   bool _includeSubfolders = false;
   static const double _minSidebarWidth = 236;
   double _sidebarWidth = _minSidebarWidth;
@@ -451,10 +453,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           _discoveredFolders
             ..clear()
             ..addAll(discovered.values);
-          if (_selectedFolder != null &&
-              !discovered.containsKey(libraryPathKey(_selectedFolder!))) {
-            _selectedFolder = null;
-          }
+          _selectedFolders.removeWhere((key, _) => !discovered.containsKey(key));
           _unavailableFolders = unavailable;
         });
         unawaited(_indexAudio());
@@ -511,7 +510,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       setState(() {
         _folders.add(folder);
         _libraryRevision++;
-        _selectedFolder = folder;
+        _showOnlyFolder(folder);
         _expandedFolders.add(libraryPathKey(folder));
       });
       await _refreshFolders();
@@ -702,6 +701,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         audioPaths: unique,
         model: model,
         language: selection.language,
+        replacePrevious: selection.replacePrevious,
       );
     }
     final jobs = await archive.loadTranscriptionJobs();
@@ -1026,6 +1026,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         segments: result.segments,
         selectedLanguage: selectedLanguage,
         detectedLanguage: detectedLanguage,
+        replacePrevious: selected.replacePrevious,
       );
       if (estimatedUsd != null) await archive.addOnlineEstimate(estimatedUsd);
       if (!mounted) return;
@@ -1739,14 +1740,15 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     if (mounted) _exportProgress.value = null;
   }
 
-  Future<void> _exportFolder(String folder, bool recursive) async {
-    final strings = AppLocalizations.of(context)!;
+  Future<void> _exportSelectedFolders(bool recursive) async {
+    final single = _selectedFolders.length == 1
+        ? _selectedFolders.values.single
+        : null;
+    // Without a single source folder the layout follows the common root.
     await _exportBatch(
-      _recordingsIn(folder, recursive),
-      recursive
-          ? strings.folderRecursiveScope(folder)
-          : strings.folderDirectScope(folder),
-      sourceFolder: folder,
+      _recordingsInSelected(recursive),
+      _folderScope(recursive),
+      sourceFolder: single,
     );
   }
 
@@ -1795,6 +1797,13 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           remembered != null && await Directory(remembered).exists()
           ? remembered
           : exports;
+      final format = TranscriptExportFormat.values
+          .asNameMap()[await archive.loadSetting('export_format')];
+      final mode = BatchVersionMode.values
+          .asNameMap()[await archive.loadSetting('export_version_mode')];
+      final combine =
+          await archive.loadSetting('export_combine_versions') != 'false';
+      var options = <String, String>{};
       if (!mounted) return;
       final selection = await showDialog<BatchExportSelection>(
         context: context,
@@ -1803,6 +1812,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
           sources: sources,
           selectedFiles: sourceFolder == null,
           destination: initialDestination,
+          initialFormat: format ?? TranscriptExportFormat.json,
+          initialMode: mode ?? BatchVersionMode.latest,
+          initialCombineVersions: combine,
+          onOptionsConfirmed: (format, mode, combine) => options = {
+            'export_format': format.name,
+            'export_version_mode': mode.name,
+            'export_combine_versions': '$combine',
+          },
           pickDirectory: (current) async {
             final picker = widget.exportFolderPicker;
             if (picker != null) return picker();
@@ -1817,6 +1834,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       if (selection == null || !mounted) return;
       final destination = selection.destination;
       await archive.saveSetting('export_directory', destination);
+      for (final MapEntry(:key, :value) in options.entries) {
+        await archive.saveSetting(key, value);
+      }
       if (libraryPathKey(destination) == libraryPathKey(exports)) {
         await Directory(exports).create(recursive: true);
       }
@@ -2047,25 +2067,94 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
     return recordingsByPath.values.toList();
   }
 
-  List<ImportedAudio> _recordingsIn(String folder, bool recursive) =>
-      _allRecordings.where((recording) {
-        final parent = p.dirname(recording.path);
-        return recursive
-            ? libraryPathWithin(folder, parent)
-            : libraryPathKey(folder) == libraryPathKey(parent);
-      }).toList();
+  List<ImportedAudio> _recordingsInSelected(bool recursive) => _allRecordings
+      .where((recording) => _inSelectedFolders(recording, recursive))
+      .toList();
+
+  bool _inSelectedFolders(ImportedAudio recording, bool recursive) {
+    final parent = p.dirname(recording.path);
+    final parentKey = libraryPathKey(parent);
+    return recursive
+        ? _selectedFolders.values.any(
+            (folder) => libraryPathWithin(folder, parent),
+          )
+        : _selectedFolders.containsKey(parentKey);
+  }
+
+  String _folderScope(bool recursive) {
+    final strings = AppLocalizations.of(context)!;
+    if (_selectedFolders.length == 1) {
+      final folder = _selectedFolders.values.single;
+      return recursive
+          ? strings.folderRecursiveScope(folder)
+          : strings.folderDirectScope(folder);
+    }
+    final folders = _selectedFolders.values.join(', ');
+    return recursive
+        ? strings.foldersRecursiveScope(folders)
+        : strings.foldersDirectScope(folders);
+  }
+
+  /// Where a listed file comes from, when the list spans more than one folder.
+  String? _folderLabel(ImportedAudio recording) {
+    final parent = p.dirname(recording.path);
+    if (_selectedFolders.length > 1) {
+      for (final folder in _selectedFolders.values) {
+        if (libraryPathWithin(folder, parent)) {
+          return p.normalize(
+            p.join(p.basename(folder), p.relative(parent, from: folder)),
+          );
+        }
+      }
+    }
+    if (!_includeSubfolders || _selectedFolders.length != 1) return null;
+    return p.relative(parent, from: _selectedFolders.values.single);
+  }
+
+  void _showOnlyFolder(String? folder) {
+    _selectedFolders.clear();
+    if (folder != null) _selectedFolders[libraryPathKey(folder)] = folder;
+    _folderAnchor = folder;
+  }
+
+  void _toggleFolderSelection(String folder) => setState(() {
+    final key = libraryPathKey(folder);
+    if (_selectedFolders.remove(key) == null) _selectedFolders[key] = folder;
+    _folderAnchor = folder;
+  });
+
+  /// Ctrl toggles a folder, Shift selects the rows from the last one.
+  void _clickFolder(String folder, List<String> visibleFolders) {
+    final keyboard = HardwareKeyboard.instance;
+    final control = keyboard.isControlPressed || keyboard.isMetaPressed;
+    final anchor = _folderAnchor == null
+        ? -1
+        : visibleFolders.indexOf(_folderAnchor!);
+    if (keyboard.isShiftPressed && anchor >= 0) {
+      final end = visibleFolders.indexOf(folder);
+      setState(() {
+        if (!control) _selectedFolders.clear();
+        for (final path in visibleFolders.sublist(
+          math.min(anchor, end),
+          math.max(anchor, end) + 1,
+        )) {
+          _selectedFolders[libraryPathKey(path)] = path;
+        }
+      });
+    } else if (control) {
+      _toggleFolderSelection(folder);
+    } else {
+      setState(() => _showOnlyFolder(folder));
+    }
+  }
 
   List<ImportedAudio> get _visibleRecordings {
     final normalizedQuery = _searchQuery.trim().toLowerCase();
     final visible = _allRecordings.where((recording) {
       if (recording.path == _activeRecordingPath) return false;
-      final folder = _selectedFolder;
-      final parent = p.dirname(recording.path);
       final inFolder =
-          folder == null ||
-          (_includeSubfolders
-              ? libraryPathWithin(folder, parent)
-              : libraryPathKey(folder) == libraryPathKey(parent));
+          _selectedFolders.isEmpty ||
+          _inSelectedFolders(recording, _includeSubfolders);
       return inFolder &&
           recording.name.toLowerCase().contains(normalizedQuery) &&
           _filter.matches(
@@ -2798,7 +2887,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         setState(() {
           _individualFiles.addAll(importedPaths);
           _libraryRevision++;
-          _selectedFolder = p.dirname(importedPaths.first);
+          _showOnlyFolder(p.dirname(importedPaths.first));
         });
         await _refreshFolders();
       }
@@ -2858,7 +2947,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
       setState(() {
         _individualFiles.add(recovered.path);
         _libraryRevision++;
-        _selectedFolder = p.dirname(recovered.path);
+        _showOnlyFolder(p.dirname(recovered.path));
       });
       await _refreshFolders();
       if (mounted) {
@@ -3904,7 +3993,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
         .toList();
     final strings = AppLocalizations.of(context)!;
     final canTranscribeBatch =
-        (selectedRecordings.isNotEmpty || _selectedFolder != null) &&
+        (selectedRecordings.isNotEmpty || _selectedFolders.isNotEmpty) &&
         !_isQueueRunning &&
         !_isPreparingQueue &&
         !_isCancellingQueue &&
@@ -3917,10 +4006,14 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
             width: _sidebarWidth,
             folders: _discoveredFolders,
             addedFolders: _folders,
-            selectedFolder: _selectedFolder,
+            selectedFolders: _selectedFolders.keys.toSet(),
+            includeSubfolders: _includeSubfolders,
+            onToggleSubfolders: () =>
+                setState(() => _includeSubfolders = !_includeSubfolders),
             expandedFolders: _expandedFolders,
-            onSelectFolder: (folder) =>
-                setState(() => _selectedFolder = folder),
+            onShowLibrary: () => setState(() => _showOnlyFolder(null)),
+            onClickFolder: _clickFolder,
+            onCheckFolder: _toggleFolderSelection,
             onToggleFolder: (folder) => setState(() {
               final key = libraryPathKey(folder);
               if (!_expandedFolders.add(key)) _expandedFolders.remove(key);
@@ -4036,37 +4129,23 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                             ),
                           ),
                         const SizedBox(height: 12),
-                        if (_selectedFolder != null)
-                          Text(
-                            _selectedFolder!,
-                            overflow: TextOverflow.ellipsis,
+                        if (_selectedFolders.isNotEmpty)
+                          Tooltip(
+                            message: _selectedFolders.values.join('\n'),
+                            child: Text(
+                              _selectedFolders.length == 1
+                                  ? _selectedFolders.values.single
+                                  : strings.selectedFolderList(
+                                      _selectedFolders.length,
+                                      _selectedFolders.values
+                                          .map(p.basename)
+                                          .join(', '),
+                                    ),
+                              overflow: TextOverflow.ellipsis,
+                            ),
                           ),
                         Row(
                           children: [
-                            Flexible(
-                              child: IntrinsicWidth(
-                                child: CheckboxListTile(
-                                  contentPadding: EdgeInsets.zero,
-                                  dense: true,
-                                  visualDensity: VisualDensity.compact,
-                                  controlAffinity:
-                                      ListTileControlAffinity.leading,
-                                  title: Text(
-                                    strings.includeSubfolders,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                  value: _includeSubfolders,
-                                  onChanged: _selectedFolder == null
-                                      ? null
-                                      : (value) => setState(
-                                          () => _includeSubfolders =
-                                              value ?? false,
-                                        ),
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 16),
                             OutlinedButton.icon(
                               onPressed: visibleRecordings.isEmpty
                                   ? null
@@ -4108,12 +4187,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                 }
                                 final recursive =
                                     scope == _BatchScope.subfolders;
-                                final folder = _selectedFolder!;
                                 _enqueueBatch(
-                                  _recordingsIn(folder, recursive),
-                                  recursive
-                                      ? strings.folderRecursiveScope(folder)
-                                      : strings.folderDirectScope(folder),
+                                  _recordingsInSelected(recursive),
+                                  _folderScope(recursive),
                                 );
                               },
                               itemBuilder: (context) => [
@@ -4128,14 +4204,20 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                 ),
                                 PopupMenuItem(
                                   value: _BatchScope.folder,
-                                  enabled: _selectedFolder != null,
-                                  child: Text(strings.transcribeScopeFolder),
+                                  enabled: _selectedFolders.isNotEmpty,
+                                  child: Text(
+                                    _selectedFolders.length > 1
+                                        ? strings.foldersDirect
+                                        : strings.transcribeScopeFolder,
+                                  ),
                                 ),
                                 PopupMenuItem(
                                   value: _BatchScope.subfolders,
-                                  enabled: _selectedFolder != null,
+                                  enabled: _selectedFolders.isNotEmpty,
                                   child: Text(
-                                    strings.transcribeScopeSubfolders,
+                                    _selectedFolders.length > 1
+                                        ? strings.foldersRecursive
+                                        : strings.transcribeScopeSubfolders,
                                   ),
                                 ),
                               ],
@@ -4147,7 +4229,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                             PopupMenuButton<_BatchScope>(
                               enabled:
                                   !_isExportingFolder &&
-                                  (_selectedFolder != null ||
+                                  (_selectedFolders.isNotEmpty ||
                                       selectedRecordings.isNotEmpty),
                               onSelected: (scope) {
                                 if (scope == _BatchScope.selected) {
@@ -4157,8 +4239,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                   );
                                   return;
                                 }
-                                _exportFolder(
-                                  _selectedFolder!,
+                                _exportSelectedFolders(
                                   scope == _BatchScope.subfolders,
                                 );
                               },
@@ -4174,26 +4255,34 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                 ),
                                 PopupMenuItem(
                                   value: _BatchScope.folder,
-                                  enabled: _selectedFolder != null,
-                                  child: Text(strings.folderDirect),
+                                  enabled: _selectedFolders.isNotEmpty,
+                                  child: Text(
+                                    _selectedFolders.length > 1
+                                        ? strings.foldersDirect
+                                        : strings.folderDirect,
+                                  ),
                                 ),
                                 PopupMenuItem(
                                   value: _BatchScope.subfolders,
-                                  enabled: _selectedFolder != null,
-                                  child: Text(strings.folderRecursive),
+                                  enabled: _selectedFolders.isNotEmpty,
+                                  child: Text(
+                                    _selectedFolders.length > 1
+                                        ? strings.foldersRecursive
+                                        : strings.folderRecursive,
+                                  ),
                                 ),
                               ],
                               child: _MenuLabel(
                                 label: strings.exportFolder,
                                 enabled:
                                     !_isExportingFolder &&
-                                    (_selectedFolder != null ||
+                                    (_selectedFolders.isNotEmpty ||
                                         selectedRecordings.isNotEmpty),
                               ),
                             ),
                             PopupMenuButton<_BatchScope>(
                               enabled:
-                                  _selectedFolder != null ||
+                                  _selectedFolders.isNotEmpty ||
                                   selectedRecordings.isNotEmpty,
                               onSelected: (scope) {
                                 if (scope == _BatchScope.selected) {
@@ -4205,12 +4294,9 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                 }
                                 final recursive =
                                     scope == _BatchScope.subfolders;
-                                final folder = _selectedFolder!;
                                 _deleteTranscripts(
-                                  _recordingsIn(folder, recursive),
-                                  recursive
-                                      ? strings.folderRecursiveScope(folder)
-                                      : strings.folderDirectScope(folder),
+                                  _recordingsInSelected(recursive),
+                                  _folderScope(recursive),
                                 );
                               },
                               itemBuilder: (context) => [
@@ -4225,19 +4311,27 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                 ),
                                 PopupMenuItem(
                                   value: _BatchScope.folder,
-                                  enabled: _selectedFolder != null,
-                                  child: Text(strings.folderDirect),
+                                  enabled: _selectedFolders.isNotEmpty,
+                                  child: Text(
+                                    _selectedFolders.length > 1
+                                        ? strings.foldersDirect
+                                        : strings.folderDirect,
+                                  ),
                                 ),
                                 PopupMenuItem(
                                   value: _BatchScope.subfolders,
-                                  enabled: _selectedFolder != null,
-                                  child: Text(strings.folderRecursive),
+                                  enabled: _selectedFolders.isNotEmpty,
+                                  child: Text(
+                                    _selectedFolders.length > 1
+                                        ? strings.foldersRecursive
+                                        : strings.folderRecursive,
+                                  ),
                                 ),
                               ],
                               child: _MenuLabel(
                                 label: strings.deleteTranscripts,
                                 enabled:
-                                    _selectedFolder != null ||
+                                    _selectedFolders.isNotEmpty ||
                                     selectedRecordings.isNotEmpty,
                               ),
                             ),
@@ -4413,9 +4507,7 @@ class _AudioLibraryPageState extends State<AudioLibraryPage>
                                             libraryPathKey(item.path) ==
                                             libraryPathKey(recording.path),
                                       ),
-                                  selectedFolder: _includeSubfolders
-                                      ? _selectedFolder
-                                      : null,
+                                  folderLabel: _folderLabel,
                                   onTranscribe: _transcribe,
                                   onPlay: _showPlayer,
                                   selectedPaths: _selectedPaths,
@@ -4513,6 +4605,10 @@ class FolderExportDialog extends StatefulWidget {
     required this.selectedFiles,
     required this.destination,
     required this.pickDirectory,
+    this.initialFormat = TranscriptExportFormat.json,
+    this.initialMode = BatchVersionMode.latest,
+    this.initialCombineVersions = true,
+    this.onOptionsConfirmed,
   });
 
   final String scope;
@@ -4520,15 +4616,26 @@ class FolderExportDialog extends StatefulWidget {
   final bool selectedFiles;
   final String destination;
   final Future<String?> Function(String current) pickDirectory;
+  final TranscriptExportFormat initialFormat;
+  final BatchVersionMode initialMode;
+  final bool initialCombineVersions;
+
+  /// Reports the options of a started export, so that they can be remembered.
+  final void Function(
+    TranscriptExportFormat format,
+    BatchVersionMode mode,
+    bool combineVersions,
+  )?
+  onOptionsConfirmed;
 
   @override
   State<FolderExportDialog> createState() => _FolderExportDialogState();
 }
 
 class _FolderExportDialogState extends State<FolderExportDialog> {
-  TranscriptExportFormat _format = TranscriptExportFormat.json;
-  BatchVersionMode _mode = BatchVersionMode.latest;
-  bool _combineVersions = true;
+  late TranscriptExportFormat _format = widget.initialFormat;
+  late BatchVersionMode _mode = widget.initialMode;
+  late bool _combineVersions = widget.initialCombineVersions;
   late String _destination = widget.destination;
   final Map<String, int> _chosen = {};
 
@@ -4725,15 +4832,22 @@ class _FolderExportDialogState extends State<FolderExportDialog> {
         FilledButton(
           onPressed: eligible == 0
               ? null
-              : () => Navigator.pop(
-                  context,
-                  BatchExportSelection(
-                    format: _format,
-                    items: items,
-                    destination: _destination,
-                    combineVersions: combine,
-                  ),
-                ),
+              : () {
+                  widget.onOptionsConfirmed?.call(
+                    _format,
+                    _mode,
+                    _combineVersions,
+                  );
+                  Navigator.pop(
+                    context,
+                    BatchExportSelection(
+                      format: _format,
+                      items: items,
+                      destination: _destination,
+                      combineVersions: combine,
+                    ),
+                  );
+                },
           child: Text(strings.exportStart),
         ),
       ],
@@ -4928,11 +5042,18 @@ String transcriptLanguageLabel(
 }
 
 class TranscriptionSelection {
-  const TranscriptionSelection(this.modelIds, this.language);
+  const TranscriptionSelection(
+    this.modelIds,
+    this.language, {
+    this.replacePrevious = true,
+  });
 
   /// Offline model ids, and [OpenAiTranscription.model] for online use.
   final List<String> modelIds;
   final String language;
+
+  /// Overwrite what the same model produced earlier instead of adding a version.
+  final bool replacePrevious;
 }
 
 class SpeechLanguageDialog extends StatefulWidget {
@@ -5051,6 +5172,7 @@ class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
       : 'auto';
   bool _initialized = false;
   bool _languageReset = false;
+  bool _replacePrevious = true;
 
   Set<String> _initialModels() {
     final available = {
@@ -5175,6 +5297,16 @@ class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
                 }),
               ),
               if (_languageReset) Text(strings.languageResetForModel),
+              const SizedBox(height: 8),
+              CheckboxListTile(
+                dense: true,
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: Text(strings.replacePreviousResults),
+                value: _replacePrevious,
+                onChanged: (value) =>
+                    setState(() => _replacePrevious = value ?? true),
+              ),
               if (total > 1) ...[
                 const SizedBox(height: 12),
                 Text(
@@ -5204,11 +5336,15 @@ class _SpeechLanguageDialogState extends State<SpeechLanguageDialog> {
               onPressed: _checked.isNotEmpty && value.text == selectedLabel
                   ? () => Navigator.pop(
                       context,
-                      TranscriptionSelection([
-                        for (final model in _checkedModels) model.id,
-                        if (_checked.contains(OpenAiTranscription.model))
-                          OpenAiTranscription.model,
-                      ], _selected),
+                      TranscriptionSelection(
+                        [
+                          for (final model in _checkedModels) model.id,
+                          if (_checked.contains(OpenAiTranscription.model))
+                            OpenAiTranscription.model,
+                        ],
+                        _selected,
+                        replacePrevious: _replacePrevious,
+                      ),
                     )
                   : null,
               child: Text(strings.transcribe),
@@ -5640,9 +5776,13 @@ class _LibrarySidebar extends StatelessWidget {
     required this.width,
     required this.folders,
     required this.addedFolders,
-    required this.selectedFolder,
+    required this.selectedFolders,
+    required this.includeSubfolders,
+    required this.onToggleSubfolders,
     required this.expandedFolders,
-    required this.onSelectFolder,
+    required this.onShowLibrary,
+    required this.onClickFolder,
+    required this.onCheckFolder,
     required this.onToggleFolder,
     required this.onRemoveFolder,
     required this.onSettings,
@@ -5661,9 +5801,13 @@ class _LibrarySidebar extends StatelessWidget {
   final double width;
   final List<String> folders;
   final List<String> addedFolders;
-  final String? selectedFolder;
+  final Set<String> selectedFolders;
+  final bool includeSubfolders;
+  final VoidCallback onToggleSubfolders;
   final Set<String> expandedFolders;
-  final ValueChanged<String?> onSelectFolder;
+  final VoidCallback onShowLibrary;
+  final void Function(String, List<String>) onClickFolder;
+  final ValueChanged<String> onCheckFolder;
   final ValueChanged<String> onToggleFolder;
   final ValueChanged<String> onRemoveFolder;
   final VoidCallback onSettings;
@@ -5797,24 +5941,49 @@ class _LibrarySidebar extends StatelessWidget {
           _SidebarItem(
             icon: Icons.library_music_outlined,
             label: strings.audioLibrary,
-            selected: selectedFolder == null,
-            onTap: () => onSelectFolder(null),
+            selected: selectedFolders.isEmpty,
+            onTap: onShowLibrary,
           ),
-          const SizedBox(height: 20),
-          Text(
-            strings.folders,
-            style: const TextStyle(fontSize: 11, fontWeight: FontWeight.w600),
+          const SizedBox(height: 12),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  strings.folders,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                tooltip: strings.includeSubfolders,
+                isSelected: includeSubfolders,
+                style: IconButton.styleFrom(
+                  backgroundColor: includeSubfolders
+                      ? colors.secondaryContainer
+                      : null,
+                  foregroundColor: includeSubfolders
+                      ? colors.onSecondaryContainer
+                      : colors.onSurfaceVariant,
+                ),
+                onPressed: selectedFolders.isEmpty ? null : onToggleSubfolders,
+                icon: const Icon(Icons.account_tree_outlined, size: 18),
+              ),
+            ],
           ),
-          const SizedBox(height: 8),
+          const SizedBox(height: 4),
           Expanded(
             child: Material(
               color: colors.surface,
               child: _FolderTree(
                 folders: folders,
                 addedFolders: addedFolders,
-                selectedFolder: selectedFolder,
+                selectedFolders: selectedFolders,
                 expandedFolders: expandedFolders,
-                onSelectFolder: onSelectFolder,
+                onClickFolder: onClickFolder,
+                onCheckFolder: onCheckFolder,
                 onToggleFolder: onToggleFolder,
                 onRemoveFolder: onRemoveFolder,
               ),
@@ -5919,18 +6088,20 @@ class _FolderTree extends StatelessWidget {
   const _FolderTree({
     required this.folders,
     required this.addedFolders,
-    required this.selectedFolder,
+    required this.selectedFolders,
     required this.expandedFolders,
-    required this.onSelectFolder,
+    required this.onClickFolder,
+    required this.onCheckFolder,
     required this.onToggleFolder,
     required this.onRemoveFolder,
   });
 
   final List<String> folders;
   final List<String> addedFolders;
-  final String? selectedFolder;
+  final Set<String> selectedFolders;
   final Set<String> expandedFolders;
-  final ValueChanged<String?> onSelectFolder;
+  final void Function(String, List<String>) onClickFolder;
+  final ValueChanged<String> onCheckFolder;
   final ValueChanged<String> onToggleFolder;
   final ValueChanged<String> onRemoveFolder;
 
@@ -5956,11 +6127,15 @@ class _FolderTree extends StatelessWidget {
       list.sort(compare);
     }
     final rows = <Widget>[];
+    final visibleFolders = <String>[];
     void addRows(String folder, int depth) {
       final key = libraryPathKey(folder);
       final subfolders = children[key] ?? [];
       final expanded = expandedFolders.contains(key);
       final added = addedFolders.where((item) => libraryPathKey(item) == key);
+      final name = p.basename(folder).isEmpty ? folder : p.basename(folder);
+      final selected = selectedFolders.contains(key);
+      visibleFolders.add(folder);
       rows.add(
         Padding(
           padding: EdgeInsets.only(left: depth * 12.0),
@@ -5984,21 +6159,27 @@ class _FolderTree extends StatelessWidget {
                         padding: EdgeInsets.zero,
                       ),
               ),
+              Checkbox(
+                value: selected,
+                semanticLabel: AppLocalizations.of(context)!.selectFolder(name),
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                onChanged: (_) => onCheckFolder(folder),
+              ),
+              const SizedBox(width: 4),
               Expanded(
                 child: Tooltip(
                   message: folder,
                   child: ListTile(
                     contentPadding: EdgeInsets.zero,
                     dense: true,
-                    selected:
-                        selectedFolder != null &&
-                        libraryPathKey(selectedFolder!) == key,
+                    selected: selected,
                     title: Text(
-                      p.basename(folder).isEmpty ? folder : p.basename(folder),
+                      name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    onTap: () => onSelectFolder(folder),
+                    onTap: () => onClickFolder(folder, visibleFolders),
                   ),
                 ),
               ),
@@ -6461,7 +6642,7 @@ class _RecordingList extends StatelessWidget {
     required this.onRecover,
     required this.onRemove,
     required this.isFolderRecording,
-    required this.selectedFolder,
+    required this.folderLabel,
     required this.onTranscribe,
     required this.onPlay,
     required this.selectedPaths,
@@ -6488,7 +6669,7 @@ class _RecordingList extends StatelessWidget {
   final ValueChanged<ImportedAudio> onRecover;
   final ValueChanged<ImportedAudio> onRemove;
   final bool Function(ImportedAudio) isFolderRecording;
-  final String? selectedFolder;
+  final String? Function(ImportedAudio) folderLabel;
   final ValueChanged<ImportedAudio> onTranscribe;
   final ValueChanged<ImportedAudio> onPlay;
   final Set<String> selectedPaths;
@@ -6539,12 +6720,7 @@ class _RecordingList extends StatelessWidget {
                       ),
                       onSelectionChanged: (selected) =>
                           onSelectionChanged(recordings[index], selected),
-                      relativeFolder: selectedFolder == null
-                          ? null
-                          : p.relative(
-                              p.dirname(recordings[index].path),
-                              from: selectedFolder,
-                            ),
+                      relativeFolder: folderLabel(recording),
                       onRemove: isFolderRecording(recordings[index])
                           ? null
                           : () => onRemove(recordings[index]),
