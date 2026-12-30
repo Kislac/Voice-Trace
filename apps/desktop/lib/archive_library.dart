@@ -1,5 +1,6 @@
 import 'dart:io';
 import 'dart:isolate';
+import 'dart:math' as math;
 
 import 'package:crypto/crypto.dart';
 import 'package:sqlite3/sqlite3.dart';
@@ -65,6 +66,12 @@ Map<String, String> _hashFiles(List<String> paths) {
 // Top level so that the isolate closure captures only the paths.
 Future<Map<String, String>> _hashInBackground(List<String> paths) =>
     Isolate.run(() => _hashFiles(paths));
+
+List<FileStat> _statFiles(List<String> paths) =>
+    paths.map(FileStat.statSync).toList();
+
+Future<List<FileStat>> _statInBackground(List<String> paths) =>
+    Isolate.run(() => _statFiles(paths));
 
 class ArchiveLibrary {
   ArchiveLibrary._(this.directory, this._database);
@@ -437,7 +444,9 @@ class ArchiveLibrary {
   }) async {
     await indexAudio(
       _database
-          .select('SELECT audio_path FROM transcription_jobs WHERE id = ?', [id])
+          .select('SELECT audio_path FROM transcription_jobs WHERE id = ?', [
+            id,
+          ])
           .map((row) => row['audio_path'] as String),
     );
     _database.execute('BEGIN IMMEDIATE');
@@ -481,9 +490,12 @@ class ArchiveLibrary {
   }
 
   Future<double> onlineEstimatedUsd() async =>
-      (_database.select(
-                'SELECT COALESCE(SUM(estimated_usd), 0) AS total FROM online_transcription_estimates',
-              ).single['total'] as num)
+      (_database
+                  .select(
+                    'SELECT COALESCE(SUM(estimated_usd), 0) AS total FROM online_transcription_estimates',
+                  )
+                  .single['total']
+              as num)
           .toDouble();
 
   Future<void> saveTranscript({
@@ -557,34 +569,64 @@ class ArchiveLibrary {
 
   /// Fingerprints new or changed files. Entries of missing files are kept, so
   /// that their transcripts follow the content to another location.
-  Future<void> indexAudio(Iterable<String> paths) async {
+  Future<void> indexAudio(
+    Iterable<String> paths, {
+    void Function(int done, int total)? onProgress,
+  }) async {
     if (_closed) return;
+    final unique = paths.toSet().toList();
+    final stats = unique.length <= 100
+        ? _statFiles(unique)
+        : await _statInBackground(unique);
+    if (_closed) return;
+    // One query for everything; a lookup per file would block large folders.
+    final known = {
+      for (final row in _database.select(
+        unique.length <= 100
+            ? 'SELECT path, size, modified FROM audio_files WHERE path IN (${List.filled(unique.length, '?').join(',')})'
+            : 'SELECT path, size, modified FROM audio_files',
+        unique.length <= 100 ? unique : const [],
+      ))
+        row['path'] as String: (row['size'] as int, row['modified'] as int),
+    };
     final changed = <String, FileStat>{};
-    var bytes = 0;
-    for (final path in paths.toSet()) {
-      final stat = FileStat.statSync(path);
+    for (var i = 0; i < unique.length; i++) {
+      final stat = stats[i];
       if (stat.type != FileSystemEntityType.file || stat.size == 0) continue;
-      final rows = _database.select(
-        'SELECT 1 FROM audio_files WHERE path = ? AND size = ? AND modified = ?',
-        [path, stat.size, stat.modified.microsecondsSinceEpoch],
-      );
-      if (rows.isNotEmpty) continue;
-      changed[path] = stat;
-      bytes += stat.size;
+      if (known[unique[i]] !=
+          (stat.size, stat.modified.microsecondsSinceEpoch)) {
+        changed[unique[i]] = stat;
+      }
     }
-    if (changed.isEmpty) return;
+    // Saved in batches: one commit per file is very slow, and a single one for
+    // everything would lose all work if the application were closed.
     final files = changed.keys.toList();
-    // Starting an isolate costs more than hashing a few short clips.
-    final hashes = bytes <= 8 * 1024 * 1024
-        ? _hashFiles(files)
-        : await _hashInBackground(files);
-    if (_closed) return;
-    for (final MapEntry(key: path, value: hash) in hashes.entries) {
-      final stat = changed[path]!;
-      _database.execute(
-        'INSERT OR REPLACE INTO audio_files (path, sha256, size, modified) VALUES (?, ?, ?, ?)',
-        [path, hash, stat.size, stat.modified.microsecondsSinceEpoch],
-      );
+    for (var start = 0; start < files.length; start += 200) {
+      final batch = files.sublist(start, math.min(start + 200, files.length));
+      final bytes = batch.fold(0, (sum, path) => sum + changed[path]!.size);
+      // Starting an isolate costs more than hashing a few short clips.
+      final hashes = batch.length <= 16 && bytes <= 8 * 1024 * 1024
+          ? _hashFiles(batch)
+          : await _hashInBackground(batch);
+      if (_closed) return;
+      _database.execute('BEGIN IMMEDIATE');
+      try {
+        for (final MapEntry(key: path, value: hash) in hashes.entries) {
+          final stat = changed[path]!;
+          _database.execute(
+            'INSERT OR REPLACE INTO audio_files (path, sha256, size, modified) VALUES (?, ?, ?, ?)',
+            [path, hash, stat.size, stat.modified.microsecondsSinceEpoch],
+          );
+        }
+        _database.execute('COMMIT');
+      } catch (_) {
+        _database.execute('ROLLBACK');
+        rethrow;
+      }
+      onProgress?.call(start + batch.length, files.length);
+      // Lets the interface draw between batches.
+      await Future<void>.delayed(Duration.zero);
+      if (_closed) return;
     }
   }
 

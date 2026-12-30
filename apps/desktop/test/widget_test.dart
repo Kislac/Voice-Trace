@@ -2044,12 +2044,12 @@ void main() {
     }
     expect(find.text('Resume queue'), findsOneWidget);
     expect(find.text('Pause after active files'), findsNothing);
-    expect(find.text(' (2 / 4 processed, 2 pending)'), findsOneWidget);
+    expect(find.text(' (2 / 4 processed, 50.00% · 2 pending)'), findsOneWidget);
     await tester.tap(find.text('Processing queue'));
     await tester.pumpAndSettle();
     expect(
       find.text(
-        '2 / 4 processed · 1 succeeded · 1 failed · 0 running · 2 waiting',
+        '2 / 4 processed (50.00%) · 1 succeeded · 1 failed · 0 running · 2 waiting',
       ),
       findsOneWidget,
     );
@@ -2098,7 +2098,76 @@ void main() {
     await waitUntil(() => find.text('Resume queue').evaluate().isEmpty);
     expect(find.text('Resume queue'), findsNothing);
     expect(find.widgetWithText(TextButton, 'Cancel'), findsNothing);
-    expect(find.text(' (1 / 1 processed, 0 pending)'), findsOneWidget);
+    expect(
+      find.text(' (1 / 1 processed, 100.00% · 0 pending)'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('queue percentage uses the Hungarian number format', (
+    tester,
+  ) async {
+    final temporary = await tester.runAsync(
+      () => Directory.systemTemp.createTemp('voice_trace_queue_hu_'),
+    );
+    final archiveDir = Directory(p.join(temporary!.path, 'archive'));
+    await tester.runAsync(() async {
+      final archive = await ArchiveLibrary.open(archiveDir);
+      await archive.enqueueTranscriptions(
+        audioPaths: ['done.wav', 'pending1.wav', 'pending2.wav'],
+        model: 'tiny',
+        language: 'auto',
+      );
+      final job = (await archive.loadTranscriptionJobs()).first;
+      await archive.startTranscriptionJob(job.id);
+      await archive.completeTranscriptionJob(
+        id: job.id,
+        engine: 'test',
+        text: 'done',
+      );
+      await archive.close();
+    });
+    addTearDown(() async {
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.runAsync(() => temporary.delete(recursive: true));
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('hu'),
+        localizationsDelegates: const [
+          AppLocalizations.delegate,
+          ...GlobalMaterialLocalizations.delegates,
+        ],
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: AudioLibraryPage(
+          archiveDirectory: archiveDir,
+          supportDirectory: temporary,
+          themeMode: ThemeMode.light,
+          locale: const Locale('hu'),
+          onThemeLoaded: (_) {},
+          onThemeChanged: (_) {},
+          onLocaleChanged: (_) {},
+        ),
+      ),
+    );
+    for (var i = 0; i < 50 && find.text('Feldolgozási sor').evaluate().isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+      await tester.pump();
+    }
+    expect(
+      find.text(' (1 / 3 feldolgozva, 33,33% · 2 hátravan)'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Feldolgozási sor'));
+    await tester.pumpAndSettle();
+    expect(
+      find.text(
+        '1 / 3 feldolgozva (33,33%) · 1 sikeres · 0 sikertelen · 0 folyamatban · 2 várakozik',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('queue window removes jobs, retries failures and resumes', (
@@ -2590,6 +2659,7 @@ void main() {
       find.text(p.join(archiveDir.path, 'Recordings', 'Normal')),
       findsOneWidget,
     );
+    expect(tester.getSize(find.byType(AlertDialog)).width, greaterThan(600));
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('VAR recording settings'));
@@ -2607,6 +2677,7 @@ void main() {
       find.text(p.join(archiveDir.path, 'Recordings', 'VAR')),
       findsOneWidget,
     );
+    expect(tester.getSize(find.byType(AlertDialog)).width, greaterThan(600));
     await tester.tap(find.text('Cancel'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('VAR Record'));

@@ -6,6 +6,34 @@ import 'package:voice_trace/archive_library.dart';
 import 'package:voice_trace/transcript_segment.dart';
 
 void main() {
+  test('indexes large folders in batches and reports progress', () async {
+    final directory = await Directory.systemTemp.createTemp('voice_trace_big_');
+    addTearDown(() => directory.delete(recursive: true));
+    final paths = [
+      for (var i = 0; i < 250; i++) '${directory.path}/$i.wav',
+    ];
+    for (final path in paths) {
+      File(path).writeAsStringSync(path);
+    }
+    final library = await ArchiveLibrary.open(directory);
+    try {
+      final progress = <(int, int)>[];
+      await library.indexAudio(
+        paths,
+        onProgress: (done, total) => progress.add((done, total)),
+      );
+      expect(progress, [(200, 250), (250, 250)]);
+      progress.clear();
+      await library.indexAudio(
+        paths,
+        onProgress: (done, total) => progress.add((done, total)),
+      );
+      expect(progress, isEmpty);
+    } finally {
+      await library.close();
+    }
+  });
+
   test('online estimates survive job removal and reopening', () async {
     final directory = await Directory.systemTemp.createTemp('online_cost_');
     addTearDown(() => directory.delete(recursive: true));

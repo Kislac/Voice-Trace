@@ -2,15 +2,28 @@ import 'dart:io';
 
 import 'package:path/path.dart' as p;
 
+// Normalizing is too slow to repeat for every file on each rebuild.
+final _pathKeys = <String, String>{};
+
 String libraryPathKey(String path) {
+  final known = _pathKeys[path];
+  if (known != null) return known;
   final normalized = p.normalize(p.absolute(path));
-  return Platform.isWindows ? normalized.toLowerCase() : normalized;
+  final key = Platform.isWindows ? normalized.toLowerCase() : normalized;
+  // Relative paths depend on the working directory, so they are not cached.
+  if (p.isAbsolute(path)) _pathKeys[path] = key;
+  return key;
 }
 
 bool libraryPathWithin(String parent, String child) {
   final parentKey = libraryPathKey(parent);
   final childKey = libraryPathKey(child);
-  return parentKey == childKey || p.isWithin(parentKey, childKey);
+  return parentKey == childKey ||
+      childKey.startsWith(
+        parentKey.endsWith(p.separator)
+            ? parentKey
+            : '$parentKey${p.separator}',
+      );
 }
 
 class FolderScan {

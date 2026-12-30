@@ -221,7 +221,7 @@ class _RecordingSetupDialogState extends State<RecordingSetupDialog> {
         widget.voiceActivated ? strings.varRecording : strings.normalRecording,
       ),
       content: SizedBox(
-        width: 460,
+        width: 600,
         child: SingleChildScrollView(
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -799,7 +799,7 @@ class _LiveRecordingDialogState extends State<LiveRecordingDialog>
     return Dialog(
       child: ConstrainedBox(
         constraints: BoxConstraints(
-          maxWidth: 720,
+          maxWidth: 880,
           maxHeight: MediaQuery.sizeOf(context).height * 0.9,
         ),
         child: Padding(

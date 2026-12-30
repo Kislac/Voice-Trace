@@ -496,7 +496,16 @@ class _ModelDialogState extends State<ModelDialog> {
                       : null,
                   title: Row(
                     children: [
-                      Expanded(child: Text(strings.whisperModel(model.id))),
+                      Expanded(
+                        child: Row(
+                          children: [
+                            Flexible(
+                              child: Text(strings.whisperModel(model.id)),
+                            ),
+                            const SegmentsIcon(),
+                          ],
+                        ),
+                      ),
                       IconButton(
                         tooltip: strings.supportedLanguages,
                         onPressed: () => _showLanguages(model),
@@ -586,6 +595,24 @@ class _ModelDialogState extends State<ModelDialog> {
       ],
     );
   }
+}
+
+/// Marks a model whose transcripts contain timed segments.
+class SegmentsIcon extends StatelessWidget {
+  const SegmentsIcon({super.key});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(left: 6),
+    child: Tooltip(
+      message: AppLocalizations.of(context)!.modelHasSegments,
+      child: Icon(
+        Icons.subtitles_outlined,
+        size: 18,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+    ),
+  );
 }
 
 class ModelDownloadProgress extends StatelessWidget {
